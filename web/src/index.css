@@ -139,4 +139,13 @@
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
   }
+  /* Tailwind 4 gives buttons the default cursor; everything clickable gets the pointer
+     (Base UI marks some disabled controls with aria-disabled / data-disabled only). */
+  :is(button, [role="button"], [role="combobox"]:not(input), [role="option"], summary):not(
+      :disabled,
+      [aria-disabled="true"],
+      [data-disabled]
+    ) {
+    cursor: pointer;
+  }
 }
