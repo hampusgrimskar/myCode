@@ -74,6 +74,18 @@ export interface AgentSocketOptions {
   sessionFolders: SessionFolders
 }
 
+/**
+ * Put before the first prompt after a session was moved to another folder: agents keep the
+ * folder a session was created in in its context (Kiro: "The workspace root is: …"), and there
+ * is no request to change it. The UI hides it in replayed history (web/src/lib/agent.ts).
+ */
+export function folderNote(folder: string) {
+  return (
+    `<my-code-context>The working directory is now ${folder}. Use it as the workspace root; ` +
+    `the workspace root in your session context is out of date.</my-code-context>\n\n`
+  )
+}
+
 /** Kiro's title for a session until its first prompt; such sessions are empty. */
 const UNTITLED = "New Session"
 
@@ -92,6 +104,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   let nextPermissionId = 1
   /** Folders the agent recorded for its sessions, from the last list (for open_session). */
   const recordedFolders = new Map<string, string>()
+  /** Set when the open session runs in another folder than its context says (see folderNote). */
+  let pendingFolderNote: string | null = null
 
   const send = (message: object) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
@@ -194,6 +208,14 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       openId
     )
     started = session
+    // Moved (now or earlier): its context names another folder, so tell it with the next prompt.
+    pendingFolderNote = null
+    if (openId !== undefined) {
+      const moved =
+        (await sessionFolders.get(openId)) !== undefined ||
+        (recordedFolders.has(openId) && recordedFolders.get(openId) !== cwd)
+      if (moved) pendingFolderNote = cwd
+    }
     await session.whenEffortsKnown() // so the first "session" message has them
     sendSession(session)
     await sendSessions()
@@ -242,7 +264,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw new UserError("Expected { type: 'prompt', connectorId, text }")
       }
       const active = await ensureSession(connectorId)
-      const stopReason = await active.prompt(text)
+      const note = pendingFolderNote
+      const stopReason = await active.prompt(note ? folderNote(note) + text : text)
+      if (active === session && pendingFolderNote === note) pendingFolderNote = null
       send({ type: "turn_end", stopReason })
       await sendSessions() // new or changed title, newer updatedAt
     },
