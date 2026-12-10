@@ -75,6 +75,8 @@ export function useAgent() {
   const [cwd, setCwdState] = useState<string | null>(null)
   const [entries, setEntries] = useState<ChatEntry[]>([])
   const [running, setRunning] = useState(false)
+  /** Stop was clicked; waiting for the agent to end the turn. */
+  const [stopping, setStopping] = useState(false)
 
   const post = (message: object) => {
     const socket = socketRef.current
@@ -169,10 +171,15 @@ export function useAgent() {
           break
         case "turn_end":
           setRunning(false)
+          setStopping(false)
+          if (message.stopReason === "cancelled") {
+            setEntries((prev) => [...prev, { role: "notice", text: "Stopped." }])
+          }
           break
         case "error":
           setEntries((prev) => [...prev, { role: "error", text: message.message }])
           setRunning(false)
+          setStopping(false)
           setPending(false)
           break
       }
@@ -207,6 +214,11 @@ export function useAgent() {
 
   const setModel = useCallback((modelId: string) => {
     if (post({ type: "set_model", modelId })) setPending(true)
+  }, [])
+
+  /** Stops the running reply (ACP session/cancel); the server answers with turn_end. */
+  const stop = useCallback(() => {
+    if (post({ type: "cancel" })) setStopping(true)
   }, [])
 
   /** Sends the user's choice for a permission request (null = cancel). */
@@ -245,6 +257,8 @@ export function useAgent() {
     setCwd,
     entries,
     running,
+    stopping,
+    stop,
     send,
   }
 }

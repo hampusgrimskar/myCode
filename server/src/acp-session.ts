@@ -45,6 +45,9 @@ export type AgentEvent =
 
 const CLIENT_INFO = { name: "my-code", version: "0.0.1" }
 
+/** Pause before the next prompt after a cancel (see prompt()). */
+const CANCEL_SETTLE_MS = 500
+
 /** Invalid input from the user (unknown agent, model, ...). The session stays usable. */
 export class UserError extends Error {}
 
@@ -89,6 +92,8 @@ const choice = (id: string, name: string, description?: string | null): Choice =
  */
 export class AgentSession {
   private sessionId = ""
+  private prompting = false
+  private cancelledAt = 0
   readonly config: SessionConfig = {
     agents: [],
     currentAgentId: null,
@@ -350,11 +355,35 @@ export class AgentSession {
 
   /** Sends one prompt; resolves when the agent ends its turn. */
   async prompt(text: string): Promise<acp.StopReason> {
-    const response = await this.connection.agent.request(acp.methods.agent.session.prompt, {
+    // Kiro answers a prompt sent right after a cancelled turn with "cancelled" and shifts its
+    // replies by one turn; a short pause after a cancel avoids that (200 ms was enough in tests).
+    const sinceCancel = Date.now() - this.cancelledAt
+    if (sinceCancel < CANCEL_SETTLE_MS) {
+      await new Promise((resolve) => setTimeout(resolve, CANCEL_SETTLE_MS - sinceCancel))
+    }
+    this.prompting = true
+    try {
+      const response = await this.connection.agent.request(acp.methods.agent.session.prompt, {
+        sessionId: this.sessionId,
+        prompt: [{ type: "text", text }],
+      })
+      return response.stopReason
+    } finally {
+      this.prompting = false
+    }
+  }
+
+  /**
+   * Stops the running prompt (ACP `session/cancel`). The agent ends the turn with
+   * `stopReason: "cancelled"`; text sent so far stays. Does nothing when no prompt runs.
+   */
+  async cancel() {
+    if (!this.prompting) return false
+    this.cancelledAt = Date.now()
+    await this.connection.agent.notify(acp.methods.agent.session.cancel, {
       sessionId: this.sessionId,
-      prompt: [{ type: "text", text }],
     })
-    return response.stopReason
+    return true
   }
 
   close() {

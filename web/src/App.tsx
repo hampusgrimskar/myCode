@@ -119,7 +119,10 @@ export function App() {
           onEffortChange: agent.setEffort,
           locked: !connected || running || pending,
         }}
-        disabled={!connected || running}
+        disabled={!connected}
+        running={running}
+        stopping={agent.stopping}
+        onStop={agent.stop}
         onSubmit={agent.send}
       />
     </div>

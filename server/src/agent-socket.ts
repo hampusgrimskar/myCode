@@ -20,6 +20,8 @@ import { DirectoryError, resolveDirectory } from "./dirs.js"
  *   { type: "set_cwd", path }                  change the working directory (restarts the session)
  *   { type: "permission_response", id, optionId }   answer a permission_request (null = cancel);
  *                                              handled at once, not after the running prompt
+ *   { type: "cancel" }                         stop the running prompt (handled at once); it
+ *                                              ends with turn_end { stopReason: "cancelled" }
  * Server → UI:
  *   { type: "hello", connectors: [{ id, name }], cwd }
  *   { type: "session", connectorId, agents, currentAgentId, models, currentModelId,
@@ -42,6 +44,7 @@ export type ClientMessage =
   | { type: "set_effort"; effortId: string }
   | { type: "set_cwd"; path: string }
   | { type: "permission_response"; id: string; optionId: string | null }
+  | { type: "cancel" }
 
 export interface AgentSocketOptions {
   connectors: Connector[]
@@ -75,6 +78,22 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
     session?.close()
     session = undefined
+  }
+
+  /** Stops the running prompt; open permission requests are answered "cancelled", as ACP asks. */
+  async function cancel() {
+    const active = session
+    if (!active) return
+    try {
+      if (!(await active.cancel())) return
+    } catch (error) {
+      send({ type: "error", message: error instanceof Error ? error.message : String(error) })
+      return
+    }
+    for (const [id, answer] of pendingPermissions) {
+      answer(null)
+      send({ type: "permission_closed", id })
+    }
   }
 
   function askPermission(request: PermissionRequest, signal: AbortSignal) {
@@ -205,7 +224,12 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       send({ type: "error", message: "Invalid JSON" })
       return
     }
-    // Answers go straight to the waiting agent: the prompt that asked is still in the queue.
+    // Cancel and permission answers go straight to the agent: the prompt they concern is still
+    // running in the queue.
+    if (message?.type === "cancel") {
+      void cancel()
+      return
+    }
     if (message?.type === "permission_response") {
       const answer = pendingPermissions.get(String(message.id))
       const { optionId } = message
