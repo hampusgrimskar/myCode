@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react"
 
 import { DirectoryPicker } from "@/components/directory-picker"
+import { Markdown } from "@/components/markdown"
 import { PermissionCard } from "@/components/permission-card"
 import { PromptInput } from "@/components/prompt-input"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
@@ -23,7 +24,7 @@ function Entry({ entry, onAnswerPermission }: EntryProps) {
         </div>
       )
     case "agent":
-      return <div className="whitespace-pre-wrap">{entry.text}</div>
+      return <Markdown text={entry.text} />
     case "permission":
       return (
         <PermissionCard
