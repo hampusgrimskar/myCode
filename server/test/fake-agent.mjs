@@ -15,6 +15,9 @@ import { Readable, Writable } from "node:stream"
 import * as acp from "@agentclientprotocol/sdk"
 
 const plain = process.argv.includes("--plain")
+// --v3: like Kiro CLI V3, agents/models/effort as standard config options (session/set_config_option,
+// config_option_update) instead of modes/models/Kiro metadata.
+const v3 = process.argv.includes("--v3")
 let nextSession = 1
 let agent = "default"
 let model = "big"
@@ -33,9 +36,27 @@ function metadata(sessionId) {
   }
 }
 
+/** Kiro V3 style config options; "small" has no effort levels, so no effortLevel option. */
+function configOptions() {
+  const select = (id, category, currentValue, values) => ({
+    type: "select",
+    id,
+    name: id,
+    category,
+    currentValue,
+    options: values.map((value) => ({ value, name: value.toUpperCase() })),
+  })
+  return [
+    select("mode", "mode", agent, ["default", "fast", "deep"]),
+    select("model", "model", model, ["big", "small"]),
+    ...(EFFORTS[model].length ? [select("effortLevel", "thought_level", effort, EFFORTS[model])] : []),
+    select("autopilot", null, "on", ["on", "off"]),
+  ]
+}
+
 /** Sends Kiro-style metadata shortly after the current request's response, like Kiro does. */
 function sendMetadata(client, sessionId) {
-  if (plain) return
+  if (plain || v3) return
   setTimeout(() => void client.notify("_kiro.dev/metadata", metadata(sessionId)), 20)
 }
 
@@ -46,8 +67,16 @@ const app = acp
     agentCapabilities: {},
     authMethods: [],
   }))
-  .onRequest(acp.methods.agent.session.new, ({ client }) => {
+  .onRequest(acp.methods.agent.session.new, async ({ client }) => {
     const sessionId = `s${nextSession++}`
+    if (v3) {
+      // Like Kiro V3: an early config_option_update (before the answer), then the answer.
+      await client.notify(acp.methods.client.session.update, {
+        sessionId,
+        update: { sessionUpdate: "config_option_update", configOptions: configOptions() },
+      })
+      return { sessionId, configOptions: configOptions() }
+    }
     sendMetadata(client, sessionId)
     return {
     sessionId,
@@ -96,6 +125,24 @@ const app = acp
       return {}
     }
   )
+  .onRequest(acp.methods.agent.session.setConfigOption, async ({ params, client }) => {
+    const { configId, value } = params
+    if (configId === "mode") {
+      agent = value
+      const own = { fast: "small", deep: "big" }[agent]
+      if (own) model = own
+    } else if (configId === "model") {
+      model = value
+      if (EFFORTS[model].length && !EFFORTS[model].includes(effort)) effort = "medium"
+    } else if (configId === "effortLevel") {
+      effort = value
+    }
+    await client.notify(acp.methods.client.session.update, {
+      sessionId: params.sessionId,
+      update: { sessionUpdate: "config_option_update", configOptions: configOptions() },
+    })
+    return { configOptions: configOptions() }
+  })
   .onRequest(
     "_kiro.dev/commands/execute",
     (params) => params,

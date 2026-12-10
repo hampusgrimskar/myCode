@@ -21,10 +21,10 @@ running reply can be stopped. Replies render as Markdown.
 | Area | State |
 |---|---|
 | `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: header with working-directory picker (`components/directory-picker.tsx`), conversation with Markdown replies (`components/markdown.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), prompt box with connector, agent, model and effort selects and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
-| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation: ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`, only `kiro-cli acp`) in the working directory as soon as it is selected, and reports its agents (ACP modes), models and effort levels (Kiro extension); protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
+| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation: ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`, only `kiro-cli acp`) in the working directory as soon as it is selected, and reports its agents, models and effort levels (standard ACP config options, e.g. Kiro CLI V3; or V2 modes / models / Kiro metadata); protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 44 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 49 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -51,9 +51,8 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 10. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
    which agents may read as an error. Decide whether to keep 400.
 11. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-12. **Kiro CLI V3 engine** (`kiro-cli acp --agent-engine=v3`): model and effort move to the standard
-   `session/set_config_option` (`model`, `effortLevel`); `session/set_model`,
-   `_kiro.dev/metadata` and `_kiro.dev/commands/execute` (used today) are v2 only.
+12. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+   commands in tests), `memoryReflection`, ... Decide which to show.
 13. Later: offer agents from the ACP Registry
    (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
@@ -72,6 +71,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: Tool calls in the conversation (status, output, diffs, permission buttons inside). 44 tests; verified with real `kiro-cli` (read, shell, edit, exit 1, denied). PR #10.
 - 2026-12-10: Markdown in agent replies (react-markdown + remark-gfm; raw HTML stays text). Verified with real `kiro-cli` incl. safety check. PR #11.
 - 2026-12-10: Scrollbars follow the theme (no white tracks in dark mode), thin. Verified with visible scrollbars in light and dark. PR #12.
+- 2026-12-10: Kiro CLI V3 support (config options for agent/model/effort; V3 tool call output, diffs, paths); V2 still works. 49 tests; verified with real `kiro-cli` 3.10.1 in the browser and with both engines on the server. PR #13.
 
 ## Decisions
 
@@ -109,8 +109,10 @@ Record decisions here so they are not re-discussed. Include the reason.
   works the same in the browser and in Electron and returns absolute paths.
 - **Session starts when a connector is selected** (not on the first prompt), so agents, models and
   effort levels are known up front. `/ws` messages are handled one at a time, in order.
-- **Agents = ACP modes, models = ACP `models` (unstable feature, `session/set_model` called by
-  name), effort = Kiro v2 extension** (`_kiro.dev/metadata` + `/effort` via
+- **Standard ACP config options first** (categories `mode`, `model`, `thought_level`, set with
+  `session/set_config_option`; Kiro CLI V3, the `kiro-cli acp` default since 3.x). **Otherwise
+  (Kiro CLI V2): agents = ACP modes, models = ACP `models` (unstable feature, `session/set_model`
+  called by name), effort = Kiro v2 extension** (`_kiro.dev/metadata` + `/effort` via
   `_kiro.dev/commands/execute`). A picker is hidden when the connector/model offers no list.
   Model ids are validated server-side because Kiro accepts unknown ids.
 - **Folder change keeps connector, agent, model and effort** in the new session.

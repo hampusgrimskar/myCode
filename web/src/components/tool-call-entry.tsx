@@ -13,6 +13,16 @@ function StatusLabel({
   call: ToolCallInfo
   awaitingAnswer: boolean
 }) {
+  const finished = call.status === "completed" || call.status === "failed"
+  // A non-zero exit code is shown either way: Kiro V2 reports a failing command as
+  // "completed", Kiro V3 as "failed".
+  if (finished && call.exitCode !== null && call.exitCode !== 0) {
+    return (
+      <span className="flex items-center gap-1 text-destructive">
+        <XIcon className="size-3.5" aria-hidden /> Exit {call.exitCode}
+      </span>
+    )
+  }
   if (call.status === "failed") {
     return (
       <span className="flex items-center gap-1 text-destructive">
@@ -21,14 +31,6 @@ function StatusLabel({
     )
   }
   if (call.status === "completed") {
-    // Kiro reports a failing command as "completed"; only the exit code shows it.
-    if (call.exitCode !== null && call.exitCode !== 0) {
-      return (
-        <span className="flex items-center gap-1 text-destructive">
-          <XIcon className="size-3.5" aria-hidden /> Exit {call.exitCode}
-        </span>
-      )
-    }
     return (
       <span className="flex items-center gap-1">
         <CheckIcon className="size-3.5" aria-hidden /> Done
@@ -90,6 +92,11 @@ export function ToolCallEntry({
   const awaitingAnswer = permission !== null && permission.answer === null
   const hasDetails = call.output.length > 0 || call.diffs.length > 0
 
+  // Kiro V3 titles are generic ("Read File") or a description; show the command or file too,
+  // unless the title already contains it (Kiro V2: "Running: echo hi").
+  const detail = call.command ?? call.path
+  const showDetail = detail !== null && !call.title.includes(detail)
+
   const header = (
     <>
       <ToolIcon
@@ -97,7 +104,14 @@ export function ToolCallEntry({
         className="size-4 shrink-0 text-muted-foreground"
         aria-hidden
       />
-      <span className="min-w-0 flex-1 truncate font-mono">{call.title}</span>
+      <span className="flex min-w-0 flex-1 items-baseline gap-2">
+        <span className="min-w-0 truncate font-mono">{call.title}</span>
+        {showDetail && (
+          <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
+            {detail}
+          </span>
+        )}
+      </span>
       <span className="shrink-0 text-xs text-muted-foreground">
         <StatusLabel call={call} awaitingAnswer={awaitingAnswer} />
       </span>

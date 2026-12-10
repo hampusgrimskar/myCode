@@ -11,7 +11,15 @@ export interface Choice {
   description?: string
 }
 
-/** What the session offers and what is selected. Empty lists = the agent does not support it. */
+/**
+ * What the session offers and what is selected. Empty lists = the agent does not support it.
+ *
+ * Two ways agents report these, both handled:
+ * - Standard ACP config options (Kiro CLI V3): `configOptions` with categories `mode`, `model`
+ *   and `thought_level`, changed with `session/set_config_option`.
+ * - Older (Kiro CLI V2): `modes` (`session/set_mode`), unstable `models` (`session/set_model`)
+ *   and Kiro's `_kiro.dev/metadata` + `/effort` for effort.
+ */
 export interface SessionConfig {
   agents: Choice[]
   currentAgentId: string | null
@@ -88,6 +96,23 @@ interface KiroCommandResult {
 const choice = (id: string, name: string, description?: string | null): Choice =>
   description ? { id, name, description } : { id, name }
 
+/** Config option ids by what they control (set when the agent uses standard config options). */
+interface ConfigIds {
+  agent?: string
+  model?: string
+  effort?: string
+}
+
+/** The select options of a config option, with groups flattened. */
+function selectChoices(option: acp.SessionConfigOption): Choice[] {
+  if (option.type !== "select") return []
+  return option.options.flatMap((entry) =>
+    "group" in entry
+      ? entry.options.map((o) => choice(o.value, o.name, o.description))
+      : [choice(entry.value, entry.name, entry.description)]
+  )
+}
+
 /**
  * One ACP agent process with one ACP session. Prompts sent to the same AgentSession continue
  * the same conversation.
@@ -114,6 +139,8 @@ export class AgentSession {
    */
   private awaitingReasoning = true
   private effortWaiters: Array<() => void> = []
+  /** Set when the agent reports standard config options; then those are used for changes. */
+  private configIds: ConfigIds | null = null
 
   private constructor(
     readonly connector: Connector,
@@ -177,6 +204,11 @@ export class AgentSession {
         } else if (update.sessionUpdate === "current_mode_update" && session) {
           session.config.currentAgentId = update.currentModeId
           onEvent({ type: "config_changed", config: session.config })
+        } else if (update.sessionUpdate === "config_option_update" && session?.configIds) {
+          // Kiro sends one before the session/new answer too; that answer is used instead.
+          if (session.applyConfigOptions(update.configOptions)) {
+            onEvent({ type: "config_changed", config: session.config })
+          }
         }
       })
       .onNotification(
@@ -273,12 +305,57 @@ export class AgentSession {
         )
         session.config.currentModelId = models.currentModelId
       }
-      if (earlyReasoning) session.applyReasoning(earlyReasoning)
+      if (response.configOptions?.length) {
+        session.applyConfigOptions(response.configOptions)
+        session.settleReasoning() // no Kiro metadata to wait for
+      } else if (earlyReasoning) {
+        session.applyReasoning(earlyReasoning)
+      }
       return session
     } catch (error) {
       kill()
       throw error
     }
+  }
+
+  /**
+   * Reads agents, models and effort from standard config options; returns true if anything
+   * changed. Each list is taken from the option with that category, if any: a model without an
+   * effort setting has no `thought_level` option, which empties the effort list.
+   */
+  private applyConfigOptions(options: acp.SessionConfigOption[]) {
+    const byCategory = (category: string) => options.find((o) => o.category === category)
+    const agent = byCategory("mode")
+    const model = byCategory("model")
+    const effort = byCategory("thought_level")
+    // Which kinds the agent supports is decided by the first answer; later updates may only
+    // drop the effort option (model without effort levels).
+    this.configIds ??= { agent: agent?.id, model: model?.id, effort: effort?.id }
+    if (effort) this.configIds.effort = effort.id
+
+    const before = JSON.stringify(this.config)
+    const current = (o: acp.SessionConfigOption | undefined) =>
+      o && o.type === "select" ? o.currentValue : null
+    if (this.configIds.agent) {
+      this.config.agents = agent ? selectChoices(agent) : this.config.agents
+      this.config.currentAgentId = current(agent) ?? this.config.currentAgentId
+    }
+    if (this.configIds.model) {
+      this.config.models = model ? selectChoices(model) : this.config.models
+      this.config.currentModelId = current(model) ?? this.config.currentModelId
+    }
+    this.config.efforts = effort ? selectChoices(effort) : []
+    this.config.currentEffortId = current(effort)
+    return JSON.stringify(this.config) !== before
+  }
+
+  /** Changes a standard config option and takes the agent's answer as the new state. */
+  private async setConfigOption(configId: string, value: string) {
+    const response = await this.connection.agent.request(
+      acp.methods.agent.session.setConfigOption,
+      { sessionId: this.sessionId, configId, value }
+    )
+    this.applyConfigOptions(response.configOptions)
   }
 
   /**
@@ -325,6 +402,7 @@ export class AgentSession {
     if (!this.config.efforts.some((e) => e.id === effortId)) {
       throw new UserError(`Effort "${effortId}" is not available for this model`)
     }
+    if (this.configIds?.effort) return this.setConfigOption(this.configIds.effort, effortId)
     this.awaitingReasoning = true
     const result = await this.connection.agent.request<KiroCommandResult>(KIRO_EXECUTE_COMMAND, {
       sessionId: this.sessionId,
@@ -343,6 +421,7 @@ export class AgentSession {
     if (!this.config.agents.some((a) => a.id === agentId)) {
       throw new UserError(`Unknown agent "${agentId}"`)
     }
+    if (this.configIds?.agent) return this.setConfigOption(this.configIds.agent, agentId)
     await this.connection.agent.request(acp.methods.agent.session.setMode, {
       sessionId: this.sessionId,
       modeId: agentId,
@@ -358,6 +437,7 @@ export class AgentSession {
     if (!this.config.models.some((m) => m.id === modelId)) {
       throw new UserError(`Unknown model "${modelId}"`)
     }
+    if (this.configIds?.model) return this.setConfigOption(this.configIds.model, modelId)
     this.awaitingReasoning = true
     await this.connection.agent.request("session/set_model", {
       sessionId: this.sessionId,
