@@ -51,10 +51,25 @@ export type AskPermission = (request: PermissionRequest, signal: AbortSignal) =>
 
 export type AgentEvent =
   | { type: "agent_text"; text: string }
+  /** A user message; only sent while an opened session replays its history. */
+  | { type: "user_text"; text: string }
+  /** The agent named or renamed the session. */
+  | { type: "title"; title: string }
   /** A tool call started or changed; the whole current state. */
   | { type: "tool_call"; call: ToolCallInfo }
   /** The agent changed the selection itself (e.g. a new agent brings its own model). */
   | { type: "config_changed"; config: SessionConfig }
+
+/** A saved session of the agent (ACP `session/list`). */
+export interface SavedSession {
+  id: string
+  title: string | null
+  /** ISO 8601 time of the last change. */
+  updatedAt: string | null
+}
+
+/** Pages of `session/list` read at most (Kiro sends all sessions in one page). */
+const MAX_LIST_PAGES = 10
 
 const CLIENT_INFO = { name: "my-code", version: "0.0.1" }
 
@@ -114,8 +129,8 @@ function selectChoices(option: acp.SessionConfigOption): Choice[] {
 }
 
 /**
- * One ACP agent process with one ACP session. Prompts sent to the same AgentSession continue
- * the same conversation.
+ * One ACP agent process with one ACP session, new or opened from the agent's saved sessions.
+ * Prompts sent to the same AgentSession continue the same conversation.
  *
  * We advertise no client capabilities (no fs/*, no terminal/*): the agent runs its tools itself,
  * after asking the user through `askPermission`.
@@ -142,17 +157,31 @@ export class AgentSession {
   /** Set when the agent reports standard config options; then those are used for changes. */
   private configIds: ConfigIds | null = null
 
+  /** The agent supports `session/list`. */
+  private canList = false
+
   private constructor(
     readonly connector: Connector,
+    private readonly cwd: string,
     private readonly connection: acp.ClientConnection,
     private readonly kill: () => void
   ) {}
 
+  /** The ACP session id. */
+  get id() {
+    return this.sessionId
+  }
+
+  /**
+   * Starts the agent in `cwd` with a new session, or with the saved session `openId`
+   * (ACP `session/load`; the agent replays its history as events before this resolves).
+   */
   static async start(
     connector: Connector,
     cwd: string,
     onEvent: (event: AgentEvent) => void,
-    askPermission: AskPermission
+    askPermission: AskPermission,
+    openId?: string
   ): Promise<AgentSession> {
     const child = spawn(connector.command, connector.args, {
       cwd,
@@ -187,6 +216,10 @@ export class AgentSession {
         const { update } = params
         if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
           onEvent({ type: "agent_text", text: update.content.text })
+        } else if (update.sessionUpdate === "user_message_chunk" && update.content.type === "text") {
+          onEvent({ type: "user_text", text: update.content.text })
+        } else if (update.sessionUpdate === "session_info_update" && update.title) {
+          onEvent({ type: "title", title: update.title })
         } else if (
           update.sessionUpdate === "tool_call" ||
           update.sessionUpdate === "tool_call_update"
@@ -277,21 +310,39 @@ export class AgentSession {
     child.once("exit", () => connection.close())
 
     try {
-      await Promise.race([
+      // Typed as unknown by the SDK here (the untyped overload is picked).
+      const init = (await Promise.race([
         connection.agent.request(acp.methods.agent.initialize, {
           protocolVersion: acp.PROTOCOL_VERSION,
           clientCapabilities: {},
           clientInfo: CLIENT_INFO,
         }),
         exited,
-      ])
-      const response = await Promise.race([
-        connection.agent.request(acp.methods.agent.session.new, { cwd, mcpServers: [] }),
-        exited,
-      ])
+      ])) as acp.InitializeResponse
+      if (openId !== undefined && !init.agentCapabilities?.loadSession) {
+        throw new UserError(`${connector.name} cannot open saved sessions`)
+      }
+      const response =
+        openId === undefined
+          ? await Promise.race([
+              connection.agent.request(acp.methods.agent.session.new, { cwd, mcpServers: [] }),
+              exited,
+            ])
+          : {
+              sessionId: openId,
+              ...(await Promise.race([
+                connection.agent.request(acp.methods.agent.session.load, {
+                  sessionId: openId,
+                  cwd,
+                  mcpServers: [],
+                }),
+                exited,
+              ])),
+            }
 
-      session = new AgentSession(connector, connection, kill)
+      session = new AgentSession(connector, cwd, connection, kill)
       session.sessionId = response.sessionId
+      session.canList = Boolean(init.agentCapabilities?.sessionCapabilities?.list)
       if (response.modes) {
         session.config.agents = response.modes.availableModes.map((m) =>
           choice(m.id, m.name, m.description)
@@ -478,6 +529,25 @@ export class AgentSession {
       sessionId: this.sessionId,
     })
     return true
+  }
+
+  /** The agent's saved sessions in this session's folder; empty if it cannot list them. */
+  async listSessions(): Promise<SavedSession[]> {
+    if (!this.canList) return []
+    const sessions: SavedSession[] = []
+    let cursor: string | null | undefined
+    for (let page = 0; page < MAX_LIST_PAGES; page++) {
+      const response = await this.connection.agent.request(acp.methods.agent.session.list, {
+        cwd: this.cwd,
+        cursor,
+      })
+      for (const s of response.sessions) {
+        sessions.push({ id: s.sessionId, title: s.title ?? null, updatedAt: s.updatedAt ?? null })
+      }
+      cursor = response.nextCursor
+      if (!cursor) break
+    }
+    return sessions
   }
 
   close() {

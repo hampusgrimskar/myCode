@@ -18,6 +18,8 @@ export interface Choice {
 /** What the current session offers; empty lists = the connector does not support it. */
 export interface SessionInfo {
   connectorId: string
+  /** The agent's id for this conversation. */
+  sessionId: string
   agents: Choice[]
   currentAgentId: string | null
   models: Choice[]
@@ -25,6 +27,14 @@ export interface SessionInfo {
   /** Reasoning effort levels for the current model. */
   efforts: Choice[]
   currentEffortId: string | null
+}
+
+/** A saved session of the agent in the current folder (for the sidebar). */
+export interface SavedSession {
+  id: string
+  title: string | null
+  /** ISO 8601 time of the last change. */
+  updatedAt: string | null
 }
 
 /** A tool call as the server reports it (server/src/tool-calls.ts). */
@@ -54,7 +64,10 @@ export interface PermissionInfo {
 type ServerMessage =
   | { type: "hello"; connectors: ConnectorInfo[]; cwd: string }
   | ({ type: "session" } & SessionInfo)
+  | { type: "sessions"; sessions: SavedSession[] }
+  | { type: "conversation"; sessionId: string | null }
   | { type: "cwd"; path: string }
+  | { type: "user_text"; text: string }
   | { type: "agent_text"; text: string }
   | ({ type: "tool_call" } & ToolCallInfo)
   | ({ type: "permission_request" } & PermissionInfo)
@@ -63,7 +76,10 @@ type ServerMessage =
   | { type: "error"; message: string }
 
 export type ChatEntry =
-  /** `target`: who the prompt went to, e.g. "Kiro CLI · kiro_default · claude-sonnet-5.5 · high". */
+  /**
+   * `target`: who the prompt went to, e.g. "Kiro CLI · kiro_default · claude-sonnet-5.5 · high";
+   * empty for messages replayed from a saved session.
+   */
   | { role: "user"; text: string; target: string }
   | { role: "agent"; text: string }
   /** `answer`: name of the chosen option; "withdrawn" when the agent no longer waits. */
@@ -109,7 +125,7 @@ export function isWaitingForAnswer(entries: ChatEntry[]) {
 const nameOf = (choices: Choice[], id: string | null) =>
   choices.find((c) => c.id === id)?.name ?? id
 
-/** One WebSocket to the backend = one conversation. */
+/** One WebSocket to the backend = one conversation at a time (new or opened from `sessions`). */
 export function useAgent() {
   const socketRef = useRef<WebSocket | null>(null)
   const [status, setStatus] = useState<Status>(token ? "connecting" : "no token")
@@ -123,6 +139,8 @@ export function useAgent() {
   /** The agent's working directory, as reported by the server. */
   const [cwd, setCwdState] = useState<string | null>(null)
   const [entries, setEntries] = useState<ChatEntry[]>([])
+  /** The agent's saved sessions in the folder; empty if it cannot list them. */
+  const [sessions, setSessions] = useState<SavedSession[]>([])
   const [running, setRunning] = useState(false)
   /** Stop was clicked; waiting for the agent to end the turn. */
   const [stopping, setStopping] = useState(false)
@@ -163,10 +181,11 @@ export function useAgent() {
         case "session": {
           // Ignore a late reply for a connector that is no longer selected.
           if (message.connectorId !== connectorIdRef.current) break
-          const { connectorId, agents, currentAgentId, models, currentModelId } = message
+          const { connectorId, sessionId, agents, currentAgentId, models, currentModelId } = message
           const { efforts, currentEffortId } = message
           setSession({
             connectorId,
+            sessionId,
             agents,
             currentAgentId,
             models,
@@ -177,21 +196,32 @@ export function useAgent() {
           setPending(false)
           break
         }
-        case "cwd":
-          setCwdState(message.path)
-          setSession(null) // a new session follows
+        case "sessions":
+          setSessions(message.sessions)
+          break
+        case "conversation":
+          // A new or opened session follows; an opened one replays its history first.
+          setSession(null)
           setPending(true)
-          setEntries((prev) =>
-            prev.length === 0
-              ? prev
-              : [
-                  ...prev,
-                  {
-                    role: "notice",
-                    text: `Working directory changed to ${message.path}. The next prompt starts a new conversation.`,
-                  },
-                ]
-          )
+          setEntries([])
+          break
+        case "cwd":
+          // A new session in the new folder follows, with that folder's saved sessions.
+          setCwdState(message.path)
+          setSession(null)
+          setPending(true)
+          setEntries([])
+          setSessions([])
+          break
+        case "user_text":
+          // Chunks of one replayed message are appended to the same entry.
+          setEntries((prev) => {
+            const last = prev.at(-1)
+            if (last?.role === "user") {
+              return [...prev.slice(0, -1), { ...last, text: last.text + message.text }]
+            }
+            return [...prev, { role: "user", text: message.text, target: "" }]
+          })
           break
         case "agent_text":
           // Chunks of one reply are appended to the same entry.
@@ -298,6 +328,18 @@ export function useAgent() {
     if (post({ type: "set_effort", effortId })) setPending(true)
   }, [])
 
+  /** Starts a new conversation with the same agent, model and effort. */
+  const newSession = useCallback(() => {
+    if (connectorIdRef.current) post({ type: "new_session", connectorId: connectorIdRef.current })
+  }, [])
+
+  /** Opens a saved session; the server replays its history. */
+  const openSession = useCallback((sessionId: string) => {
+    if (connectorIdRef.current) {
+      post({ type: "open_session", connectorId: connectorIdRef.current, sessionId })
+    }
+  }, [])
+
   /** Asks the server to switch directory; the reply arrives as a "cwd" (or "error") message. */
   const setCwd = useCallback((path: string) => {
     post({ type: "set_cwd", path })
@@ -316,6 +358,9 @@ export function useAgent() {
     answerPermission,
     cwd,
     setCwd,
+    sessions,
+    newSession,
+    openSession,
     entries,
     running,
     stopping,

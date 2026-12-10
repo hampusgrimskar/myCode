@@ -1,11 +1,14 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
+import { PanelLeftIcon } from "lucide-react"
 
 import { DirectoryPicker } from "@/components/directory-picker"
 import { Markdown } from "@/components/markdown"
 import { PermissionCard } from "@/components/permission-card"
 import { PromptInput } from "@/components/prompt-input"
+import { SessionSidebar } from "@/components/session-sidebar"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
 import { ToolCallEntry } from "@/components/tool-call-entry"
+import { Button } from "@/components/ui/button"
 import { isWaitingForAnswer, useAgent, type ChatEntry } from "@/lib/agent"
 import { cn } from "@/lib/utils"
 
@@ -19,7 +22,7 @@ function Entry({ entry, onAnswerPermission }: EntryProps) {
     case "user":
       return (
         <div className="self-end max-w-[80%] rounded-lg bg-muted px-3 py-2">
-          <div className="text-xs text-muted-foreground">To {entry.target}</div>
+          {entry.target && <div className="text-xs text-muted-foreground">To {entry.target}</div>}
           <div className="whitespace-pre-wrap">{entry.text}</div>
         </div>
       )
@@ -58,6 +61,8 @@ export function App() {
   const { status, cwd, setCwd, entries, running, session, pending } = agent
   const connected = status === "connected"
   const waitingForAnswer = isWaitingForAnswer(entries)
+  // Open by default on wide windows only.
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia("(min-width: 1024px)").matches)
   // A running tool shows its own spinner, so no "Thinking…" below it.
   const last = entries.at(-1)
   const toolRunning =
@@ -76,6 +81,15 @@ export function App() {
       {/* The header spans the window; the conversation stays a readable column. */}
       <header className="flex items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={sidebarOpen ? "Hide sessions" : "Show sessions"}
+            aria-expanded={sidebarOpen}
+            onClick={() => setSidebarOpen((open) => !open)}
+          >
+            <PanelLeftIcon />
+          </Button>
           <h1 className="shrink-0 font-medium">my-code</h1>
           <DirectoryPicker
             cwd={cwd}
@@ -88,54 +102,81 @@ export function App() {
         </p>
       </header>
 
-      <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4">
-        {status === "no token" && (
-          <p className="text-muted-foreground">
-            Open the link with <span className="font-mono">#token=</span> that the server prints
-            on startup.
-          </p>
-        )}
-
-        <main
-          ref={conversationRef}
-          onScroll={(event) => {
-            const el = event.currentTarget
-            atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
-          }}
-          aria-label="Conversation"
-          className="flex flex-1 flex-col gap-3 overflow-y-auto"
-        >
-          {entries.map((entry, index) => (
-            <Entry key={index} entry={entry} onAnswerPermission={agent.answerPermission} />
-          ))}
-          {/* No "Thinking…" while the agent waits for an answer or is already writing. */}
-          {running && !waitingForAnswer && !toolRunning && last?.role !== "agent" && (
-            <ThinkingIndicator label={agent.stopping ? "Stopping…" : "Thinking…"} />
+      <div className="flex min-h-0 flex-1 gap-6">
+        {/* Slides in and out: the width (and the gap, via the margin) animate to 0 while the
+            list slides left; closed, it is inert so it cannot be focused. */}
+        <div
+          inert={!sidebarOpen}
+          className={cn(
+            "shrink-0 overflow-hidden transition-[width,margin-right,opacity] duration-200 ease-out motion-reduce:transition-none",
+            sidebarOpen ? "w-60 opacity-100" : "-mr-6 w-0 opacity-0"
           )}
-        </main>
+        >
+          <div
+            className={cn(
+              "h-full w-60 transition-transform duration-200 ease-out motion-reduce:transition-none",
+              !sidebarOpen && "-translate-x-full"
+            )}
+          >
+            <SessionSidebar
+              sessions={agent.sessions}
+              currentId={session?.sessionId ?? null}
+              disabled={!connected || running || pending}
+              onNew={agent.newSession}
+              onOpen={agent.openSession}
+            />
+          </div>
+        </div>
+        {/* min-w-0: may shrink below its widest line (code, paths) when the sidebar opens. */}
+        <div className="mx-auto flex min-h-0 w-full min-w-0 max-w-3xl flex-1 flex-col gap-4">
+          {status === "no token" && (
+            <p className="text-muted-foreground">
+              Open the link with <span className="font-mono">#token=</span> that the server prints
+              on startup.
+            </p>
+          )}
 
-        <PromptInput
-          pickers={{
-            connectors: agent.connectors,
-            connectorId: agent.connector?.id ?? null,
-            onConnectorChange: agent.selectConnector,
-            agents: session?.agents ?? null,
-            agentId: session?.currentAgentId ?? null,
-            onAgentChange: agent.setAgent,
-            models: session?.models ?? null,
-            modelId: session?.currentModelId ?? null,
-            onModelChange: agent.setModel,
-            efforts: session?.efforts ?? null,
-            effortId: session?.currentEffortId ?? null,
-            onEffortChange: agent.setEffort,
-            locked: !connected || running || pending,
-          }}
-          disabled={!connected}
-          running={running}
-          stopping={agent.stopping}
-          onStop={agent.stop}
-          onSubmit={agent.send}
-        />
+          <main
+            ref={conversationRef}
+            onScroll={(event) => {
+              const el = event.currentTarget
+              atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+            }}
+            aria-label="Conversation"
+            className="flex flex-1 flex-col gap-3 overflow-y-auto"
+          >
+            {entries.map((entry, index) => (
+              <Entry key={index} entry={entry} onAnswerPermission={agent.answerPermission} />
+            ))}
+            {/* No "Thinking…" while the agent waits for an answer or is already writing. */}
+            {running && !waitingForAnswer && !toolRunning && last?.role !== "agent" && (
+              <ThinkingIndicator label={agent.stopping ? "Stopping…" : "Thinking…"} />
+            )}
+          </main>
+
+          <PromptInput
+            pickers={{
+              connectors: agent.connectors,
+              connectorId: agent.connector?.id ?? null,
+              onConnectorChange: agent.selectConnector,
+              agents: session?.agents ?? null,
+              agentId: session?.currentAgentId ?? null,
+              onAgentChange: agent.setAgent,
+              models: session?.models ?? null,
+              modelId: session?.currentModelId ?? null,
+              onModelChange: agent.setModel,
+              efforts: session?.efforts ?? null,
+              effortId: session?.currentEffortId ?? null,
+              onEffortChange: agent.setEffort,
+              locked: !connected || running || pending,
+            }}
+            disabled={!connected}
+            running={running}
+            stopping={agent.stopping}
+            onStop={agent.stop}
+            onSubmit={agent.send}
+          />
+        </div>
       </div>
     </div>
   )

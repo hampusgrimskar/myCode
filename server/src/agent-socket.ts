@@ -3,7 +3,7 @@ import {
   AgentSession,
   UserError,
   type PermissionRequest,
-  type SessionConfig,
+  type SavedSession,
 } from "./acp-session.js"
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
@@ -18,17 +18,27 @@ import { DirectoryError, resolveDirectory } from "./dirs.js"
  *   { type: "set_model", modelId }
  *   { type: "set_effort", effortId }           reasoning effort for the current model
  *   { type: "set_cwd", path }                  change the working directory (restarts the session)
+ *   { type: "new_session", connectorId }       start a new conversation (keeps agent, model, effort)
+ *   { type: "open_session", connectorId, sessionId }   open a saved session from "sessions"
  *   { type: "permission_response", id, optionId }   answer a permission_request (null = cancel);
  *                                              handled at once, not after the running prompt
  *   { type: "cancel" }                         stop the running prompt (handled at once); it
  *                                              ends with turn_end { stopReason: "cancelled" }
  * Server → UI:
  *   { type: "hello", connectors: [{ id, name }], cwd }
- *   { type: "session", connectorId, agents, currentAgentId, models, currentModelId,
+ *   { type: "session", connectorId, sessionId, agents, currentAgentId, models, currentModelId,
  *     efforts, currentEffortId }
  *                                              after start and whenever the selection changes;
  *                                              empty lists = the connector does not offer them
+ *   { type: "sessions", sessions: [{ id, title, updatedAt }] }
+ *                                              the agent's saved sessions in the folder (named
+ *                                              ones plus the open one); after start, each turn
+ *                                              and title change. Empty if the agent cannot list
+ *   { type: "conversation", sessionId }        a new (null) or opened session replaces the
+ *                                              conversation; an opened one replays its history
+ *                                              (user_text, agent_text, tool_call), then "session"
  *   { type: "cwd", path }                      the directory changed; a new session follows
+ *   { type: "user_text", text }                user message chunk (only in a replay)
  *   { type: "agent_text", text }               streamed reply chunk
  *   { type: "tool_call", id, title, kind, status, command, output, exitCode, diffs, truncated }
  *                                              a tool call started or changed (whole state)
@@ -46,6 +56,8 @@ export type ClientMessage =
   | { type: "set_model"; modelId: string }
   | { type: "set_effort"; effortId: string }
   | { type: "set_cwd"; path: string }
+  | { type: "new_session"; connectorId: string }
+  | { type: "open_session"; connectorId: string; sessionId: string }
   | { type: "permission_response"; id: string; optionId: string | null }
   | { type: "cancel" }
 
@@ -55,9 +67,12 @@ export interface AgentSocketOptions {
   cwd: string
 }
 
+/** Kiro's title for a session until its first prompt; such sessions are empty. */
+const UNTITLED = "New Session"
+
 /**
- * One WebSocket = one conversation: the agent session is reused until the connector or the
- * working directory changes. Messages are handled one at a time, in order, so a prompt sent
+ * One WebSocket = one conversation: the agent session is reused until the connector, the
+ * working directory or the session (new / opened) changes. Messages are handled one at a time, in order, so a prompt sent
  * right after `start` waits for the session instead of starting a second one.
  */
 export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions) {
@@ -72,8 +87,23 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   const send = (message: object) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
   }
-  const sendSession = (connectorId: string, config: SessionConfig) =>
-    send({ type: "session", connectorId, ...config })
+  const sendSession = (active: AgentSession) =>
+    send({ type: "session", connectorId: active.connector.id, sessionId: active.id, ...active.config })
+
+  /** Sends the saved sessions in the folder: named ones and the open one. Best effort. */
+  async function sendSessions() {
+    const active = session
+    if (!active) return
+    let saved: SavedSession[]
+    try {
+      saved = await active.listSessions()
+    } catch {
+      return
+    }
+    if (active !== session) return
+    const sessions = saved.filter((s) => s.id === active.id || (s.title && s.title !== UNTITLED))
+    send({ type: "sessions", sessions })
+  }
   const endSession = () => {
     for (const [id, answer] of pendingPermissions) {
       answer(null)
@@ -119,26 +149,60 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     })
   }
 
-  /** Returns a session for the connector, starting one if needed. */
-  async function ensureSession(connectorId: unknown) {
+  /**
+   * Returns a session for the connector, starting one if needed; with `openId`, always starts
+   * the agent with that saved session.
+   */
+  async function ensureSession(connectorId: unknown, openId?: string) {
     const connector = connectors.find((c) => c.id === connectorId)
     if (!connector) throw new UserError(`Unknown connector "${String(connectorId)}"`)
-    if (session?.connector.id === connector.id) return session
+    if (openId === undefined && session?.connector.id === connector.id) return session
 
     endSession()
+    let started: AgentSession | undefined
     session = await AgentSession.start(
       connector,
       cwd,
       (event) => {
-        if (event.type === "config_changed") sendSession(connector.id, event.config)
-        else if (event.type === "tool_call") send({ type: "tool_call", ...event.call })
-        else send(event)
+        if (event.type === "config_changed") {
+          if (started) sendSession(started)
+        } else if (event.type === "tool_call") send({ type: "tool_call", ...event.call })
+        else if (event.type === "title") {
+          if (started) void sendSessions()
+        } else send(event)
       },
-      askPermission
+      askPermission,
+      openId
     )
+    started = session
     await session.whenEffortsKnown() // so the first "session" message has them
-    sendSession(connector.id, session.config)
+    sendSession(session)
+    await sendSessions()
     return session
+  }
+
+  /** Applies the previous agent, model and effort to a new session, where it offers them. */
+  async function restoreSelection(previous: AgentSession, next: AgentSession) {
+    const { currentAgentId, currentModelId, currentEffortId } = previous.config
+    const before = { ...next.config }
+    if (currentAgentId && currentAgentId !== next.config.currentAgentId) {
+      if (next.config.agents.some((a) => a.id === currentAgentId)) await next.setAgent(currentAgentId)
+    }
+    // After the agent, which may bring its own model.
+    if (currentModelId && currentModelId !== next.config.currentModelId) {
+      if (next.config.models.some((m) => m.id === currentModelId)) await next.setModel(currentModelId)
+    }
+    // After the model, which decides the levels.
+    if (currentEffortId && currentEffortId !== next.config.currentEffortId) {
+      if (next.config.efforts.some((e) => e.id === currentEffortId)) await next.setEffort(currentEffortId)
+    }
+    if (
+      before.currentAgentId !== next.config.currentAgentId ||
+      before.currentModelId !== next.config.currentModelId ||
+      before.currentEffortId !== next.config.currentEffortId
+    ) {
+      sendSession(next)
+    }
   }
 
   function requireSession() {
@@ -151,7 +215,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       const current = session
       const next = await ensureSession(connectorId)
       // Already running for this connector: report the current state again.
-      if (next === current) sendSession(next.connector.id, next.config)
+      if (next === current) sendSession(next)
     },
 
     async prompt({ connectorId, text }) {
@@ -161,24 +225,25 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       const active = await ensureSession(connectorId)
       const stopReason = await active.prompt(text)
       send({ type: "turn_end", stopReason })
+      await sendSessions() // new or changed title, newer updatedAt
     },
 
     async set_agent({ agentId }) {
       const active = requireSession()
       await active.setAgent(String(agentId))
-      sendSession(active.connector.id, active.config)
+      sendSession(active)
     },
 
     async set_model({ modelId }) {
       const active = requireSession()
       await active.setModel(String(modelId))
-      sendSession(active.connector.id, active.config)
+      sendSession(active)
     },
 
     async set_effort({ effortId }) {
       const active = requireSession()
       await active.setEffort(String(effortId))
-      sendSession(active.connector.id, active.config)
+      sendSession(active)
     },
 
     async set_cwd({ path }) {
@@ -194,27 +259,26 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       send({ type: "cwd", path: cwd })
       if (!previous) return
       // Same connector, agent and model in the new folder, so the pickers do not reset.
-      const next = await ensureSession(previous.connector.id)
-      const { currentAgentId, currentModelId, currentEffortId } = previous.config
-      const before = { ...next.config }
-      if (currentAgentId && currentAgentId !== next.config.currentAgentId) {
-        if (next.config.agents.some((a) => a.id === currentAgentId)) await next.setAgent(currentAgentId)
+      await restoreSelection(previous, await ensureSession(previous.connector.id))
+    },
+
+    async new_session({ connectorId }) {
+      const previous = session
+      endSession()
+      send({ type: "conversation", sessionId: null })
+      const next = await ensureSession(connectorId)
+      if (previous && previous.connector.id === next.connector.id) {
+        await restoreSelection(previous, next)
       }
-      // After the agent, which may bring its own model.
-      if (currentModelId && currentModelId !== next.config.currentModelId) {
-        if (next.config.models.some((m) => m.id === currentModelId)) await next.setModel(currentModelId)
+    },
+
+    async open_session({ connectorId, sessionId }) {
+      if (typeof sessionId !== "string" || !sessionId) {
+        throw new UserError("Expected { type: 'open_session', connectorId, sessionId }")
       }
-      // After the model, which decides the levels.
-      if (currentEffortId && currentEffortId !== next.config.currentEffortId) {
-        if (next.config.efforts.some((e) => e.id === currentEffortId)) await next.setEffort(currentEffortId)
-      }
-      if (
-        before.currentAgentId !== next.config.currentAgentId ||
-        before.currentModelId !== next.config.currentModelId ||
-        before.currentEffortId !== next.config.currentEffortId
-      ) {
-        sendSession(next.connector.id, next.config)
-      }
+      if (session?.id === sessionId) return // already open
+      send({ type: "conversation", sessionId })
+      await ensureSession(connectorId, sessionId)
     },
   }
 

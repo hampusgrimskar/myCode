@@ -147,7 +147,8 @@ export function PromptInput({
           disabled={disabled}
           rows={3}
         />
-        <InputGroupAddon align="block-end" className="justify-end gap-2">
+        {/* Wraps onto a second line when the box is too narrow for all pickers. */}
+        <InputGroupAddon align="block-end" className="flex-wrap justify-end gap-2">
           <ChoiceSelect
             label="Connector"
             choices={pickers.connectors}
