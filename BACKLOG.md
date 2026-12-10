@@ -29,32 +29,7 @@ sessions in the folder (Kiro CLI V3); one can be opened with its history, or a n
 
 ## In progress
 
-### Session sidebar (branch `feat/session-sidebar`)
-- Goal: a left sidebar with the agent's saved sessions in the current folder; open one to see
-  its history and continue it, or start a new one. Kiro CLI V3 only (user's choice).
-- Probed (kiro-cli 3.10.1): V3 `initialize` offers `loadSession` and `sessionCapabilities`
-  list/close/delete/fork; V2 only `loadSession` (`session/list` = Method not found).
-  `session/list {cwd}` returns `{sessionId, cwd, title, updatedAt}`, all in one page. Every
-  `session/new` is saved, titled "New Session" until the first prompt. `session/load` (~0.5 s)
-  replays `user_message_chunk`, `tool_call`/`tool_call_update`, `agent_message_chunk` before
-  answering with `modes` + `configOptions`. Live titles come in `session_info_update.title`.
-- Done so far: server `AgentSession.start(..., openId)` (`session/load`), `listSessions()`,
-  `user_text` / `title` events; `/ws` `new_session`, `open_session`, `sessions`,
-  `conversation`, `user_text`, `sessionId` in `session`. Web: `components/session-sidebar.tsx`
-  (New session, grouped Today / Yesterday / Previous 7 days / Older), toggle in the header (open
-  by default from 1024 px; slides in/out in 200 ms, none with reduced motion, inert when
-  closed), replayed messages without "To …". Fake agent `--v3` saves sessions;
-  2 new tests, `npm test` 51/51 (4 runs). Build, lint, typecheck clean.
-- Verified with real `kiro-cli` 3.10.1 (browser, :3099): prompt → sidebar entry renamed to
-  Kiro's title; New session → second entry; opening the first replays prompt, Read File tool
-  call and reply, and a follow-up prompt remembers it; folder change shows that folder's list
-  and back; narrow window starts collapsed; dark mode; console 0 errors.
-- Animation measured in the browser: width 240 → 76 → 26 → 0 px at 0 / 60 / 120 / 260 ms while
-  the list slides left and the conversation column follows; reverse on open.
-- Narrow windows: the conversation column has `min-w-0` (a long code line kept it 768 px wide and
-  pushed it out of view when the sidebar opened) and the prompt pickers wrap. Measured at 600,
-  700 and 900 px with the sidebar open: nothing wider than the window; the code block scrolls.
-- Next step: commit and open a PR.
+_Nothing in progress._
 
 ## Next up
 
@@ -105,6 +80,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: Scrollbars follow the theme (no white tracks in dark mode), thin. Verified with visible scrollbars in light and dark. PR #12.
 - 2026-12-10: Kiro CLI V3 support (config options for agent/model/effort; V3 tool call output, diffs, paths); V2 still works. 49 tests; verified with real `kiro-cli` 3.10.1 in the browser and with both engines on the server. PR #13.
 - 2026-12-10: Full-width header on wide windows; conversation and prompt stay a centred 768 px column. Verified at 1920, 2560 and 800 px. PR #14.
+- 2026-12-10: Session sidebar: Kiro CLI V3 saved sessions of the folder (`session/list`), open with history (`session/load`), New session; slides in/out; narrow windows fixed (column `min-w-0`, pickers wrap). 51 tests; verified with real `kiro-cli` 3.10.1 in the browser. PR #15.
 
 ## Decisions
 
