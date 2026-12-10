@@ -30,7 +30,10 @@ import { DirectoryError, resolveDirectory } from "./dirs.js"
  *                                              empty lists = the connector does not offer them
  *   { type: "cwd", path }                      the directory changed; a new session follows
  *   { type: "agent_text", text }               streamed reply chunk
- *   { type: "permission_request", id, title, kind, command, options: [{ id, name, kind }] }
+ *   { type: "tool_call", id, title, kind, status, command, output, exitCode, diffs, truncated }
+ *                                              a tool call started or changed (whole state)
+ *   { type: "permission_request", id, toolCallId, title, kind, command,
+ *     options: [{ id, name, kind }] }
  *                                              the agent waits until the UI answers
  *   { type: "permission_closed", id }          the request was withdrawn (e.g. session ended)
  *   { type: "turn_end", stopReason }           the reply is complete
@@ -128,6 +131,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       cwd,
       (event) => {
         if (event.type === "config_changed") sendSession(connector.id, event.config)
+        else if (event.type === "tool_call") send({ type: "tool_call", ...event.call })
         else send(event)
       },
       askPermission

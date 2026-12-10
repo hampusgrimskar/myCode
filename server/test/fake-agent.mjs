@@ -4,6 +4,8 @@
 // `tool_call` update, then the request without `kind`) and reply with the outcome;
 // "permission-withdraw" asks and withdraws the request after 100 ms. "slow" streams "chunk N "
 // every 50 ms for 2 s. `session/cancel` ends the running prompt with stopReason "cancelled".
+// "tools" runs a shell tool the way Kiro reports it (tool_call, streamed output, then completed
+// with rawOutput and exit status 1).
 // Offers two agents (ACP modes) and two models; with --plain it offers neither.
 // Like Kiro, reports effort levels in `_kiro.dev/metadata` (model "big": low/medium/high,
 // "small": none) and sets them with `_kiro.dev/commands/execute` (`/effort`).
@@ -120,6 +122,33 @@ const app = acp
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } },
       })
 
+    if (text === "tools") {
+      const update = (u) =>
+        client.notify(acp.methods.client.session.update, { sessionId: params.sessionId, update: u })
+      await update({
+        sessionUpdate: "tool_call",
+        toolCallId: "t9",
+        title: "Running: cat nope.txt",
+        kind: "execute",
+        rawInput: { command: "cat nope.txt" },
+      })
+      await update({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "t9",
+        content: [{ type: "content", content: { type: "text", text: "cat: nope.txt: missing\n" } }],
+      })
+      await update({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "t9",
+        status: "completed",
+        rawOutput: {
+          items: [{ Json: { exit_status: "exit status: 1", stdout: "", stderr: "cat: nope.txt: missing\n" } }],
+        },
+      })
+      await say("The file is missing.")
+      return { stopReason: "end_turn" }
+    }
+
     if (text === "slow") {
       for (let i = 1; i <= 40; i++) {
         if (cancelled) return { stopReason: "cancelled" }
@@ -136,7 +165,12 @@ const app = acp
       const toolCall = { toolCallId: "t1", title: "Running: echo hi", rawInput: { command: "echo hi" } }
       await client.notify(acp.methods.client.session.update, {
         sessionId: params.sessionId,
-        update: { sessionUpdate: "tool_call", kind: "execute", ...toolCall },
+        update: {
+          sessionUpdate: "tool_call",
+          kind: "execute",
+          _meta: { kiro: { toolName: "shell" } },
+          ...toolCall,
+        },
       })
       const withdraw = new AbortController()
       if (text === "permission-withdraw") setTimeout(() => withdraw.abort(), 100)
@@ -162,6 +196,19 @@ const app = acp
         outcome = "withdrawn"
       }
       if (cancelled) return { stopReason: "cancelled" }
+      if (outcome !== "selected allow_once" && outcome !== "selected allow_always") {
+        // Like Kiro: the denied call fails, renamed to its bare tool name.
+        await client.notify(acp.methods.client.session.update, {
+          sessionId: params.sessionId,
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "t1",
+            status: "failed",
+            title: "shell",
+            content: [{ type: "content", content: { type: "text", text: "User denied tool execution" } }],
+          },
+        })
+      }
       await say(`outcome: ${outcome}`)
       return { stopReason: "end_turn" }
     }

@@ -4,7 +4,8 @@ import { DirectoryPicker } from "@/components/directory-picker"
 import { PermissionCard } from "@/components/permission-card"
 import { PromptInput } from "@/components/prompt-input"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
-import { useAgent, type ChatEntry } from "@/lib/agent"
+import { ToolCallEntry } from "@/components/tool-call-entry"
+import { isWaitingForAnswer, useAgent, type ChatEntry } from "@/lib/agent"
 import { cn } from "@/lib/utils"
 
 interface EntryProps {
@@ -31,6 +32,10 @@ function Entry({ entry, onAnswerPermission }: EntryProps) {
           onAnswer={(optionId) => onAnswerPermission(entry.request.id, optionId)}
         />
       )
+    case "tool":
+      return (
+        <ToolCallEntry call={entry.call} permission={entry.permission} onAnswer={onAnswerPermission} />
+      )
     case "notice":
     case "error":
       return (
@@ -51,7 +56,11 @@ export function App() {
   const agent = useAgent()
   const { status, cwd, setCwd, entries, running, session, pending } = agent
   const connected = status === "connected"
-  const waitingForAnswer = entries.some((e) => e.role === "permission" && e.answer === null)
+  const waitingForAnswer = isWaitingForAnswer(entries)
+  // A running tool shows its own spinner, so no "Thinking…" below it.
+  const last = entries.at(-1)
+  const toolRunning =
+    last?.role === "tool" && (last.call.status === "pending" || last.call.status === "in_progress")
 
   // Follow new messages while the user is at the bottom; leave them alone if they scrolled up.
   const conversationRef = useRef<HTMLElement>(null)
@@ -97,7 +106,7 @@ export function App() {
           <Entry key={index} entry={entry} onAnswerPermission={agent.answerPermission} />
         ))}
         {/* No "Thinking…" while the agent waits for an answer or is already writing. */}
-        {running && !waitingForAnswer && entries.at(-1)?.role !== "agent" && (
+        {running && !waitingForAnswer && !toolRunning && last?.role !== "agent" && (
           <ThinkingIndicator label={agent.stopping ? "Stopping…" : "Thinking…"} />
         )}
       </main>
