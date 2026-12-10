@@ -1,5 +1,6 @@
 import { FolderIcon, PlusIcon } from "lucide-react"
 
+import { AgentIcon } from "@/components/agent-icon"
 import { Button } from "@/components/ui/button"
 import type { ConnectorInfo, SavedSession } from "@/lib/agent"
 import { cn } from "@/lib/utils"
@@ -88,14 +89,15 @@ export function SessionSidebar({
                     disabled={disabled}
                     onClick={() => onOpen(session.connectorId, session.id)}
                     className={cn(
-                      "flex w-full min-w-0 items-baseline gap-2 rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+                      "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
                       isCurrent && "bg-muted"
                     )}
                   >
+                    <AgentIcon connectorId={session.connectorId} className="size-3.5 shrink-0" />
                     <span className={cn("min-w-0 flex-1 truncate", isCurrent && "font-medium")}>
                       {title}
                     </span>
-                    <span className="shrink-0 text-xs text-muted-foreground">{agentName}</span>
+                    <span className="sr-only">({agentName})</span>
                   </button>
                 </li>
               )

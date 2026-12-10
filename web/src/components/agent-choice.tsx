@@ -1,5 +1,6 @@
 import { CheckIcon } from "lucide-react"
 
+import { AgentIcon } from "@/components/agent-icon"
 import { Logo } from "@/components/logo"
 import {
   describeOption,
@@ -78,8 +79,9 @@ export function AgentChoice({
                 disabled && !selected && "opacity-50"
               )}
             >
-              <span className="flex items-center justify-between gap-2 font-medium">
-                {connector.name}
+              <span className="flex items-center gap-2 font-medium">
+                <AgentIcon connectorId={connector.id} className="size-5 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{connector.name}</span>
                 {selected && !error && <CheckIcon className="size-4 shrink-0" />}
               </span>
               <span
