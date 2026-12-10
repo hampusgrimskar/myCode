@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { Readable, Writable } from "node:stream"
 import * as acp from "@agentclientprotocol/sdk"
 import type { Connector } from "./connectors.js"
+import { summarizeToolCall, type ToolCallInfo } from "./tool-calls.js"
 
 /** An agent (ACP "mode") or a model the user can pick. */
 export interface Choice {
@@ -24,6 +25,8 @@ export interface SessionConfig {
 /** What a session reports back. Sent to the UI as-is. */
 /** A tool call the agent wants to run; the user picks one of `options`. */
 export interface PermissionRequest {
+  /** The tool call this is about (also sent as a `tool_call` event). */
+  toolCallId: string
   title: string
   /** ACP tool kind, e.g. "execute", "edit", "read". */
   kind: string | null
@@ -40,6 +43,8 @@ export type AskPermission = (request: PermissionRequest, signal: AbortSignal) =>
 
 export type AgentEvent =
   | { type: "agent_text"; text: string }
+  /** A tool call started or changed; the whole current state. */
+  | { type: "tool_call"; call: ToolCallInfo }
   /** The agent changed the selection itself (e.g. a new agent brings its own model). */
   | { type: "config_changed"; config: SessionConfig }
 
@@ -159,8 +164,16 @@ export class AgentSession {
           update.sessionUpdate === "tool_call" ||
           update.sessionUpdate === "tool_call_update"
         ) {
-          const { sessionUpdate: _, ...call } = update
-          toolCalls.set(call.toolCallId, { ...toolCalls.get(call.toolCallId), ...call })
+          const { sessionUpdate: _, ...change } = update
+          const previous = toolCalls.get(change.toolCallId)
+          // Kiro's "failed" update renames the call to its bare tool name ("shell"); keep the
+          // descriptive title ("Running: echo hi") from the earlier tool_call.
+          const toolName = (previous?._meta as { kiro?: { toolName?: string } } | null | undefined)
+            ?.kiro?.toolName
+          if (previous?.title && toolName && change.title === toolName) delete change.title
+          const call = { ...previous, ...change }
+          toolCalls.set(call.toolCallId, call)
+          onEvent({ type: "tool_call", call: summarizeToolCall(call) })
         } else if (update.sessionUpdate === "current_mode_update" && session) {
           session.config.currentAgentId = update.currentModeId
           onEvent({ type: "config_changed", config: session.config })
@@ -203,6 +216,7 @@ export class AgentSession {
         const input = call.rawInput as { command?: unknown } | null | undefined
         const optionId = await askPermission(
           {
+            toolCallId: call.toolCallId,
             title: call.title ?? "Run a tool",
             kind: call.kind ?? null,
             // Only shell tools: Kiro's file tool also has a `command` ("create", "append", ...).

@@ -111,6 +111,7 @@ describe("agent socket", () => {
     assert.deepEqual(request, {
       type: "permission_request",
       id: request.id,
+      toolCallId: "t1",
       title: "Running: echo hi",
       kind: "execute", // taken from the earlier tool_call update
       command: "echo hi",
@@ -120,6 +121,40 @@ describe("agent socket", () => {
         { id: "reject_once", name: "No", kind: "reject_once" },
       ],
     })
+  })
+
+  test("tool calls are forwarded with their whole state on every change", async () => {
+    const c = await open(server)
+    c.prompt("tools")
+    await c.until((m) => m.type === "turn_end")
+    const calls = c.messages.filter((m) => m.type === "tool_call")
+    assert.deepEqual(
+      calls.map((m) => [m.status, m.output, m.exitCode]),
+      [
+        ["pending", "", null],
+        ["pending", "cat: nope.txt: missing\n", null],
+        ["completed", "cat: nope.txt: missing\n", 1],
+      ]
+    )
+    assert.ok(calls.every((m) => m.id === "t9" && m.command === "cat nope.txt"))
+    // The reply comes after the tool call.
+    const replyAt = c.messages.findIndex((m) => m.type === "agent_text")
+    assert.ok(replyAt > c.messages.indexOf(calls[2]))
+    c.socket.close()
+  })
+
+  test("a denied tool call fails but keeps its descriptive title", async () => {
+    const c = await open(server)
+    c.prompt("permission")
+    const request = await c.until((m) => m.type === "permission_request")
+    c.socket.send(JSON.stringify({ type: "permission_response", id: request.id, optionId: "reject_once" }))
+    await c.until((m) => m.type === "turn_end")
+    const last = c.messages.filter((m) => m.type === "tool_call").at(-1)
+    assert.deepEqual(
+      [last.status, last.title, last.output],
+      ["failed", "Running: echo hi", "User denied tool execution"]
+    )
+    c.socket.close()
   })
 
   test("the chosen option goes back to the agent", async () => {

@@ -27,9 +27,23 @@ export interface SessionInfo {
   currentEffortId: string | null
 }
 
+/** A tool call as the server reports it (server/src/tool-calls.ts). */
+export interface ToolCallInfo {
+  id: string
+  title: string
+  kind: string | null
+  status: "pending" | "in_progress" | "completed" | "failed"
+  command: string | null
+  output: string
+  exitCode: number | null
+  diffs: Array<{ path: string; oldText: string | null; newText: string }>
+  truncated: boolean
+}
+
 /** A tool call the agent wants to run (from the server's permission_request). */
 export interface PermissionInfo {
   id: string
+  toolCallId: string
   title: string
   kind: string | null
   command: string | null
@@ -41,6 +55,7 @@ type ServerMessage =
   | ({ type: "session" } & SessionInfo)
   | { type: "cwd"; path: string }
   | { type: "agent_text"; text: string }
+  | ({ type: "tool_call" } & ToolCallInfo)
   | ({ type: "permission_request" } & PermissionInfo)
   | { type: "permission_closed"; id: string }
   | { type: "turn_end"; stopReason: string }
@@ -52,10 +67,43 @@ export type ChatEntry =
   | { role: "agent"; text: string }
   /** `answer`: name of the chosen option; "withdrawn" when the agent no longer waits. */
   | { role: "permission"; request: PermissionInfo; answer: string | null }
+  /** A tool call; its permission request (if any) is shown inside it. */
+  | {
+      role: "tool"
+      call: ToolCallInfo
+      permission: { request: PermissionInfo; answer: string | null } | null
+    }
   | { role: "notice"; text: string }
   | { role: "error"; text: string }
 
 export type Status = "connecting" | "connected" | "offline" | "no token"
+
+/** Sets the answer of an unanswered permission request, wherever it is shown. */
+function setPermissionAnswer(
+  entries: ChatEntry[],
+  id: string,
+  answerFor: (request: PermissionInfo) => string
+): ChatEntry[] {
+  return entries.map((entry) => {
+    if (entry.role === "permission" && entry.request.id === id && !entry.answer) {
+      return { ...entry, answer: answerFor(entry.request) }
+    }
+    if (entry.role === "tool" && entry.permission?.request.id === id && !entry.permission.answer) {
+      const request = entry.permission.request
+      return { ...entry, permission: { request, answer: answerFor(request) } }
+    }
+    return entry
+  })
+}
+
+/** True while the agent waits for the user to answer a permission request. */
+export function isWaitingForAnswer(entries: ChatEntry[]) {
+  return entries.some(
+    (e) =>
+      (e.role === "permission" && e.answer === null) ||
+      (e.role === "tool" && e.permission !== null && e.permission.answer === null)
+  )
+}
 
 const nameOf = (choices: Choice[], id: string | null) =>
   choices.find((c) => c.id === id)?.name ?? id
@@ -154,20 +202,31 @@ export function useAgent() {
             return [...prev, { role: "agent", text: message.text }]
           })
           break
+        case "tool_call": {
+          const { id, title, kind, status, command, output, exitCode, diffs, truncated } = message
+          const call = { id, title, kind, status, command, output, exitCode, diffs, truncated }
+          setEntries((prev) => {
+            const index = prev.findIndex((e) => e.role === "tool" && e.call.id === call.id)
+            if (index === -1) return [...prev, { role: "tool", call, permission: null }]
+            return prev.map((e, i) => (i === index && e.role === "tool" ? { ...e, call } : e))
+          })
+          break
+        }
         case "permission_request": {
-          const { id, title, kind, command, options } = message
-          const request = { id, title, kind, command, options }
-          setEntries((prev) => [...prev, { role: "permission", request, answer: null }])
+          const { id, toolCallId, title, kind, command, options } = message
+          const request = { id, toolCallId, title, kind, command, options }
+          setEntries((prev) => {
+            // Shown inside the tool call it is about; on its own if that is unknown.
+            const index = prev.findIndex((e) => e.role === "tool" && e.call.id === toolCallId)
+            if (index === -1) return [...prev, { role: "permission", request, answer: null }]
+            return prev.map((e, i) =>
+              i === index && e.role === "tool" ? { ...e, permission: { request, answer: null } } : e
+            )
+          })
           break
         }
         case "permission_closed":
-          setEntries((prev) =>
-            prev.map((entry) =>
-              entry.role === "permission" && entry.request.id === message.id && !entry.answer
-                ? { ...entry, answer: "withdrawn" }
-                : entry
-            )
-          )
+          setEntries((prev) => setPermissionAnswer(prev, message.id, () => "withdrawn"))
           break
         case "turn_end":
           setRunning(false)
@@ -225,11 +284,11 @@ export function useAgent() {
   const answerPermission = useCallback((id: string, optionId: string | null) => {
     if (!post({ type: "permission_response", id, optionId })) return
     setEntries((prev) =>
-      prev.map((entry) => {
-        if (entry.role !== "permission" || entry.request.id !== id) return entry
-        const option = entry.request.options.find((o) => o.id === optionId)
-        return { ...entry, answer: option?.name ?? "Cancelled" }
-      })
+      setPermissionAnswer(
+        prev,
+        id,
+        (request) => request.options.find((o) => o.id === optionId)?.name ?? "Cancelled"
+      )
     )
   }, [])
 

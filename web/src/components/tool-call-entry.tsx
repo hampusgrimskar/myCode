@@ -1,0 +1,156 @@
+import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react"
+
+import { PermissionButtons } from "@/components/permission-card"
+import { Spinner } from "@/components/ui/spinner"
+import type { PermissionInfo, ToolCallInfo } from "@/lib/agent"
+import { ToolIcon } from "@/lib/tool-kinds"
+import { cn } from "@/lib/utils"
+
+function StatusLabel({
+  call,
+  awaitingAnswer,
+}: {
+  call: ToolCallInfo
+  awaitingAnswer: boolean
+}) {
+  if (call.status === "failed") {
+    return (
+      <span className="flex items-center gap-1 text-destructive">
+        <XIcon className="size-3.5" aria-hidden /> Failed
+      </span>
+    )
+  }
+  if (call.status === "completed") {
+    // Kiro reports a failing command as "completed"; only the exit code shows it.
+    if (call.exitCode !== null && call.exitCode !== 0) {
+      return (
+        <span className="flex items-center gap-1 text-destructive">
+          <XIcon className="size-3.5" aria-hidden /> Exit {call.exitCode}
+        </span>
+      )
+    }
+    return (
+      <span className="flex items-center gap-1">
+        <CheckIcon className="size-3.5" aria-hidden /> Done
+      </span>
+    )
+  }
+  return (
+    <span className="flex items-center gap-1">
+      <Spinner className="size-3.5 motion-reduce:animate-none" aria-hidden />
+      {awaitingAnswer ? "Needs approval" : "Running"}
+    </span>
+  )
+}
+
+function Diff({ diff }: { diff: ToolCallInfo["diffs"][number] }) {
+  const lines = (text: string) =>
+    (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n")
+  return (
+    <div className="overflow-hidden rounded border">
+      <div className="border-b bg-muted px-2 py-1 font-mono text-xs break-all">
+        {diff.path}
+      </div>
+      <pre className="overflow-x-auto py-1 font-mono text-xs">
+        {diff.oldText !== null &&
+          lines(diff.oldText).map((line, i) => (
+            <div
+              key={`-${i}`}
+              className="bg-red-500/10 px-2 text-red-700 dark:text-red-400"
+            >
+              - {line}
+            </div>
+          ))}
+        {lines(diff.newText).map((line, i) => (
+          <div
+            key={`+${i}`}
+            className="bg-green-500/10 px-2 text-green-700 dark:text-green-400"
+          >
+            + {line}
+          </div>
+        ))}
+      </pre>
+    </div>
+  )
+}
+
+interface ToolCallEntryProps {
+  call: ToolCallInfo
+  /** The agent's permission request for this tool call, if it asked. */
+  permission: { request: PermissionInfo; answer: string | null } | null
+  onAnswer: (permissionId: string, optionId: string) => void
+}
+
+/** One tool call: icon, title and status; output or diff on click; approval buttons if asked. */
+export function ToolCallEntry({
+  call,
+  permission,
+  onAnswer,
+}: ToolCallEntryProps) {
+  const awaitingAnswer = permission !== null && permission.answer === null
+  const hasDetails = call.output.length > 0 || call.diffs.length > 0
+
+  const header = (
+    <>
+      <ToolIcon
+        kind={call.kind}
+        className="size-4 shrink-0 text-muted-foreground"
+        aria-hidden
+      />
+      <span className="min-w-0 flex-1 truncate font-mono">{call.title}</span>
+      <span className="shrink-0 text-xs text-muted-foreground">
+        <StatusLabel call={call} awaitingAnswer={awaitingAnswer} />
+      </span>
+    </>
+  )
+
+  return (
+    <div
+      role="group"
+      aria-label={`Tool call: ${call.title}`}
+      className={cn("rounded-lg border", awaitingAnswer && "border-ring")}
+    >
+      {hasDetails ? (
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 select-none [&::-webkit-details-marker]:hidden">
+            <ChevronRightIcon
+              className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none"
+              aria-hidden
+            />
+            {header}
+          </summary>
+          <div className="flex flex-col gap-2 border-t px-3 py-2">
+            {call.diffs.map((diff, i) => (
+              <Diff key={i} diff={diff} />
+            ))}
+            {call.output && (
+              <pre className="max-h-64 overflow-auto rounded bg-muted px-2 py-1 font-mono text-xs break-all whitespace-pre-wrap">
+                {call.output}
+              </pre>
+            )}
+            {call.truncated && (
+              <div className="text-xs text-muted-foreground">
+                Output cut off (too long).
+              </div>
+            )}
+          </div>
+        </details>
+      ) : (
+        <div className="flex items-center gap-2 px-3 py-2">
+          <span className="size-3.5 shrink-0" aria-hidden />
+          {header}
+        </div>
+      )}
+
+      {permission && (
+        <div className="px-3 pb-3">
+          <PermissionButtons
+            request={permission.request}
+            answer={permission.answer}
+            onAnswer={(optionId) => onAnswer(permission.request.id, optionId)}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
