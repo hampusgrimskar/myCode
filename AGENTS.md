@@ -21,7 +21,7 @@ Assume you have no memory of earlier sessions; the backlog is the memory.
 
 ## Environment
 
-- Node 24. If `node`/`npm` is not on PATH, prefix commands with `export PATH=~/.nvm/versions/node/v24.15.0/bin:$PATH;`.
+- Node 24. If `node`/`npm` is not on PATH, prefix commands with `export PATH=$(ls -d ~/.nvm/versions/node/v24.*/bin | tail -1):$PATH;`.
 - Run everything from the repo root.
 
 ## Seeing and driving the running app

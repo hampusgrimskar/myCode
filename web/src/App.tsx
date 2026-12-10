@@ -3,6 +3,7 @@ import { PanelLeftIcon } from "lucide-react"
 
 import { BranchPicker } from "@/components/branch-picker"
 import { DirectoryPicker } from "@/components/directory-picker"
+import { Logo } from "@/components/logo"
 import { Markdown } from "@/components/markdown"
 import { PermissionCard } from "@/components/permission-card"
 import { PromptInput } from "@/components/prompt-input"
@@ -91,7 +92,9 @@ export function App() {
           >
             <PanelLeftIcon />
           </Button>
-          <h1 className="shrink-0 font-medium">my-code</h1>
+          <h1 className="shrink-0">
+            <Logo className="h-6 w-auto" />
+          </h1>
         </div>
         {/* Takes the rest of the row; a long path is cut off rather than pushing into the title. */}
         <div className="flex min-w-0 flex-1 justify-end">
