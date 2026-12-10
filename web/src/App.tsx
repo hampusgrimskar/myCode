@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react"
 import { DirectoryPicker } from "@/components/directory-picker"
 import { PermissionCard } from "@/components/permission-card"
 import { PromptInput } from "@/components/prompt-input"
+import { ThinkingIndicator } from "@/components/thinking-indicator"
 import { useAgent, type ChatEntry } from "@/lib/agent"
 import { cn } from "@/lib/utils"
 
@@ -97,9 +98,7 @@ export function App() {
         ))}
         {/* No "Thinking…" while the agent waits for an answer or is already writing. */}
         {running && !waitingForAnswer && entries.at(-1)?.role !== "agent" && (
-          <div role="status" className="text-muted-foreground">
-            Thinking…
-          </div>
+          <ThinkingIndicator label={agent.stopping ? "Stopping…" : "Thinking…"} />
         )}
       </main>
 

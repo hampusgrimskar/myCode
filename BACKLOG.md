@@ -19,7 +19,7 @@ answered from cards in the chat, and a running reply can be stopped. Replies are
 
 | Area | State |
 |---|---|
-| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: header with working-directory picker (`components/directory-picker.tsx`), conversation as plain text with permission cards (`components/permission-card.tsx`), auto-scroll while at the bottom, prompt box with connector, agent, model and effort selects and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
+| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: header with working-directory picker (`components/directory-picker.tsx`), conversation as plain text with permission cards (`components/permission-card.tsx`), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), prompt box with connector, agent, model and effort selects and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation: ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`, only `kiro-cli acp`) in the working directory as soon as it is selected, and reports its agents (ACP modes), models and effort levels (Kiro extension); protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
@@ -33,15 +33,14 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Thinking animation** while waiting for the agent (before the first reply chunk and between
-   tool calls), replacing the static "Thinking…" text. shadcn has a `shimmer` utility and an
-   AI Elements "Reasoning" component; ACP `agent_thought_chunk` can also carry the thinking text.
-2. **Show tool calls** in the conversation from `session/update` `tool_call` / `tool_call_update`
+1. **Show tool calls** in the conversation from `session/update` `tool_call` / `tool_call_update`
    (title, kind, status pending → completed/failed, output). Kiro sends these today, e.g.
    "Running: echo …" with `rawOutput.stdout`; the server already tracks them for permissions.
-3. **Render Markdown** in agent replies (headings, lists, bold, code blocks); replies are plain
+2. **Render Markdown** in agent replies (headings, lists, bold, code blocks); replies are plain
    text now, so `**bold**` shows as typed. ACP's default reply format is Markdown.
-4. **Plans** from `session/update` `plan`.
+3. **Plans** from `session/update` `plan`.
+4. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
+   above the reply. Kiro sends it for some models (seen with `claude-opus-4.6` at max effort).
 5. **Claude Code and Codex connectors** via `@agentclientprotocol/claude-agent-acp` and
    `@agentclientprotocol/codex-acp` (verify the Codex package exists on npm first).
 6. **Content-Security-Policy** for the web UI (removes the Electron security warning).
@@ -123,3 +122,5 @@ Record decisions here so they are not re-discussed. Include the reason.
   because Kiro mis-answers a prompt sent right after a cancelled turn.
 - **Prompt box stays enabled while a reply runs** (typing yes, sending no), so the Stop button is
   not dimmed by InputGroup's disabled style.
+- **Thinking indicator uses shadcn's `Spinner` + `shimmer`** (no extra dependency); both stop with
+  `prefers-reduced-motion`.
