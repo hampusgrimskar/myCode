@@ -7,6 +7,7 @@ import {
 } from "./acp-session.js"
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
+import { GitError, gitBranch, gitBranches, gitSwitch } from "./git.js"
 import type { SessionFolders } from "./session-folders.js"
 
 /**
@@ -22,6 +23,7 @@ import type { SessionFolders } from "./session-folders.js"
  *                                              continues there if the agent can open sessions,
  *                                              otherwise a new one starts ("conversation")
  *   { type: "new_session", connectorId }       start a new conversation (keeps agent, model, effort)
+ *   { type: "switch_branch", branch }          git switch to a local branch of the directory
  *   { type: "open_session", connectorId, sessionId }   open a saved session from "sessions", in
  *                                              its folder ("cwd" first if that differs)
  *   { type: "permission_response", id, optionId }   answer a permission_request (null = cancel);
@@ -43,6 +45,10 @@ import type { SessionFolders } from "./session-folders.js"
  *                                              conversation; an opened one replays its history
  *                                              (user_text, agent_text, tool_call), then "session"
  *   { type: "cwd", path }                      the directory changed; the session restarts there
+ *   { type: "git", branch, branches }          git branch of the directory (short hash when
+ *                                              detached, null outside a repo) and its local
+ *                                              branches; after hello, each directory change, each
+ *                                              turn and switch_branch
  *   { type: "user_text", text }                user message chunk (only in a replay)
  *   { type: "agent_text", text }               streamed reply chunk
  *   { type: "tool_call", id, title, kind, status, command, output, exitCode, diffs, truncated }
@@ -63,6 +69,7 @@ export type ClientMessage =
   | { type: "set_cwd"; path: string }
   | { type: "new_session"; connectorId: string }
   | { type: "open_session"; connectorId: string; sessionId: string }
+  | { type: "switch_branch"; branch: string }
   | { type: "permission_response"; id: string; optionId: string | null }
   | { type: "cancel" }
 
@@ -110,6 +117,13 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   const send = (message: object) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
   }
+  /** Sends the git branch of the working directory (the agent may switch it during a turn). */
+  async function sendGit() {
+    const folder = cwd
+    const [branch, branches] = await Promise.all([gitBranch(folder), gitBranches(folder)])
+    if (folder === cwd) send({ type: "git", branch, branches })
+  }
+
   const sendSession = (active: AgentSession) =>
     send({ type: "session", connectorId: active.connector.id, sessionId: active.id, ...active.config })
 
@@ -268,6 +282,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       const stopReason = await active.prompt(note ? folderNote(note) + text : text)
       if (active === session && pendingFolderNote === note) pendingFolderNote = null
       send({ type: "turn_end", stopReason })
+      await sendGit()
       await sendSessions() // new or changed title, newer updatedAt
     },
 
@@ -299,6 +314,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       }
       const previous = session
       send({ type: "cwd", path: cwd })
+      void sendGit()
       if (!previous) return
       // Same connector, agent and model in the new folder, so the pickers do not reset.
       if (previous.canLoad) {
@@ -328,6 +344,20 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       }
     },
 
+    async switch_branch({ branch }) {
+      if (typeof branch !== "string" || !branch) {
+        throw new UserError("Expected { type: 'switch_branch', branch }")
+      }
+      try {
+        await gitSwitch(cwd, branch)
+      } catch (error) {
+        if (error instanceof GitError) throw new UserError(error.message)
+        throw error
+      } finally {
+        await sendGit() // the current state either way
+      }
+    },
+
     async open_session({ connectorId, sessionId }) {
       if (typeof sessionId !== "string" || !sessionId) {
         throw new UserError("Expected { type: 'open_session', connectorId, sessionId }")
@@ -347,6 +377,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       if (target !== cwd) {
         cwd = target
         send({ type: "cwd", path: cwd })
+        void sendGit()
       }
       send({ type: "conversation", sessionId })
       await ensureSession(connectorId, sessionId)
@@ -354,6 +385,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   }
 
   send({ type: "hello", connectors: connectors.map(publicConnector), cwd })
+  void sendGit()
 
   socket.on("message", (data) => {
     let message: Record<string, unknown>

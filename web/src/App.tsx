@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { PanelLeftIcon } from "lucide-react"
 
+import { BranchPicker } from "@/components/branch-picker"
 import { DirectoryPicker } from "@/components/directory-picker"
 import { Markdown } from "@/components/markdown"
 import { PermissionCard } from "@/components/permission-card"
@@ -162,6 +163,16 @@ export function App() {
 
           <div className="pr-6">
             <div className="mx-auto w-full max-w-3xl">
+              {agent.gitBranch && (
+                <div className="flex min-w-0 pb-1">
+                  <BranchPicker
+                    branch={agent.gitBranch}
+                    branches={agent.gitBranches}
+                    disabled={!connected || running || pending}
+                    onSwitch={agent.switchBranch}
+                  />
+                </div>
+              )}
               <PromptInput
                 pickers={{
                   connectors: agent.connectors,

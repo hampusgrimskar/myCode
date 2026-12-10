@@ -69,6 +69,7 @@ type ServerMessage =
   | { type: "sessions"; sessions: SavedSession[] }
   | { type: "conversation"; sessionId: string | null }
   | { type: "cwd"; path: string }
+  | { type: "git"; branch: string | null; branches: string[] }
   | { type: "user_text"; text: string }
   | { type: "agent_text"; text: string }
   | ({ type: "tool_call" } & ToolCallInfo)
@@ -146,6 +147,10 @@ export function useAgent() {
   const [pending, setPending] = useState(false)
   /** The agent's working directory, as reported by the server. */
   const [cwd, setCwdState] = useState<string | null>(null)
+  /** Git branch of the working directory (short hash when detached); null outside a repo. */
+  const [gitBranch, setGitBranch] = useState<string | null>(null)
+  /** Local branches of the repository, to switch to. */
+  const [gitBranches, setGitBranches] = useState<string[]>([])
   const [entries, setEntries] = useState<ChatEntry[]>([])
   /** The agent's saved sessions in all folders; empty if it cannot list them. */
   const [sessions, setSessions] = useState<SavedSession[]>([])
@@ -204,6 +209,10 @@ export function useAgent() {
           setPending(false)
           break
         }
+        case "git":
+          setGitBranch(message.branch)
+          setGitBranches(message.branches)
+          break
         case "sessions":
           setSessions(message.sessions)
           break
@@ -349,6 +358,11 @@ export function useAgent() {
     }
   }, [])
 
+  /** git switch in the working directory; the server answers with "git" (or "error"). */
+  const switchBranch = useCallback((branch: string) => {
+    post({ type: "switch_branch", branch })
+  }, [])
+
   /** Asks the server to switch directory; the reply arrives as a "cwd" (or "error") message. */
   const setCwd = useCallback((path: string) => {
     post({ type: "set_cwd", path })
@@ -367,6 +381,9 @@ export function useAgent() {
     answerPermission,
     cwd,
     setCwd,
+    gitBranch,
+    gitBranches,
+    switchBranch,
     sessions,
     newSession,
     openSession,

@@ -1,5 +1,6 @@
 // End-to-end over /ws with a fake ACP agent (test/fake-agent.mjs) as the connector.
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -629,6 +630,38 @@ describe("agent socket", () => {
     send(c, { type: "start", connectorId: "fake" })
     assert.deepEqual((await c.until((m) => m.type === "sessions" && m.sessions.length === 0)).sessions, [])
     c.socket.close()
+  })
+
+  test("git: the branch of the working directory after hello, folder changes and turns", async () => {
+    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-repo-")))
+    const git = (...args) =>
+      execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args])
+    git("init", "--quiet", "--initial-branch=main")
+    git("commit", "--quiet", "--allow-empty", "-m", "first")
+    const c = await open(server)
+    assert.equal((await c.until((m) => m.type === "git")).branch, null) // cwd is not a repo
+    c.messages.length = 0
+    send(c, { type: "set_cwd", path: repo })
+    assert.equal((await c.until((m) => m.type === "git")).branch, "main")
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+    git("switch", "--quiet", "-c", "feat/y") // e.g. the agent switches branches
+    c.messages.length = 0
+    c.prompt("hi")
+    await c.until((m) => m.type === "turn_end")
+    const after = await c.until((m) => m.type === "git")
+    assert.equal(after.branch, "feat/y")
+    assert.deepEqual(after.branches.sort(), ["feat/y", "main"])
+
+    c.messages.length = 0
+    send(c, { type: "switch_branch", branch: "main" })
+    assert.equal((await c.until((m) => m.type === "git")).branch, "main")
+    c.messages.length = 0
+    send(c, { type: "switch_branch", branch: "nope" })
+    await c.until((m) => m.type === "error" && /No local branch "nope"/.test(m.message))
+    assert.equal((await c.until((m) => m.type === "git")).branch, "main")
+    c.socket.close()
+    await rm(repo, { recursive: true, force: true })
   })
 
   test("set_agent before any session is an error", async () => {
