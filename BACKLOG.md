@@ -81,6 +81,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: Kiro CLI V3 support (config options for agent/model/effort; V3 tool call output, diffs, paths); V2 still works. 49 tests; verified with real `kiro-cli` 3.10.1 in the browser and with both engines on the server. PR #13.
 - 2026-12-10: Full-width header on wide windows; conversation and prompt stay a centred 768 px column. Verified at 1920, 2560 and 800 px. PR #14.
 - 2026-12-10: Session sidebar: Kiro CLI V3 saved sessions of the folder (`session/list`), open with history (`session/load`), New session; slides in/out; narrow windows fixed (column `min-w-0`, pickers wrap). 51 tests; verified with real `kiro-cli` 3.10.1 in the browser. PR #15.
+- 2026-12-10: Pointer cursor on everything clickable (buttons, pickers and their options, tool call headers), not on disabled controls. Checked computed cursors in the browser. PR #16.
 
 ## Decisions
 
@@ -152,3 +153,6 @@ Record decisions here so they are not re-discussed. Include the reason.
   CLI V3 only, user's choice), for the current folder, one open at a time. Kiro's empty sessions
   (title "New Session") are hidden except the open one. A folder change clears the conversation.
   The sidebar starts open from 1024 px and slides (200 ms, none with reduced motion).
+- **Clickable elements get the pointer cursor** (user's preference; Tailwind 4 defaults buttons to
+  the arrow): one base rule in `index.css` for `button`, `[role=button|combobox|option]` and
+  `summary`, except disabled ones. Utility classes such as `cursor-default` override it.
