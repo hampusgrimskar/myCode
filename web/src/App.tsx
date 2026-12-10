@@ -64,6 +64,17 @@ export function App() {
   const { status, cwd, setCwd, entries, running, session, pending } = agent
   const connected = status === "connected"
   const waitingForAnswer = isWaitingForAnswer(entries)
+  // A new, empty conversation: its agent and folder are chosen in the middle of the page.
+  const isNew = connected && entries.length === 0 && !running && !agent.opening
+  const folderPicker = (variant: "ghost" | "outline") => (
+    <DirectoryPicker
+      cwd={cwd}
+      disabled={!connected || running || pending}
+      onChange={setCwd}
+      variant={variant}
+      className={variant === "outline" ? "w-full" : undefined}
+    />
+  )
   // Open by default on wide windows only.
   const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia("(min-width: 1024px)").matches)
   // A running tool shows its own spinner, so no "Thinking…" below it.
@@ -97,14 +108,9 @@ export function App() {
             <Logo className="h-6 w-auto" />
           </h1>
         </div>
-        {/* Takes the rest of the row; a long path is cut off rather than pushing into the title. */}
-        <div className="flex min-w-0 flex-1 justify-end">
-          <DirectoryPicker
-            cwd={cwd}
-            disabled={!connected || running || pending}
-            onChange={setCwd}
-          />
-        </div>
+        {/* Takes the rest of the row; a long path is cut off rather than pushing into the title.
+            In a new conversation the folder is picked in the middle, with the agent. */}
+        <div className="flex min-w-0 flex-1 justify-end">{!isNew && folderPicker("ghost")}</div>
       </header>
 
       <div className="flex min-h-0 flex-1 gap-6">
@@ -156,7 +162,7 @@ export function App() {
             className="min-h-0 flex-1 overflow-y-auto pr-6"
           >
             {/* A new, empty conversation: choose its agent (fixed from the first prompt on). */}
-            {connected && entries.length === 0 && !running && !agent.opening && (
+            {isNew && (
               <div className="mx-auto flex min-h-full w-full max-w-3xl items-center justify-center">
                 <AgentChoice
                   connectors={agent.connectors}
@@ -165,6 +171,7 @@ export function App() {
                   startErrors={agent.startErrors}
                   disabled={!connected}
                   onSelect={agent.selectConnector}
+                  folderPicker={folderPicker("outline")}
                 />
               </div>
             )}

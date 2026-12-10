@@ -19,7 +19,8 @@ settings (its own labels, e.g. Claude Code's Mode, Fast mode and Agent) in a dia
 answered inside the tool call entries that show each tool with its status and output, and a
 running reply can be stopped. Replies render as Markdown, with ```mermaid diagrams and ```html in a sandboxed frame. An empty conversation shows the agent
 choice (cards: Kiro CLI, Claude Code; the last one used is preselected, a start failure shows on its
-card); the agent is fixed from the first prompt on. A left sidebar lists the sessions started in
+card) with the folder picker below it; the agent is fixed from the first prompt on, and the folder
+picker then moves to the top right. A left sidebar lists the sessions started in
 MyCode, of all agents and folders, from `~/.my-code/sessions.json`, each with its agent's name; one
 can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. The git branch of the folder is shown above the
 prompt box and can be switched there.
@@ -91,7 +92,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Done
 
-- 2026-12-10: Agent choice in the empty conversation (cards; last agent remembered; start error on its card; not in the prompt bar any more; placeholder "Ask <agent>…"; agent logos on the cards and in the sidebar, `components/agent-icon.tsx` from the shadcn `@svgl` registry); own session store `~/.my-code/sessions.json` (replaces `session-folders.json`): sidebar lists MyCode sessions of all agents with the agent's name, titles from the agents' events, no agent started to draw it; "not installed" start message. 60 tests; verified with Playwright and the real Claude Code (prompt, title "Pong", new session, reopen, reload). PR #27.
+- 2026-12-10: Agent choice in the empty conversation (cards; last agent remembered; start error on its card; not in the prompt bar any more; placeholder "Ask <agent>…"; agent logos on the cards and in the sidebar, `components/agent-icon.tsx` from the shadcn `@svgl` registry; the folder picker sits under the cards in a new conversation and moves to the header once it starts); own session store `~/.my-code/sessions.json` (replaces `session-folders.json`): sidebar lists MyCode sessions of all agents with the agent's name, titles from the agents' events, no agent started to draw it; "not installed" start message. 60 tests; verified with Playwright and the real Claude Code (prompt, title "Pong", new session, reopen, reload). PR #27.
 - 2026-12-10: Monorepo scaffold: web (shadcn/ui), server, desktop (Electron). PR #1.
 - 2026-12-10: Agent environment: `scripts/app.mjs`, Playwright CLI, skill, AGENTS.md. PR #1.
 - 2026-12-10: BACKLOG.md and the backlog workflow in AGENTS.md. PR #2.

@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { apiFetch } from "@/lib/api"
+import { cn } from "@/lib/utils"
 
 // Mirrors DirectoryListing in server/src/dirs.ts.
 interface Listing {
@@ -35,10 +36,19 @@ interface DirectoryPickerProps {
   cwd: string | null
   disabled: boolean
   onChange: (path: string) => void
+  /** "outline" where it stands on its own (the new-conversation screen); ghost in the header. */
+  variant?: "ghost" | "outline"
+  className?: string
 }
 
 /** Shows the agent's working directory; clicking it opens a dialog to pick another folder. */
-export function DirectoryPicker({ cwd, disabled, onChange }: DirectoryPickerProps) {
+export function DirectoryPicker({
+  cwd,
+  disabled,
+  onChange,
+  variant = "ghost",
+  className,
+}: DirectoryPickerProps) {
   const [open, setOpen] = useState(false)
   const [input, setInput] = useState("")
   /** Listing for `requested`; "Use this folder" is enabled only while it matches the input. */
@@ -89,16 +99,16 @@ export function DirectoryPicker({ cwd, disabled, onChange }: DirectoryPickerProp
   return (
     <>
       <Button
-        variant="ghost"
+        variant={variant}
         size="sm"
-        className="max-w-full min-w-0 justify-start font-mono font-normal"
+        className={cn("max-w-full min-w-0 justify-start font-mono font-normal", className)}
         disabled={disabled || !cwd}
         onClick={openDialog}
         title={cwd ?? undefined}
         aria-label={`Working directory: ${cwd ?? "unknown"}. Change`}
       >
         <FolderIcon />
-        <span className="truncate">{cwd ?? "…"}</span>
+        <span className="min-w-0 flex-1 truncate text-left">{cwd ?? "…"}</span>
         <ChevronDownIcon className="text-muted-foreground" />
       </Button>
 

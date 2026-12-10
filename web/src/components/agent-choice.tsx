@@ -19,6 +19,8 @@ interface AgentChoiceProps {
   startErrors: Record<string, string>
   disabled: boolean
   onSelect: (id: string) => void
+  /** The folder picker, below the agents: both are chosen here before the first prompt. */
+  folderPicker: React.ReactNode
 }
 
 /**
@@ -32,6 +34,7 @@ export function AgentChoice({
   startErrors,
   disabled,
   onSelect,
+  folderPicker,
 }: AgentChoiceProps) {
   return (
     <div className="flex flex-col items-center gap-6 py-8 text-center">
@@ -39,7 +42,7 @@ export function AgentChoice({
       <div className="flex flex-col gap-1">
         <h2 className="text-base font-medium">Start a conversation</h2>
         <p className="text-muted-foreground">
-          Choose an agent. It stays for the whole conversation.
+          Choose an agent and a folder. The agent stays for the whole conversation.
         </p>
       </div>
       <div
@@ -96,6 +99,7 @@ export function AgentChoice({
           )
         })}
       </div>
+      <div className="w-full max-w-md">{folderPicker}</div>
     </div>
   )
 }
