@@ -13,15 +13,16 @@ things a browser cannot: starting agent processes, file access, streaming output
 
 ## Current state
 
-Scaffold is in place and merged (PR #1). Nothing agent-specific is built yet.
+The UI can chat with Kiro CLI over ACP, in a working directory picked at the top. Tool
+permissions are always declined; there is no Stop button yet.
 
 | Area | State |
 |---|---|
-| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One starter page showing backend connection status. Only the `button` component is added. |
-| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` and WebSocket `/ws` (echoes messages), serves `web/dist` with SPA fallback. Token in `~/.my-code/token`. |
+| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: header with working-directory picker (`components/directory-picker.tsx`), conversation as plain text, prompt box with connector dropdown (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
+| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation: ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`, only `kiro-cli acp`) in the working directory; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs server tests (`node:test`, `server/test/`). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 21 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -31,22 +32,21 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-First feature: an **ACP client** in `server/` so the UI can drive any ACP agent (see Decisions).
-
-1. **ACP client in `server/`** using `@agentclientprotocol/sdk` (protocol v1). Connectors are
-   config entries (`{ id, command, args }`); first connector: `kiro-cli acp` (installed, native ACP).
-   Handle `initialize`, `session/new`, `session/prompt`, `session/update`,
-   `session/request_permission`, `session/cancel`. Do not advertise `fs/*` or `terminal/*` at first.
-2. **UI ↔ server messages over `/ws`**: start session, send prompt, stream updates, answer
-   permission requests, cancel.
-3. **Minimal chat view in `web/`**, verified with Playwright screenshots.
+1. **Permission prompts.** Show the agent's `session/request_permission` in the UI with its
+   options (allow once / always / reject) instead of declining everything.
+2. **Stop button** (`session/cancel`) while a reply is running.
+3. **Richer replies**: Markdown rendering, tool calls and plans from `session/update`.
 4. **Claude Code and Codex connectors** via `@agentclientprotocol/claude-agent-acp` and
    `@agentclientprotocol/codex-acp` (verify the Codex package exists on npm first).
 5. **Content-Security-Policy** for the web UI (removes the Electron security warning).
 6. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
 7. **Electron install step.** The Electron binary did not download during `npm install` on the
    first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
-8. Later: offer agents from the ACP Registry
+8. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
+   launches get a minimal PATH), and optionally the native folder picker for the working directory.
+9. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+   which agents may read as an error. Decide whether to keep 400.
+10. Later: offer agents from the ACP Registry
    (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -55,6 +55,7 @@ First feature: an **ACP client** in `server/` so the UI can drive any ACP agent 
 - 2026-12-10: Agent environment: `scripts/app.mjs`, Playwright CLI, skill, AGENTS.md. PR #1.
 - 2026-12-10: BACKLOG.md and the backlog workflow in AGENTS.md. PR #2.
 - 2026-12-10: Server auth: token on `/api/*` and `/ws`, `npm test` (10 tests). Verified in web, `npm start`, desktop dev and built desktop. PR #3.
+- 2026-12-10: Kiro CLI connector (ACP client in `server/`), prompt input with connector dropdown, working-directory picker. 21 tests; verified with Playwright against real `kiro-cli`. PR #4.
 
 ## Decisions
 
@@ -83,3 +84,10 @@ Record decisions here so they are not re-discussed. Include the reason.
   `Authorization: Bearer`; `/ws` uses `?token=` because browsers cannot set WebSocket headers.
   `/api/health` stays public for readiness checks.
 - **Server tests use `node:test`** against the compiled `dist/` (no extra test dependency).
+- **One WebSocket = one conversation**: the ACP session is reused across prompts and replaced
+  when the connector or working directory changes (an ACP session's `cwd` is fixed at
+  `session/new`). Agents start in `$INIT_CWD` (where `npm` was run) until the user picks a folder.
+- **Decline all permission requests until the UI can ask**: safer than auto-allowing; the user
+  sees a notice. No `fs/*` or `terminal/*` client capabilities are advertised yet.
+- **Folder picker is served by the backend** (`GET /api/dirs`), not a browser/native dialog, so it
+  works the same in the browser and in Electron and returns absolute paths.
