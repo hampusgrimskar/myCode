@@ -2,7 +2,8 @@
 // A tiny ACP agent for tests. Replies "echo: <prompt> (session …, cwd …, agent …, model …)" in
 // two chunks. "crash" makes it exit. "permission" makes it ask to run a command (like Kiro: a
 // `tool_call` update, then the request without `kind`) and reply with the outcome;
-// "permission-withdraw" asks and withdraws the request after 100 ms.
+// "permission-withdraw" asks and withdraws the request after 100 ms. "slow" streams "chunk N "
+// every 50 ms for 2 s. `session/cancel` ends the running prompt with stopReason "cancelled".
 // Offers two agents (ACP modes) and two models; with --plain it offers neither.
 // Like Kiro, reports effort levels in `_kiro.dev/metadata` (model "big": low/medium/high,
 // "small": none) and sets them with `_kiro.dev/commands/execute` (`/effort`).
@@ -17,6 +18,8 @@ let agent = "default"
 let model = "big"
 let effort = "medium"
 const EFFORTS = { big: ["low", "medium", "high"], small: [] }
+let cancelled = false // set by session/cancel for the running prompt
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function metadata(sessionId) {
   const levels = EFFORTS[model]
@@ -105,8 +108,26 @@ const app = acp
       return { success: true, message: `Effort set to ${value}` }
     }
   )
+  .onNotification(acp.methods.agent.session.cancel, () => {
+    cancelled = true
+  })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
+    cancelled = false
     const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("")
+    const say = (chunk) =>
+      client.notify(acp.methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } },
+      })
+
+    if (text === "slow") {
+      for (let i = 1; i <= 40; i++) {
+        if (cancelled) return { stopReason: "cancelled" }
+        await say(`chunk ${i} `)
+        await sleep(50)
+      }
+      return { stopReason: "end_turn" }
+    }
     if (text === "crash") process.exit(3)
     // Like Kiro, metadata during every prompt (before the reply).
     if (!plain) await client.notify("_kiro.dev/metadata", metadata(params.sessionId))
@@ -140,10 +161,8 @@ const app = acp
       } catch {
         outcome = "withdrawn"
       }
-      await client.notify(acp.methods.client.session.update, {
-        sessionId: params.sessionId,
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `outcome: ${outcome}` } },
-      })
+      if (cancelled) return { stopReason: "cancelled" }
+      await say(`outcome: ${outcome}`)
       return { stopReason: "end_turn" }
     }
 

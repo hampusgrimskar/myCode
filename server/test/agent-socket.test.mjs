@@ -351,6 +351,51 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
+  test("cancel stops a streaming reply; the text so far is kept", async () => {
+    const c = await open(server)
+    c.prompt("slow")
+    await c.until((m) => m.type === "agent_text" && m.text === "chunk 3 ")
+    c.socket.send(JSON.stringify({ type: "cancel" }))
+    const end = await c.until((m) => m.type === "turn_end")
+    assert.equal(end.stopReason, "cancelled")
+    const text = textOf(c.messages)
+    assert.match(text, /^chunk 1 chunk 2 chunk 3 /)
+    assert.ok(!text.includes("chunk 40"), text)
+
+    // The conversation goes on normally.
+    c.messages.length = 0
+    c.prompt("hi")
+    const next = await c.until((m) => m.type === "turn_end")
+    assert.equal(next.stopReason, "end_turn")
+    assert.match(textOf(c.messages), /^echo: hi \(session s1,/)
+    c.socket.close()
+  })
+
+  test("cancel while a permission request is open closes it", async () => {
+    const c = await open(server)
+    c.prompt("permission")
+    const request = await c.until((m) => m.type === "permission_request")
+    c.socket.send(JSON.stringify({ type: "cancel" }))
+    const closed = await c.until((m) => m.type === "permission_closed")
+    assert.equal(closed.id, request.id)
+    const end = await c.until((m) => m.type === "turn_end")
+    assert.equal(end.stopReason, "cancelled")
+    c.socket.close()
+  })
+
+  test("cancel with nothing running does nothing", async () => {
+    const c = await open(server)
+    c.socket.send(JSON.stringify({ type: "cancel" })) // no session yet
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+    c.socket.send(JSON.stringify({ type: "cancel" })) // session, but no prompt
+    c.prompt("hi")
+    const end = await c.until((m) => m.type === "turn_end")
+    assert.equal(end.stopReason, "end_turn")
+    assert.equal(c.messages.filter((m) => m.type === "error").length, 0)
+    c.socket.close()
+  })
+
   test("set_agent before any session is an error", async () => {
     const c = await open(server)
     send(c, { type: "set_agent", agentId: "fast" })

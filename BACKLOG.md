@@ -15,15 +15,15 @@ things a browser cannot: starting agent processes, file access, streaming output
 
 The UI can chat with Kiro CLI over ACP, in a working directory picked at the top, with
 connector, agent, model and effort pickers in the prompt bar. Tool permission requests are
-answered from cards in the chat. There is no Stop button yet; replies are plain text.
+answered from cards in the chat, and a running reply can be stopped. Replies are plain text.
 
 | Area | State |
 |---|---|
-| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: header with working-directory picker (`components/directory-picker.tsx`), conversation as plain text with permission cards (`components/permission-card.tsx`), auto-scroll while at the bottom, prompt box with connector, agent, model and effort selects (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
+| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: header with working-directory picker (`components/directory-picker.tsx`), conversation as plain text with permission cards (`components/permission-card.tsx`), auto-scroll while at the bottom, prompt box with connector, agent, model and effort selects and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation: ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`, only `kiro-cli acp`) in the working directory as soon as it is selected, and reports its agents (ACP modes), models and effort levels (Kiro extension); protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 33 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 36 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -33,31 +33,30 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Stop button** (`session/cancel`) while a reply is running.
-2. **Thinking animation** while waiting for the agent (before the first reply chunk and between
+1. **Thinking animation** while waiting for the agent (before the first reply chunk and between
    tool calls), replacing the static "Thinking…" text. shadcn has a `shimmer` utility and an
    AI Elements "Reasoning" component; ACP `agent_thought_chunk` can also carry the thinking text.
-3. **Show tool calls** in the conversation from `session/update` `tool_call` / `tool_call_update`
+2. **Show tool calls** in the conversation from `session/update` `tool_call` / `tool_call_update`
    (title, kind, status pending → completed/failed, output). Kiro sends these today, e.g.
    "Running: echo …" with `rawOutput.stdout`; the server already tracks them for permissions.
-4. **Render Markdown** in agent replies (headings, lists, bold, code blocks); replies are plain
+3. **Render Markdown** in agent replies (headings, lists, bold, code blocks); replies are plain
    text now, so `**bold**` shows as typed. ACP's default reply format is Markdown.
-5. **Plans** from `session/update` `plan`.
-6. **Claude Code and Codex connectors** via `@agentclientprotocol/claude-agent-acp` and
+4. **Plans** from `session/update` `plan`.
+5. **Claude Code and Codex connectors** via `@agentclientprotocol/claude-agent-acp` and
    `@agentclientprotocol/codex-acp` (verify the Codex package exists on npm first).
-7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-9. **Electron install step.** The Electron binary did not download during `npm install` on the
+6. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+7. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+8. **Electron install step.** The Electron binary did not download during `npm install` on the
    first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
-10. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
+9. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
    launches get a minimal PATH), and optionally the native folder picker for the working directory.
-11. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+10. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
    which agents may read as an error. Decide whether to keep 400.
-12. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-13. **Kiro CLI V3 engine** (`kiro-cli acp --agent-engine=v3`): model and effort move to the standard
+11. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+12. **Kiro CLI V3 engine** (`kiro-cli acp --agent-engine=v3`): model and effort move to the standard
    `session/set_config_option` (`model`, `effortLevel`); `session/set_model`,
    `_kiro.dev/metadata` and `_kiro.dev/commands/execute` (used today) are v2 only.
-14. Later: offer agents from the ACP Registry
+13. Later: offer agents from the ACP Registry
    (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -117,3 +116,8 @@ Record decisions here so they are not re-discussed. Include the reason.
   so queueing the answer would deadlock. Only option ids the agent offered are passed on; anything
   else, or a closed tab, is `cancelled`. Kiro's `_meta.trustOptions` (command patterns) are not
   shown; "Always" uses Kiro's own `allow_always`.
+- **Stop = ACP `session/cancel`**, handled outside the queue like permission answers; open
+  permission requests are answered `cancelled`. The next prompt waits until 500 ms after a cancel
+  because Kiro mis-answers a prompt sent right after a cancelled turn.
+- **Prompt box stays enabled while a reply runs** (typing yes, sending no), so the Stop button is
+  not dimmed by InputGroup's disabled style.

@@ -1,5 +1,10 @@
-import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react"
-import { ArrowUpIcon, BrainIcon } from "lucide-react"
+import {
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react"
+import { ArrowUpIcon, BrainIcon, SquareIcon } from "lucide-react"
 
 import {
   InputGroup,
@@ -88,14 +93,30 @@ export interface Pickers {
 interface PromptInputProps {
   pickers: Pickers
   disabled: boolean
+  /** A reply is running: Send becomes Stop, and typing the next prompt is still possible. */
+  running: boolean
+  /** Stop was clicked and the agent has not ended the turn yet. */
+  stopping: boolean
+  onStop: () => void
   /** Returns false if the prompt could not be sent (the text is then kept). */
   onSubmit: (text: string) => boolean
 }
 
 /** Prompt box with the connector, agent, model and effort pickers at the right, next to Send. */
-export function PromptInput({ pickers, disabled, onSubmit }: PromptInputProps) {
+export function PromptInput({
+  pickers,
+  disabled,
+  running,
+  stopping,
+  onStop,
+  onSubmit,
+}: PromptInputProps) {
   const [text, setText] = useState("")
-  const canSend = !disabled && pickers.connectorId !== null && text.trim().length > 0
+  const canSend =
+    !disabled &&
+    !running &&
+    pickers.connectorId !== null &&
+    text.trim().length > 0
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault()
@@ -104,7 +125,12 @@ export function PromptInput({ pickers, disabled, onSubmit }: PromptInputProps) {
 
   // Enter sends, Shift+Enter adds a new line.
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) submit(event)
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    )
+      submit(event)
   }
 
   const { agents, models, efforts, locked } = pickers
@@ -162,16 +188,33 @@ export function PromptInput({ pickers, disabled, onSubmit }: PromptInputProps) {
             />
           )}
           {/* aria-disabled, not disabled: InputGroup dims itself when any child is disabled. */}
-          <InputGroupButton
-            type="submit"
-            variant="default"
-            size="icon-xs"
-            className="rounded-full aria-disabled:pointer-events-none aria-disabled:opacity-50"
-            aria-disabled={!canSend}
-            aria-label="Send"
-          >
-            <ArrowUpIcon />
-          </InputGroupButton>
+          {running ? (
+            <InputGroupButton
+              type="button"
+              variant="default"
+              size="icon-xs"
+              className="rounded-full aria-disabled:pointer-events-none aria-disabled:opacity-50"
+              aria-disabled={stopping}
+              aria-label={stopping ? "Stopping" : "Stop"}
+              title={stopping ? "Stopping…" : "Stop"}
+              onClick={() => {
+                if (!stopping) onStop()
+              }}
+            >
+              <SquareIcon className="size-2 fill-current" />
+            </InputGroupButton>
+          ) : (
+            <InputGroupButton
+              type="submit"
+              variant="default"
+              size="icon-xs"
+              className="rounded-full aria-disabled:pointer-events-none aria-disabled:opacity-50"
+              aria-disabled={!canSend}
+              aria-label="Send"
+            >
+              <ArrowUpIcon />
+            </InputGroupButton>
+          )}
         </InputGroupAddon>
       </InputGroup>
     </form>
