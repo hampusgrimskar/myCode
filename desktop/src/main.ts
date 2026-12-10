@@ -1,6 +1,6 @@
 import path from "node:path"
 import { app, BrowserWindow, shell } from "electron"
-import { startServer, type RunningServer } from "@my-code/server"
+import { loadOrCreateToken, startServer, type RunningServer } from "@my-code/server"
 
 // Set by `npm run dev:desktop` so the window uses Vite's dev server (hot reload).
 const devServerUrl = process.env.VITE_DEV_SERVER_URL
@@ -42,14 +42,17 @@ app.whenReady().then(async () => {
   // The backend runs inside the Electron main process.
   // Dev: fixed port 3001, which Vite proxies /api and /ws to.
   // Prod: random free port, also serving the built web UI.
+  const token = await loadOrCreateToken()
   server = devServerUrl
-    ? await startServer({ port: 3001 })
+    ? await startServer({ port: 3001, token })
     : await startServer({
         port: 0,
         staticDir: path.resolve(import.meta.dirname, "../../web/dist"),
+        token,
       })
 
-  const url = devServerUrl ?? server.url
+  // The UI reads the token from the URL fragment (never sent to the server in requests).
+  const url = `${devServerUrl ?? server.url}/#token=${token}`
   await createWindow(url)
 
   app.on("activate", () => {

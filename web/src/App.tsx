@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react"
 
 import { Button } from "@/components/ui/button"
+import { token, wsUrl } from "@/lib/api"
 
-type Status = "connecting" | "connected" | "offline"
+type Status = "connecting" | "connected" | "offline" | "no token"
 
 /** Opens a WebSocket to the local backend (same origin, proxied by Vite in dev). */
 function useServerStatus(): Status {
-  const [status, setStatus] = useState<Status>("connecting")
+  const [status, setStatus] = useState<Status>(token ? "connecting" : "no token")
 
   useEffect(() => {
-    const protocol = location.protocol === "https:" ? "wss:" : "ws:"
-    const socket = new WebSocket(`${protocol}//${location.host}/ws`)
+    if (!token) return
+    const socket = new WebSocket(wsUrl("/ws"))
     socket.onopen = () => setStatus("connected")
     socket.onclose = () => setStatus("offline")
     return () => socket.close()
@@ -31,6 +32,12 @@ export function App() {
           <p>
             Backend: <span className="font-mono">{status}</span>
           </p>
+          {status === "no token" && (
+            <p className="text-muted-foreground">
+              Open the link with <span className="font-mono">#token=</span> that the
+              server prints on startup.
+            </p>
+          )}
           <Button className="mt-2">Button</Button>
         </div>
         <div className="font-mono text-xs text-muted-foreground">

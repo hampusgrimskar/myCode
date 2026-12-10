@@ -9,11 +9,14 @@
 // Only one mode runs at a time: both use Vite on :5173 and the backend on :3001.
 import { spawn } from "node:child_process"
 import { mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import os from "node:os"
 import path from "node:path"
 
 const root = path.resolve(import.meta.dirname, "..")
 const stateDir = path.join(root, ".agent")
 const stateFile = path.join(stateDir, "app.json")
+// Created by the server on first start (same path as DEFAULT_TOKEN_FILE in server/src/token.ts).
+const tokenFile = path.join(os.homedir(), ".my-code", "token")
 
 const WEB_URL = "http://localhost:5173"
 const API_URL = "http://127.0.0.1:3001/api/health"
@@ -70,6 +73,16 @@ function tail(file, lines = 30) {
   }
 }
 
+/** Adds the access token to the UI url, so the printed url can be opened directly. */
+function withToken(state) {
+  try {
+    const token = readFileSync(tokenFile, "utf8").trim()
+    return { ...state, url: `${state.url}/#token=${token}` }
+  } catch {
+    return state
+  }
+}
+
 async function start(mode) {
   const config = MODES[mode]
   if (!config) throw new Error(`Unknown mode "${mode}". Use: web | desktop`)
@@ -77,7 +90,7 @@ async function start(mode) {
   const current = readState()
   if (current && isAlive(current.pid)) {
     if (current.mode === mode) {
-      console.log(JSON.stringify({ status: "already-running", ...current }))
+      console.log(JSON.stringify({ status: "already-running", ...withToken(current) }))
       return
     }
     throw new Error(`"${current.mode}" is running. Run "stop" first.`)
@@ -113,7 +126,7 @@ async function start(mode) {
     }
     const results = await Promise.all(config.checks.map(isUp))
     if (results.every(Boolean)) {
-      console.log(JSON.stringify({ status: "ready", ...state }))
+      console.log(JSON.stringify({ status: "ready", ...withToken(state) }))
       return
     }
     await new Promise((r) => setTimeout(r, 500))
@@ -152,7 +165,7 @@ async function status() {
     return
   }
   const ready = (await Promise.all(MODES[current.mode].checks.map(isUp))).every(Boolean)
-  console.log(JSON.stringify({ status: ready ? "ready" : "starting", ...current }))
+  console.log(JSON.stringify({ status: ready ? "ready" : "starting", ...withToken(current) }))
 }
 
 const [command, mode = "web"] = process.argv.slice(2)

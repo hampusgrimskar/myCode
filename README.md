@@ -25,6 +25,15 @@ Run from the repo root:
 | `npm start` | Build, then serve the built UI + API on http://127.0.0.1:3001 |
 | `npm run desktop` | Build, then launch the Electron app |
 | `npm run build` / `lint` / `typecheck` | Build, lint or type-check all workspaces |
+| `npm test` | Run the server tests (`node:test`) |
+
+## Access token
+
+The server only accepts `/api/*` and `/ws` requests that carry a secret token, so other web pages
+and programs cannot use it. The token is created on first start in `~/.my-code/token` (readable
+only by you); delete the file to rotate it. In browser mode, open the link the server prints on
+startup (`Open http://...#token=...`); the UI stores the token and removes it from the address bar.
+The desktop app passes it to its window automatically.
 
 ## Adding shadcn/ui components
 

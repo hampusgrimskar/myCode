@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { stat } from "node:fs/promises"
 import {
@@ -9,7 +10,14 @@ import type { AddressInfo } from "node:net"
 import path from "node:path"
 import { WebSocketServer } from "ws"
 
+export { DEFAULT_TOKEN_FILE, generateToken, loadOrCreateToken } from "./token.js"
+
 export interface ServerOptions {
+  /**
+   * Secret required on /api/* (as `Authorization: Bearer <token>`, except /api/health) and on
+   * /ws (as `?token=<token>`, because browsers cannot set headers on WebSockets).
+   */
+  token: string
   /** Port to listen on. Use 0 for a random free port. */
   port?: number
   /** Interface to bind. Defaults to loopback so the server is not reachable from the network. */
@@ -80,19 +88,38 @@ function isLocalOrigin(origin: string | undefined) {
   }
 }
 
+/** Constant-time comparison, so the token cannot be guessed from response timing. */
+function tokenMatches(expected: Buffer, given: string | null | undefined) {
+  if (!given) return false
+  const actual = Buffer.from(given)
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
+
+function bearerToken(req: IncomingMessage) {
+  const header = req.headers.authorization
+  return header?.startsWith("Bearer ") ? header.slice("Bearer ".length) : undefined
+}
+
 export async function startServer(
-  options: ServerOptions = {}
+  options: ServerOptions
 ): Promise<RunningServer> {
-  const { port = 3001, host = "127.0.0.1", staticDir } = options
+  const { port = 3001, host = "127.0.0.1", staticDir, token } = options
+  if (!token) throw new Error("startServer: a token is required")
+  const expectedToken = Buffer.from(token)
 
   const server = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://localhost")
 
+    // Public, so readiness checks (scripts/app.mjs) work without the token. Reveals nothing.
     if (pathname === "/api/health") {
       sendJson(res, 200, { status: "ok" })
       return
     }
     if (pathname.startsWith("/api/")) {
+      if (!tokenMatches(expectedToken, bearerToken(req))) {
+        sendJson(res, 401, { error: "Unauthorized" })
+        return
+      }
       sendJson(res, 404, { error: "Not found" })
       return
     }
@@ -108,8 +135,12 @@ export async function startServer(
   const wss = new WebSocketServer({
     server,
     path: "/ws",
-    verifyClient: ({ origin }: { origin: string | undefined }) =>
-      isLocalOrigin(origin),
+    verifyClient: ({ origin, req }: { origin: string | undefined; req: IncomingMessage }) =>
+      isLocalOrigin(origin) &&
+      tokenMatches(
+        expectedToken,
+        new URL(req.url ?? "/", "http://localhost").searchParams.get("token")
+      ),
   })
 
   wss.on("connection", (socket) => {
