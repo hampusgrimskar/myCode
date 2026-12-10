@@ -17,6 +17,7 @@
     "desktop": "npm run build && npm start -w desktop",
     "lint": "npm run lint -w web",
     "typecheck": "npm run typecheck --workspaces",
+    "test": "npm run test -w server",
     "app": "node scripts/app.mjs",
     "pw": "playwright cli"
   },

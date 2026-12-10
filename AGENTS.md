@@ -42,10 +42,14 @@ node scripts/app.mjs stop            # always stop when done
 `start` returns once the app is ready and prints JSON. Logs: `.agent/logs/<mode>.log`.
 Only one mode runs at a time.
 
+The server requires an access token (stored in `~/.my-code/token`). The `url` printed by `start`
+already contains it as `#token=...`; open that exact url. Do not paste the token into files,
+commits or PR text.
+
 ### 2a. Browser mode
 
 ```sh
-npx playwright cli open http://localhost:5173
+npx playwright cli open "<url from start>"     # e.g. http://localhost:5173/#token=...
 npx playwright cli snapshot                    # accessibility tree with element refs (e1, e2, ...)
 npx playwright cli click e9
 npx playwright cli screenshot --filename=.agent/screenshots/<name>.png
