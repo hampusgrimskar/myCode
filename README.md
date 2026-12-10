@@ -1,2 +1,46 @@
 # my-code
 UI for coding agents
+
+Runs in the browser or as a desktop app (Electron), sharing one React + shadcn/ui frontend.
+
+```
+web/      React 19 + Vite + Tailwind 4 + shadcn/ui (Base UI, "nova" preset)
+server/   Local Node backend: HTTP /api/* and WebSocket /ws (binds 127.0.0.1)
+desktop/  Electron shell; starts the server in-process and opens the UI
+```
+
+## Requirements
+
+Node 24 (`nvm use 24`).
+
+## Commands
+
+Run from the repo root:
+
+| Command | What it does |
+|---|---|
+| `npm install` | Install all workspaces |
+| `npm run dev` | Browser dev: server on :3001 + Vite on http://localhost:5173 (proxies `/api`, `/ws`) |
+| `npm run dev:desktop` | Desktop dev: Electron window loading the Vite dev server |
+| `npm start` | Build, then serve the built UI + API on http://127.0.0.1:3001 |
+| `npm run desktop` | Build, then launch the Electron app |
+| `npm run build` / `lint` / `typecheck` | Build, lint or type-check all workspaces |
+
+## Adding shadcn/ui components
+
+```sh
+cd web
+npx shadcn@latest add card dialog
+```
+
+Components land in `web/src/components/ui/` and are imported via `@/components/ui/...`.
+
+## Agent access to the running app
+
+Agents start the app with `node scripts/app.mjs start web|desktop` and drive it with the
+Playwright CLI (`npx playwright cli ...`): snapshots, clicks and screenshots, in the browser or
+attached to the Electron window. See [AGENTS.md](AGENTS.md). One-time setup on a new machine:
+
+```sh
+npx playwright install chromium
+```
