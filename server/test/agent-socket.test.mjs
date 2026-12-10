@@ -61,6 +61,7 @@ describe("agent socket", () => {
         { id: "fake", name: "Fake", command: process.execPath, args: [fakeAgent] },
         { id: "missing", name: "Missing", command: "definitely-not-installed-xyz", args: [] },
         { id: "plain", name: "Plain", command: process.execPath, args: [fakeAgent, "--plain"] },
+        { id: "v3", name: "V3", command: process.execPath, args: [fakeAgent, "--v3"] },
       ],
     })
   })
@@ -77,6 +78,7 @@ describe("agent socket", () => {
       { id: "fake", name: "Fake" },
       { id: "missing", name: "Missing" },
       { id: "plain", name: "Plain" },
+      { id: "v3", name: "V3" },
     ])
     c.socket.close()
   })
@@ -428,6 +430,48 @@ describe("agent socket", () => {
     const end = await c.until((m) => m.type === "turn_end")
     assert.equal(end.stopReason, "end_turn")
     assert.equal(c.messages.filter((m) => m.type === "error").length, 0)
+    c.socket.close()
+  })
+
+  test("V3 config options: agents, models and effort come from configOptions", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "v3" })
+    const session = await c.until((m) => m.type === "session")
+    assert.deepEqual(
+      [session.agents.map((a) => a.id), session.currentAgentId],
+      [["default", "fast", "deep"], "default"]
+    )
+    assert.deepEqual([session.models.map((m) => m.id), session.currentModelId], [["big", "small"], "big"])
+    assert.deepEqual(
+      [session.efforts.map((e) => e.id), session.currentEffortId],
+      [["low", "medium", "high"], "medium"]
+    )
+    assert.equal(session.models[0].name, "BIG") // names from the options
+    c.socket.close()
+  })
+
+  test("V3 config options: changes go through set_config_option; effort follows the model", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "v3" })
+    await c.until((m) => m.type === "session")
+    const last = () => c.messages.filter((m) => m.type === "session").at(-1)
+
+    send(c, { type: "set_effort", effortId: "high" })
+    await c.until((m) => m.type === "session" && m.currentEffortId === "high")
+    send(c, { type: "set_model", modelId: "small" }) // no effort levels
+    await c.until((m) => m.type === "session" && m.currentModelId === "small")
+    assert.deepEqual([last().efforts, last().currentEffortId], [[], null])
+
+    send(c, { type: "set_agent", agentId: "deep" }) // brings model "big" back
+    await c.until((m) => m.type === "session" && m.currentAgentId === "deep" && m.currentModelId === "big")
+    assert.equal(last().efforts.length, 3)
+
+    c.messages.length = 0
+    c.prompt("hi", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /agent deep, model big, effort high\)$/)
+    send(c, { type: "set_model", modelId: "nope" })
+    await c.until((m) => m.type === "error" && /Unknown model "nope"/.test(m.message))
     c.socket.close()
   })
 

@@ -12,6 +12,8 @@ export interface ToolCallInfo {
   status: "pending" | "in_progress" | "completed" | "failed"
   /** The shell command, for `execute` tools. */
   command: string | null
+  /** The first file the tool works on, if the agent says. */
+  path: string | null
   /** Text output (shell output, file contents, error message). */
   output: string
   /** Exit code of a shell command, when the agent reports one. */
@@ -22,9 +24,38 @@ export interface ToolCallInfo {
   truncated: boolean
 }
 
-// Kiro's `rawOutput`: { items: [{ Text: "..." } | { Json: { exit_status, stdout, stderr } }] }.
+// Kiro's `rawOutput`.
+// V2: { items: [{ Text: "..." } | { Json: { exit_status: "exit status: 1", stdout, stderr } }] }.
+// V3: shell { output, exitCode, message }, others { message }.
 interface KiroRawOutput {
   items?: Array<{ Text?: string; Json?: { exit_status?: string; stdout?: string; stderr?: string } }>
+  output?: unknown
+  exitCode?: unknown
+}
+
+const stripFileUrl = (path: string) => (path.startsWith("file://") ? path.slice(7) : path)
+
+// Kiro V3 wraps file contents: <file name="…" language="…" >\n<content>\n…\n</content>\n</file>
+function unwrapFile(text: string) {
+  const match = text.match(/^<file name="[^"]*"[^>]*>\n<content>\n([\s\S]*?)\n?<\/content>\n<\/file>$/)
+  return match ? match[1] : text
+}
+
+/**
+ * Keeps only the changed lines of a diff. Kiro V3 sends the whole file before and after an edit;
+ * the lines both share at the start and the end are dropped.
+ */
+function trimDiff(oldText: string, newText: string) {
+  const a = oldText.split("\n")
+  const b = newText.split("\n")
+  let start = 0
+  while (start < a.length && start < b.length && a[start] === b[start]) start++
+  let end = 0
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
+  return {
+    oldText: a.slice(start, a.length - end).join("\n"),
+    newText: b.slice(start, b.length - end).join("\n"),
+  }
 }
 
 function cap(text: string, budget: { left: number; cut: boolean }) {
@@ -50,19 +81,28 @@ export function summarizeToolCall(call: acp.ToolCallUpdate): ToolCallInfo {
   for (const block of call.content ?? []) {
     if (block.type === "content" && block.content.type === "text") texts.push(block.content.text)
     if (block.type === "diff") {
+      // Kiro V3 first sends an empty placeholder diff.
+      if (!block.path && !block.oldText && !block.newText) continue
+      const changed =
+        block.oldText == null ? { oldText: null, newText: block.newText } : trimDiff(block.oldText, block.newText)
       diffs.push({
-        path: block.path,
-        oldText: block.oldText == null ? null : cap(block.oldText, budget),
-        newText: cap(block.newText, budget),
+        path: stripFileUrl(block.path),
+        oldText: changed.oldText == null ? null : cap(changed.oldText, budget),
+        newText: cap(changed.newText, budget),
       })
     }
   }
 
   // Kiro's raw output: the only output for reads/edits, and the exit status for shell commands.
-  let exitCode: number | null = null
+  let exitCode: number | null = typeof raw?.exitCode === "number" ? raw.exitCode : null
   for (const item of raw?.items ?? []) {
     const status = item.Json?.exit_status?.match(/exit status: (-?\d+)/)
     if (status) exitCode = Number(status[1])
+  }
+  // Kiro V3 shell: the plain output (its `content` adds "Output:" and "Exit Code: N" around it).
+  if (typeof raw?.output === "string") {
+    texts.length = 0
+    texts.push(raw.output)
   }
   if (texts.length === 0 && raw?.items) {
     for (const item of raw.items) {
@@ -77,7 +117,8 @@ export function summarizeToolCall(call: acp.ToolCallUpdate): ToolCallInfo {
     kind: call.kind ?? null,
     status: call.status ?? "pending",
     command: call.kind === "execute" && typeof input?.command === "string" ? input.command : null,
-    output: cap(texts.join(""), budget),
+    path: call.locations?.[0]?.path ? stripFileUrl(call.locations[0].path) : null,
+    output: cap(unwrapFile(texts.join("")), budget),
     exitCode,
     diffs,
     truncated: budget.cut,

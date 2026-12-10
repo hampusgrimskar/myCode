@@ -34,6 +34,7 @@ export interface ToolCallInfo {
   kind: string | null
   status: "pending" | "in_progress" | "completed" | "failed"
   command: string | null
+  path: string | null
   output: string
   exitCode: number | null
   diffs: Array<{ path: string; oldText: string | null; newText: string }>
@@ -203,8 +204,9 @@ export function useAgent() {
           })
           break
         case "tool_call": {
-          const { id, title, kind, status, command, output, exitCode, diffs, truncated } = message
-          const call = { id, title, kind, status, command, output, exitCode, diffs, truncated }
+          const { id, title, kind, status, command, path, output, exitCode, diffs, truncated } =
+            message
+          const call = { id, title, kind, status, command, path, output, exitCode, diffs, truncated }
           setEntries((prev) => {
             const index = prev.findIndex((e) => e.role === "tool" && e.call.id === call.id)
             if (index === -1) return [...prev, { role: "tool", call, permission: null }]
