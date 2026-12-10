@@ -34,22 +34,30 @@ _Nothing in progress._
 Ordered by priority. Pick from the top unless the user says otherwise.
 
 1. **Stop button** (`session/cancel`) while a reply is running.
-2. **Richer replies**: Markdown rendering, tool calls and plans from `session/update`.
-3. **Claude Code and Codex connectors** via `@agentclientprotocol/claude-agent-acp` and
+2. **Thinking animation** while waiting for the agent (before the first reply chunk and between
+   tool calls), replacing the static "Thinking…" text. shadcn has a `shimmer` utility and an
+   AI Elements "Reasoning" component; ACP `agent_thought_chunk` can also carry the thinking text.
+3. **Show tool calls** in the conversation from `session/update` `tool_call` / `tool_call_update`
+   (title, kind, status pending → completed/failed, output). Kiro sends these today, e.g.
+   "Running: echo …" with `rawOutput.stdout`; the server already tracks them for permissions.
+4. **Render Markdown** in agent replies (headings, lists, bold, code blocks); replies are plain
+   text now, so `**bold**` shows as typed. ACP's default reply format is Markdown.
+5. **Plans** from `session/update` `plan`.
+6. **Claude Code and Codex connectors** via `@agentclientprotocol/claude-agent-acp` and
    `@agentclientprotocol/codex-acp` (verify the Codex package exists on npm first).
-4. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-5. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-6. **Electron install step.** The Electron binary did not download during `npm install` on the
+7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+9. **Electron install step.** The Electron binary did not download during `npm install` on the
    first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
-7. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
+10. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
    launches get a minimal PATH), and optionally the native folder picker for the working directory.
-8. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+11. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
    which agents may read as an error. Decide whether to keep 400.
-9. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-10. **Kiro CLI V3 engine** (`kiro-cli acp --agent-engine=v3`): model and effort move to the standard
+12. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+13. **Kiro CLI V3 engine** (`kiro-cli acp --agent-engine=v3`): model and effort move to the standard
    `session/set_config_option` (`model`, `effortLevel`); `session/set_model`,
    `_kiro.dev/metadata` and `_kiro.dev/commands/execute` (used today) are v2 only.
-11. Later: offer agents from the ACP Registry
+14. Later: offer agents from the ACP Registry
    (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
