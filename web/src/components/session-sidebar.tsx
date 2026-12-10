@@ -1,4 +1,4 @@
-import { PlusIcon } from "lucide-react"
+import { FolderIcon, PlusIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import type { SavedSession } from "@/lib/agent"
@@ -8,40 +8,38 @@ interface SessionSidebarProps {
   sessions: SavedSession[]
   /** The open session, highlighted. */
   currentId: string | null
+  /** The current folder; its sessions come first. */
+  cwd: string | null
   /** True while a reply runs or a session starts: switching is not possible then. */
   disabled: boolean
   onNew: () => void
   onOpen: (sessionId: string) => void
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000
-
-/** "Today", "Yesterday", "Previous 7 days" or "Older", by local calendar day. */
-function groupOf(updatedAt: string | null, today: number) {
-  const time = updatedAt ? new Date(updatedAt).getTime() : Number.NaN
-  if (Number.isNaN(time)) return "Older"
-  if (time >= today) return "Today"
-  if (time >= today - DAY_MS) return "Yesterday"
-  if (time >= today - 6 * DAY_MS) return "Previous 7 days"
-  return "Older"
+/** The last part of a path ("/a/b/" → "b"). */
+function folderName(path: string) {
+  return path.replace(/\/+$/, "").split("/").pop() || path
 }
 
-/** The agent's saved sessions in the current folder, newest first, grouped by day. */
+/**
+ * The agent's saved sessions in all folders, grouped by folder: the current folder first, then
+ * the folder with the newest session; newest first within each.
+ */
 export function SessionSidebar({
   sessions,
   currentId,
+  cwd,
   disabled,
   onNew,
   onOpen,
 }: SessionSidebarProps) {
-  const today = new Date().setHours(0, 0, 0, 0)
   const groups = new Map<string, SavedSession[]>()
+  if (cwd && sessions.some((s) => s.cwd === cwd)) groups.set(cwd, [])
   const sorted = [...sessions].sort((a, b) =>
     (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "")
   )
   for (const session of sorted) {
-    const group = groupOf(session.updatedAt, today)
-    groups.set(group, [...(groups.get(group) ?? []), session])
+    groups.set(session.cwd, [...(groups.get(session.cwd) ?? []), session])
   }
 
   return (
@@ -61,12 +59,18 @@ export function SessionSidebar({
       </Button>
       {sessions.length === 0 && (
         <p className="px-2 text-xs text-muted-foreground">
-          No saved sessions in this folder.
+          No saved sessions.
         </p>
       )}
-      {[...groups].map(([label, items]) => (
-        <section key={label} className="flex flex-col gap-0.5">
-          <h2 className="px-2 pb-1 text-xs text-muted-foreground">{label}</h2>
+      {[...groups].map(([folder, items]) => (
+        <section key={folder} className="flex flex-col gap-0.5">
+          <h2
+            title={folder}
+            className="flex min-w-0 items-center gap-1.5 px-2 pb-1 text-xs text-muted-foreground"
+          >
+            <FolderIcon className="size-3.5 shrink-0" />
+            <span className="truncate">{folderName(folder)}</span>
+          </h2>
           <ul className="flex flex-col gap-0.5">
             {items.map((session) => {
               const title = session.title || "New session"

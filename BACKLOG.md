@@ -17,7 +17,8 @@ The UI can chat with Kiro CLI over ACP, in a working directory picked at the top
 connector, agent, model and effort pickers in the prompt bar. Tool permission requests are
 answered inside the tool call entries that show each tool with its status and output, and a
 running reply can be stopped. Replies render as Markdown, with ```mermaid diagrams and ```html in a sandboxed frame. A left sidebar lists the agent's saved
-sessions in the folder (Kiro CLI V3); one can be opened with its history, or a new one started.
+sessions of all folders (Kiro CLI V3); one can be opened with its history (in its folder), or a new
+one started. A folder change keeps the open session.
 
 | Area | State |
 |---|---|
@@ -64,7 +65,9 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 16. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-17. Later: offer agents from the ACP Registry
+17. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
+    no longer exists (opening them is an error).
+18. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -88,6 +91,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: Pointer cursor on everything clickable (buttons, pickers and their options, tool call headers), not on disabled controls. Checked computed cursors in the browser. PR #16.
 - 2026-12-10: Render ```mermaid (lazy-loaded Mermaid 12.4.1, strict) and ```html (sandboxed iframe, no network) blocks in replies, with Show code. Verified with real `kiro-cli`: diagram light/dark, HTML script cannot reach the app, storage or backend. PR #18.
 - 2026-12-10: The chat scrolls with the mouse anywhere right of the sidebar; its scroll area reaches the window's right edge, the conversation and prompt stay a centred column. Measured in the browser with real `kiro-cli`. PR #19.
+- 2026-12-10: A folder change keeps the open session (reopened there, folder remembered in `~/.my-code/session-folders.json`); the sidebar lists sessions of all folders grouped by folder; opening one switches to its folder. 52 tests; verified with real `kiro-cli`. PR #20.
 
 ## Decisions
 
@@ -156,8 +160,10 @@ Record decisions here so they are not re-discussed. Include the reason.
   in `index.css`). Headless Playwright hides scrollbars (`--hide-scrollbars`); to check them, launch
   Chromium with `ignoreDefaultArgs: ["--hide-scrollbars"]`.
 - **Session sidebar = the agent's own saved sessions** (ACP `session/list` / `session/load`, Kiro
-  CLI V3 only, user's choice), for the current folder, one open at a time. Kiro's empty sessions
-  (title "New Session") are hidden except the open one. A folder change clears the conversation.
+  CLI V3 only, user's choice), from all folders grouped by folder (user's choice), one open at a
+  time. Kiro's empty sessions (title "New Session") are hidden except the open one. **A folder
+  change keeps the open session** (reopened there with `session/load`); since Kiro keeps the
+  original folder, my-code remembers moved sessions in `~/.my-code/session-folders.json`.
   The sidebar starts open from 1024 px and slides (200 ms, none with reduced motion).
 - **Clickable elements get the pointer cursor** (user's preference; Tailwind 4 defaults buttons to
   the arrow): one base rule in `index.css` for `button`, `[role=button|combobox|option]` and

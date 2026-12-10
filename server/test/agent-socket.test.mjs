@@ -47,7 +47,9 @@ const textOf = (messages) =>
 describe("agent socket", () => {
   let server
   let cwd // initial working directory (a temp folder with subfolders "a", "b", ".hidden" and a file)
+  let state // the fake agent's saved sessions and the server's session folders
   before(async () => {
+    state = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-state-")))
     cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-cwd-")))
     await mkdir(path.join(cwd, "b"))
     await mkdir(path.join(cwd, "a"))
@@ -57,17 +59,24 @@ describe("agent socket", () => {
       port: 0,
       token: TOKEN,
       cwd,
+      sessionFoldersFile: path.join(state, "session-folders.json"),
       connectors: [
         { id: "fake", name: "Fake", command: process.execPath, args: [fakeAgent] },
         { id: "missing", name: "Missing", command: "definitely-not-installed-xyz", args: [] },
         { id: "plain", name: "Plain", command: process.execPath, args: [fakeAgent, "--plain"] },
-        { id: "v3", name: "V3", command: process.execPath, args: [fakeAgent, "--v3"] },
+        {
+          id: "v3",
+          name: "V3",
+          command: process.execPath,
+          args: [fakeAgent, "--v3", `--store=${path.join(state, "sessions.json")}`],
+        },
       ],
     })
   })
   after(async () => {
     await server.close()
     await rm(cwd, { recursive: true, force: true })
+    await rm(state, { recursive: true, force: true })
   })
 
   test("hello lists connectors without their command line", async () => {
@@ -476,9 +485,10 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
-  test("V3 sessions: listed by folder, new_session starts another, open_session replays one", async () => {
-    // A folder of its own, so sessions from other tests are not listed.
+  test("V3 sessions: listed with their folder, new_session starts another, open_session replays one", async () => {
+    // A folder of its own, to tell its sessions from those of other tests (all are listed).
     const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-sessions-")))
+    const here = (list) => list.sessions.filter((s) => s.cwd === folder)
     const c = await open(server)
     send(c, { type: "set_cwd", path: folder })
     await c.until((m) => m.type === "cwd")
@@ -486,14 +496,14 @@ describe("agent socket", () => {
     const first = await c.until((m) => m.type === "session")
     // The open session is listed even before it has a title.
     let list = await c.until((m) => m.type === "sessions")
-    assert.deepEqual(list.sessions.map((s) => [s.id, s.title]), [[first.sessionId, "New Session"]])
+    assert.deepEqual(here(list).map((s) => [s.id, s.title]), [[first.sessionId, "New Session"]])
 
     c.messages.length = 0
     c.prompt("first question", "v3")
     await c.until((m) => m.type === "turn_end")
-    list = await c.until((m) => m.type === "sessions" && m.sessions[0]?.title === "first question")
-    assert.equal(list.sessions[0].id, first.sessionId)
-    assert.match(list.sessions[0].updatedAt, /^\d{4}-\d\d-\d\dT/)
+    list = await c.until((m) => m.type === "sessions" && here(m)[0]?.title === "first question")
+    assert.equal(here(list)[0].id, first.sessionId)
+    assert.match(here(list)[0].updatedAt, /^\d{4}-\d\d-\d\dT/)
 
     send(c, { type: "set_effort", effortId: "high" })
     await c.until((m) => m.type === "session" && m.currentEffortId === "high")
@@ -505,7 +515,7 @@ describe("agent socket", () => {
       (m) => m.type === "session" && m.sessionId !== first.sessionId && m.currentEffortId === "high"
     )
     list = await c.until((m) => m.type === "sessions")
-    assert.deepEqual(list.sessions.map((s) => s.id).sort(), [first.sessionId, second.sessionId].sort())
+    assert.deepEqual(here(list).map((s) => s.id).sort(), [first.sessionId, second.sessionId].sort())
 
     c.messages.length = 0
     send(c, { type: "open_session", connectorId: "v3", sessionId: first.sessionId })
@@ -517,7 +527,7 @@ describe("agent socket", () => {
     assert.match(replay[1].text, /^echo: first question/)
     // The empty second session is no longer the open one, so it is not listed.
     list = await c.until((m) => m.type === "sessions")
-    assert.deepEqual(list.sessions.map((s) => s.id), [first.sessionId])
+    assert.deepEqual(here(list).map((s) => s.id), [first.sessionId])
 
     c.messages.length = 0
     c.prompt("again", "v3")
@@ -528,16 +538,78 @@ describe("agent socket", () => {
     await rm(folder, { recursive: true, force: true })
   })
 
-  test("open_session: an unknown id or an agent without saved sessions is an error", async () => {
+  test("set_cwd moves an open V3 session to the new folder; it opens there next time", async () => {
+    const one = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-one-")))
+    const two = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-two-")))
+    const c = await open(server)
+    send(c, { type: "set_cwd", path: one })
+    await c.until((m) => m.type === "cwd")
+    send(c, { type: "start", connectorId: "v3" })
+    const { sessionId } = await c.until((m) => m.type === "session")
+    c.prompt("in one", "v3")
+    await c.until((m) => m.type === "turn_end")
+    send(c, { type: "set_effort", effortId: "high" })
+    await c.until((m) => m.type === "session" && m.currentEffortId === "high")
+
+    c.messages.length = 0
+    send(c, { type: "set_cwd", path: two })
+    assert.equal((await c.until((m) => m.type === "cwd")).path, two)
+    // Same session (same effort), its history not sent again, no new conversation.
+    await c.until((m) => m.type === "session" && m.sessionId === sessionId && m.currentEffortId === "high")
+    const list = await c.until((m) => m.type === "sessions")
+    assert.equal(list.sessions.find((s) => s.id === sessionId)?.cwd, two)
+    assert.deepEqual(
+      c.messages.filter((m) => ["conversation", "user_text", "agent_text"].includes(m.type)),
+      []
+    )
+    c.prompt("in two", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`session ${sessionId}, cwd ${two},`))
+    c.socket.close()
+
+    // A new connection (e.g. after a restart) lists it in two and opens it there.
+    const d = await open(server)
+    send(d, { type: "start", connectorId: "v3" }) // in the server's initial folder
+    const listed = await d.until((m) => m.type === "sessions")
+    assert.equal(listed.sessions.find((s) => s.id === sessionId)?.cwd, two)
+    d.messages.length = 0
+    send(d, { type: "open_session", connectorId: "v3", sessionId })
+    assert.equal((await d.until((m) => m.type === "cwd")).path, two)
+    await d.until((m) => m.type === "session" && m.sessionId === sessionId)
+    assert.deepEqual(
+      d.messages.filter((m) => m.type === "user_text").map((m) => m.text),
+      ["in one", "in two"]
+    )
+    d.prompt("again", "v3")
+    await d.until((m) => m.type === "turn_end")
+    assert.match(textOf(d.messages), new RegExp(`cwd ${two},`))
+    assert.equal(d.messages.filter((m) => m.type === "error").length, 0)
+    d.socket.close()
+    await rm(one, { recursive: true, force: true })
+    await rm(two, { recursive: true, force: true })
+  })
+
+  test("open_session: an unknown id, a missing folder or a bad message is an error", async () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "v3" })
     await c.until((m) => m.type === "session")
     c.messages.length = 0
     send(c, { type: "open_session", connectorId: "v3", sessionId: "nope" })
-    await c.until((m) => m.type === "error") // the agent's error
+    await c.until((m) => m.type === "error" && /Unknown session "nope"/.test(m.message))
+    // A session whose folder was deleted.
+    const gone = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-gone-")))
+    const d = await open(server)
+    send(d, { type: "set_cwd", path: gone })
+    await d.until((m) => m.type === "cwd")
+    send(d, { type: "start", connectorId: "v3" })
+    const { sessionId } = await d.until((m) => m.type === "session")
+    d.socket.close()
+    await rm(gone, { recursive: true, force: true })
     c.messages.length = 0
-    send(c, { type: "open_session", connectorId: "fake", sessionId: "s1" })
-    await c.until((m) => m.type === "error" && /cannot open saved sessions/.test(m.message))
+    send(c, { type: "new_session", connectorId: "v3" }) // lists the sessions again
+    await c.until((m) => m.type === "sessions")
+    send(c, { type: "open_session", connectorId: "v3", sessionId })
+    await c.until((m) => m.type === "error" && /no longer exists/.test(m.message))
     c.messages.length = 0
     send(c, { type: "open_session", connectorId: "fake" })
     await c.until((m) => m.type === "error" && /Expected/.test(m.message))

@@ -63,6 +63,8 @@ export type AgentEvent =
 /** A saved session of the agent (ACP `session/list`). */
 export interface SavedSession {
   id: string
+  /** The folder the agent recorded for it (where it was created). */
+  cwd: string
   title: string | null
   /** ISO 8601 time of the last change. */
   updatedAt: string | null
@@ -159,10 +161,13 @@ export class AgentSession {
 
   /** The agent supports `session/list`. */
   private canList = false
+  /** The agent supports `session/load` (opening a saved session, also in another folder). */
+  canLoad = false
 
   private constructor(
     readonly connector: Connector,
-    private readonly cwd: string,
+    /** The folder the agent runs in. */
+    readonly cwd: string,
     private readonly connection: acp.ClientConnection,
     private readonly kill: () => void
   ) {}
@@ -343,6 +348,7 @@ export class AgentSession {
       session = new AgentSession(connector, cwd, connection, kill)
       session.sessionId = response.sessionId
       session.canList = Boolean(init.agentCapabilities?.sessionCapabilities?.list)
+      session.canLoad = Boolean(init.agentCapabilities?.loadSession)
       if (response.modes) {
         session.config.agents = response.modes.availableModes.map((m) =>
           choice(m.id, m.name, m.description)
@@ -531,18 +537,22 @@ export class AgentSession {
     return true
   }
 
-  /** The agent's saved sessions in this session's folder; empty if it cannot list them. */
+  /** All saved sessions of the agent, in every folder; empty if it cannot list them. */
   async listSessions(): Promise<SavedSession[]> {
     if (!this.canList) return []
     const sessions: SavedSession[] = []
     let cursor: string | null | undefined
     for (let page = 0; page < MAX_LIST_PAGES; page++) {
       const response = await this.connection.agent.request(acp.methods.agent.session.list, {
-        cwd: this.cwd,
         cursor,
       })
       for (const s of response.sessions) {
-        sessions.push({ id: s.sessionId, title: s.title ?? null, updatedAt: s.updatedAt ?? null })
+        sessions.push({
+          id: s.sessionId,
+          cwd: s.cwd,
+          title: s.title ?? null,
+          updatedAt: s.updatedAt ?? null,
+        })
       }
       cursor = response.nextCursor
       if (!cursor) break
