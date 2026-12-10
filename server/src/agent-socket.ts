@@ -16,7 +16,8 @@ import type { SessionFolders } from "./session-folders.js"
  * UI → server:
  *   { type: "start", connectorId }             start (or keep) a session, to learn its options
  *   { type: "prompt", connectorId, text }      starts a session first if needed
- *   { type: "set_option", optionId, value }    pick a value of one of the session's options
+ *   { type: "set_option", optionId, value }    pick a value of one of the session's options;
+ *                                              answered with "session" (also after an error)
  *   { type: "set_cwd", path }                  change the working directory: the open session
  *                                              continues there if the agent can open sessions,
  *                                              otherwise a new one starts ("conversation")
@@ -287,8 +288,12 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw new UserError("Expected { type: 'set_option', optionId, value }")
       }
       const active = requireSession()
-      await active.setOption(optionId, value)
-      sendSession(active)
+      try {
+        await active.setOption(optionId, value)
+      } finally {
+        // Also after a failure: the UI already shows the value it asked for.
+        sendSession(active)
+      }
     },
 
     async set_cwd({ path }) {

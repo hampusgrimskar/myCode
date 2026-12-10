@@ -113,7 +113,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: Header: "Backend: connected" removed, working-directory picker moved to the top right (long paths cut off, no overlap with the title). Checked at 1400 / 600 / 400 px. PR #23.
 - 2026-12-10: MyCode logo (user's design): header logo and tab icon follow light/dark, Electron window/dock icon by OS theme, title "MyCode". Verified in the browser (both themes, favicon in both colour schemes); Electron icon not checked (Electron does not start on this Ubuntu 24.04 machine without sudo). PR #24.
 - 2026-12-10: Claude Code connector via `@agentclientprotocol/claude-agent-acp` 0.117.0 (pinned server dependency, bundles the Claude CLI); connectors can set `env`. 59 tests; verified in the browser with the real adapter: modes/models/effort pickers, saved sessions listed and reopened, shell tool call, write with permission ("Yes"), Stop then next prompt. PR #25.
-- 2026-12-10: Pickers from the agent's own config options: every `select` option, in the agent's order and with its labels; model and effort in the prompt bar, the rest (Mode, Fast mode, Claude Code's Agent for custom agents) behind a cogwheel in a dialog (user's choice; the cogwheel turns 90° on hover and back); `/ws` `set_option` replaces `set_agent`/`set_model`/`set_effort`; values carried over by option id. Fix: a folder change while no session runs (connector failed) no longer locks the pickers. 60 tests; verified in the browser with real Claude Code (custom agent answered in character, mode kept across a folder change, light/dark; dialog checked on a production build, since a dev server started before new files were added did not generate their Tailwind classes). PR #26.
+- 2026-12-10: Pickers from the agent's own config options: every `select` option, in the agent's order and with its labels; model and effort in the prompt bar, the rest (Mode, Fast mode, Claude Code's Agent for custom agents) behind a cogwheel in a dialog (user's choice; the cogwheel turns 90° on hover and back); a settings change shows at once and no longer locks the page; fix: picking a value in a dropdown or the dialog no longer moves focus to the Connector picker (input-group addon click handler); `/ws` `set_option` replaces `set_agent`/`set_model`/`set_effort`; values carried over by option id. Fix: a folder change while no session runs (connector failed) no longer locks the pickers. 60 tests; verified in the browser with real Claude Code (custom agent answered in character, mode kept across a folder change, light/dark; dialog checked on a production build, since a dev server started before new files were added did not generate their Tailwind classes). PR #26.
 
 ## Decisions
 
@@ -215,3 +215,9 @@ Record decisions here so they are not re-discussed. Include the reason.
   Claude CLI it is tested with, ~290 MB in `node_modules`; `CLAUDE_CODE_EXECUTABLE` could point it
   at another one). It runs with `process.execPath` + `ELECTRON_RUN_AS_NODE=1`, so it needs no
   `node` on the PATH, also in Electron. The adapter needs Node >= 22.
+- **Option changes do not lock the UI**: the picker shows the new value at once; the server's
+  "session" answer (sent also after an error) brings the real state. Only session starts (connector,
+  folder, new/open session) lock the page, because they replace the session.
+- **`ui/input-group.tsx` addon click handler changed** (shadcn code): it ignores clicks bubbling
+  from portals (select popups, dialogs) and focuses the group's control, not the first `<input>`
+  (a Select's hidden input). Keep this when updating the component from shadcn.

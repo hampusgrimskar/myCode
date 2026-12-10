@@ -442,8 +442,12 @@ describe("agent socket", () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "fake" })
     await c.until((m) => m.type === "session")
+    c.messages.length = 0
     setOption(c, "effort", "ultra")
     await c.until((m) => m.type === "error" && /"ultra" is not available/.test(m.message))
+    // The real state follows, so the UI (which already shows "ultra") goes back.
+    const after = await c.until((m) => m.type === "session")
+    assert.equal(cur(after, "effort"), "medium")
     c.prompt("hi")
     await c.until((m) => m.type === "turn_end")
     assert.match(textOf(c.messages), /session s1,.*effort medium\)$/)

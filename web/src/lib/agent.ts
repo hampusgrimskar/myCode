@@ -334,8 +334,18 @@ export function useAgent() {
   )
 
   /** Picks a value of one of the session's options; the server answers with "session". */
+  // Not "pending": the picker shows the value at once and nothing else locks (the server handles
+  // messages in order, so a prompt sent right after uses the new value). Its "session" answer
+  // brings the real state, also when the agent refused or one change changed other options.
   const setOption = useCallback((optionId: string, value: string) => {
-    if (post({ type: "set_option", optionId, value })) setPending(true)
+    if (!post({ type: "set_option", optionId, value })) return
+    setSession(
+      (prev) =>
+        prev && {
+          ...prev,
+          options: prev.options.map((o) => (o.id === optionId ? { ...o, currentId: value } : o)),
+        }
+    )
   }, [])
 
   /** Stops the running reply (ACP session/cancel); the server answers with turn_end. */
