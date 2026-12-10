@@ -1,0 +1,9 @@
+node_modules
+dist
+out
+*.log
+.DS_Store
+*.local
+# Agent runtime state: app logs, screenshots, page snapshots
+.agent
+.playwright-cli
