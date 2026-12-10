@@ -16,12 +16,12 @@ things a browser cannot: starting agent processes, file access, streaming output
 The UI can chat with Kiro CLI over ACP, in a working directory picked at the top, with
 connector, agent, model and effort pickers in the prompt bar. Tool permission requests are
 answered inside the tool call entries that show each tool with its status and output, and a
-running reply can be stopped. Replies render as Markdown. A left sidebar lists the agent's saved
+running reply can be stopped. Replies render as Markdown, with ```mermaid diagrams and ```html in a sandboxed frame. A left sidebar lists the agent's saved
 sessions in the folder (Kiro CLI V3); one can be opened with its history, or a new one started.
 
 | Area | State |
 |---|---|
-| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: full-width header with sidebar toggle and working-directory picker (`components/directory-picker.tsx`); a sliding session sidebar (`components/session-sidebar.tsx`); a centred `max-w-3xl` column with the conversation with Markdown replies (`components/markdown.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), prompt box with connector, agent, model and effort selects and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
+| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: full-width header with sidebar toggle and working-directory picker (`components/directory-picker.tsx`); a sliding session sidebar (`components/session-sidebar.tsx`); a centred `max-w-3xl` column with the conversation with Markdown replies (`components/markdown.tsx`; Mermaid and sandboxed HTML blocks in `components/rich-blocks.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), prompt box with connector, agent, model and effort selects and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened from the agent's saved sessions with `session/list` + `session/load`): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`, only `kiro-cli acp`) in the working directory as soon as it is selected, and reports its agents, models and effort levels (standard ACP config options, e.g. Kiro CLI V3; or V2 modes / models / Kiro metadata); protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
@@ -35,41 +35,36 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Render Mermaid and HTML in the chat**, so agents can show data and results as diagrams,
-   tables, charts. Mermaid from ```mermaid code blocks (lazy-loaded, `securityLevel: "strict"`).
-   HTML (e.g. ```html blocks) only in a sandboxed iframe (`sandbox` without
-   `allow-same-origin`, no access to the token or `/ws`); this extends the "no raw HTML in
-   Markdown" decision rather than replacing it. Check bundle size.
-2. **Git branch above the prompt box** (left side) when the working directory is in a git
+1. **Git branch above the prompt box** (left side) when the working directory is in a git
    repo. Server reads it (e.g. `git rev-parse --abbrev-ref HEAD`, short hash when detached) and
    sends it with `cwd`; refresh after each turn, since the agent may switch branches. Nothing
    shown outside a repo.
-3. **Plans** from `session/update` `plan`.
-4. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
-5. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
+2. **Plans** from `session/update` `plan`.
+3. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
+4. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
    above the reply. Kiro sends it for some models (seen with `claude-opus-4.6` at max effort).
-6. **Claude Code and Codex connectors** via `@agentclientprotocol/claude-agent-acp` and
+5. **Claude Code and Codex connectors** via `@agentclientprotocol/claude-agent-acp` and
    `@agentclientprotocol/codex-acp` (verify the Codex package exists on npm first).
-7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-9. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+6. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+7. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+8. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
    500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-10. **Electron install step.** The Electron binary did not download during `npm install` on the
-    first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
-11. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
+9. **Electron install step.** The Electron binary did not download during `npm install` on the
+   first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
+10. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
     launches get a minimal PATH), and optionally the native folder picker for the working directory.
-12. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+11. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-13. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-14. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+12. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+13. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-15. **Background sessions**: keep a session running (and its permission prompts) while another
+14. **Background sessions**: keep a session running (and its permission prompts) while another
     is open; today switching is locked while a reply runs and only one agent process runs.
-16. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
-17. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+15. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
+16. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-18. Later: offer agents from the ACP Registry
+17. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -91,6 +86,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: Full-width header on wide windows; conversation and prompt stay a centred 768 px column. Verified at 1920, 2560 and 800 px. PR #14.
 - 2026-12-10: Session sidebar: Kiro CLI V3 saved sessions of the folder (`session/list`), open with history (`session/load`), New session; slides in/out; narrow windows fixed (column `min-w-0`, pickers wrap). 51 tests; verified with real `kiro-cli` 3.10.1 in the browser. PR #15.
 - 2026-12-10: Pointer cursor on everything clickable (buttons, pickers and their options, tool call headers), not on disabled controls. Checked computed cursors in the browser. PR #16.
+- 2026-12-10: Render ```mermaid (lazy-loaded Mermaid 12.4.1, strict) and ```html (sandboxed iframe, no network) blocks in replies, with Show code. Verified with real `kiro-cli`: diagram light/dark, HTML script cannot reach the app, storage or backend. PR #18.
 
 ## Decisions
 
@@ -165,3 +161,8 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **Clickable elements get the pointer cursor** (user's preference; Tailwind 4 defaults buttons to
   the arrow): one base rule in `index.css` for `button`, `[role=button|combobox|option]` and
   `summary`, except disabled ones. Utility classes such as `cursor-default` override it.
+- **Agent HTML only in a sandboxed iframe** (`sandbox="allow-scripts"`, no `allow-same-origin`)
+  with a CSP in the document that allows inline scripts/styles and data: images/fonts only: it
+  cannot reach the app, the token, storage or the backend, and cannot load or send anything
+  (so no CDN libraries such as Chart.js; agents use inline CSS/JS/SVG). Markdown itself still
+  renders no raw HTML. **Mermaid** with `securityLevel: "strict"`, loaded on first use.
