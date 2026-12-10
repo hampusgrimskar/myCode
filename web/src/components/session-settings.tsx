@@ -42,8 +42,10 @@ export function SessionSettings({ title, options, locked, onOptionChange }: Sess
         aria-haspopup="dialog"
         title={summary ? `Settings: ${summary}` : "Settings"}
         onClick={() => setOpen(true)}
+        className="group"
       >
-        <SettingsIcon />
+        {/* Turns a bit on hover, back when the pointer leaves (not with reduced motion). */}
+        <SettingsIcon className="transition-transform duration-500 ease-out group-hover:rotate-90 motion-reduce:transition-none" />
       </InputGroupButton>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
