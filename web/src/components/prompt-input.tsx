@@ -19,7 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import type { Choice } from "@/lib/agent"
+import { showsValueOnly, type Choice, type ConfigOption } from "@/lib/agent"
 
 interface ChoiceSelectProps {
   label: string
@@ -31,6 +31,8 @@ interface ChoiceSelectProps {
   onChange: (id: string) => void
   /** Shown before the value, e.g. to tell "high" (effort) apart from a model name. */
   icon?: ReactNode
+  /** Text before the value, e.g. "Fast mode:" for a value ("Off") that needs its name. */
+  prefix?: string
 }
 
 function ChoiceSelect({
@@ -41,6 +43,7 @@ function ChoiceSelect({
   readOnly,
   onChange,
   icon,
+  prefix,
 }: ChoiceSelectProps) {
   return (
     <Select
@@ -58,6 +61,7 @@ function ChoiceSelect({
         className="max-w-48 data-readonly:opacity-50"
       >
         {icon}
+        {prefix && <span className="text-muted-foreground">{prefix}</span>}
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent className="max-h-80 w-auto max-w-80">
@@ -75,17 +79,9 @@ export interface Pickers {
   connectors: Choice[]
   connectorId: string | null
   onConnectorChange: (id: string) => void
-  /** null while the session starts; an empty list hides that picker. */
-  agents: Choice[] | null
-  agentId: string | null
-  onAgentChange: (id: string) => void
-  models: Choice[] | null
-  modelId: string | null
-  onModelChange: (id: string) => void
-  /** Effort levels of the current model; empty = the model has no effort setting. */
-  efforts: Choice[] | null
-  effortId: string | null
-  onEffortChange: (id: string) => void
+  /** The session's settings, one picker each, in the agent's order; null while it starts. */
+  options: ConfigOption[] | null
+  onOptionChange: (optionId: string, value: string) => void
   /** Pickers cannot be changed (session starting, reply running, ...). */
   locked: boolean
 }
@@ -102,7 +98,7 @@ interface PromptInputProps {
   onSubmit: (text: string) => boolean
 }
 
-/** Prompt box with the connector, agent, model and effort pickers at the right, next to Send. */
+/** Prompt box with the connector picker and the session's settings at the right, next to Send. */
 export function PromptInput({
   pickers,
   disabled,
@@ -133,7 +129,7 @@ export function PromptInput({
       submit(event)
   }
 
-  const { agents, models, efforts, locked } = pickers
+  const { options, locked } = pickers
 
   return (
     <form onSubmit={submit}>
@@ -157,37 +153,23 @@ export function PromptInput({
             readOnly={locked || pickers.connectors.length === 0}
             onChange={pickers.onConnectorChange}
           />
-          {(agents === null || agents.length > 0) && (
+          {options?.map((option) => (
             <ChoiceSelect
-              label="Agent"
-              choices={agents ?? []}
-              value={pickers.agentId}
-              placeholder="Agent…"
-              readOnly={locked || agents === null}
-              onChange={pickers.onAgentChange}
-            />
-          )}
-          {(models === null || models.length > 0) && (
-            <ChoiceSelect
-              label="Model"
-              choices={models ?? []}
-              value={pickers.modelId}
-              placeholder="Model…"
-              readOnly={locked || models === null}
-              onChange={pickers.onModelChange}
-            />
-          )}
-          {efforts !== null && efforts.length > 0 && (
-            <ChoiceSelect
-              label="Effort"
-              choices={efforts}
-              value={pickers.effortId}
-              placeholder="default"
+              key={option.id}
+              label={option.name}
+              choices={option.choices}
+              value={option.currentId}
+              placeholder="Default"
               readOnly={locked}
-              onChange={pickers.onEffortChange}
-              icon={<BrainIcon className="text-muted-foreground" />}
+              onChange={(value) => pickers.onOptionChange(option.id, value)}
+              icon={
+                option.category === "thought_level" ? (
+                  <BrainIcon className="text-muted-foreground" />
+                ) : undefined
+              }
+              prefix={showsValueOnly(option) ? undefined : `${option.name}:`}
             />
-          )}
+          ))}
           {/* aria-disabled, not disabled: InputGroup dims itself when any child is disabled. */}
           {running ? (
             <InputGroupButton

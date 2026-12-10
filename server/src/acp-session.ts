@@ -4,23 +4,42 @@ import * as acp from "@agentclientprotocol/sdk"
 import type { Connector } from "./connectors.js"
 import { summarizeToolCall, type ToolCallInfo } from "./tool-calls.js"
 
-/** An agent (ACP "mode") or a model the user can pick. */
+/** One value of a config option. */
 export interface Choice {
   id: string
   name: string
   description?: string
 }
 
+/** A setting of the session the user can pick a value for (shown as one picker). */
+export interface ConfigOption {
+  id: string
+  /** The agent's own label, e.g. "Mode", "Model", "Fast mode". */
+  name: string
+  description?: string
+  /** ACP category: "mode", "model", "thought_level", ... or null (e.g. Claude Code's "agent"). */
+  category: string | null
+  choices: Choice[]
+  currentId: string | null
+}
+
 /**
- * What the session offers and what is selected. Empty lists = the agent does not support it.
+ * What the session offers and what is selected, in the agent's order. An option without
+ * choices is left out.
  *
  * Two ways agents report these, both handled:
- * - Standard ACP config options (Kiro CLI V3): `configOptions` with categories `mode`, `model`
- *   and `thought_level`, changed with `session/set_config_option`.
+ * - Standard ACP config options (Kiro CLI V3, Claude Code): every `select` option in
+ *   `configOptions`, changed with `session/set_config_option`.
  * - Older (Kiro CLI V2): `modes` (`session/set_mode`), unstable `models` (`session/set_model`)
- *   and Kiro's `_kiro.dev/metadata` + `/effort` for effort.
+ *   and Kiro's `_kiro.dev/metadata` + `/effort` for effort, shown as the options "mode"
+ *   (named "Agent"), "model" and "effort".
  */
 export interface SessionConfig {
+  options: ConfigOption[]
+}
+
+/** Kiro CLI V2 state (no standard config options). */
+interface LegacyConfig {
   agents: Choice[]
   currentAgentId: string | null
   models: Choice[]
@@ -28,6 +47,24 @@ export interface SessionConfig {
   /** Reasoning effort levels for the current model (Kiro extension). */
   efforts: Choice[]
   currentEffortId: string | null
+}
+
+/** Ids of the options built from LegacyConfig. */
+const LEGACY = { agent: "mode", model: "model", effort: "effort" } as const
+
+function legacyOptions(legacy: LegacyConfig): ConfigOption[] {
+  const option = (
+    id: string,
+    name: string,
+    category: string,
+    choices: Choice[],
+    currentId: string | null
+  ): ConfigOption => ({ id, name, category, choices, currentId })
+  return [
+    option(LEGACY.agent, "Agent", "mode", legacy.agents, legacy.currentAgentId),
+    option(LEGACY.model, "Model", "model", legacy.models, legacy.currentModelId),
+    option(LEGACY.effort, "Effort", "thought_level", legacy.efforts, legacy.currentEffortId),
+  ].filter((o) => o.choices.length > 0)
 }
 
 /** What a session reports back. Sent to the UI as-is. */
@@ -113,14 +150,7 @@ interface KiroCommandResult {
 const choice = (id: string, name: string, description?: string | null): Choice =>
   description ? { id, name, description } : { id, name }
 
-/** Config option ids by what they control (set when the agent uses standard config options). */
-interface ConfigIds {
-  agent?: string
-  model?: string
-  effort?: string
-}
-
-/** The select options of a config option, with groups flattened. */
+/** The values of a select config option, with groups flattened. */
 function selectChoices(option: acp.SessionConfigOption): Choice[] {
   if (option.type !== "select") return []
   return option.options.flatMap((entry) =>
@@ -128,6 +158,24 @@ function selectChoices(option: acp.SessionConfigOption): Choice[] {
       ? entry.options.map((o) => choice(o.value, o.name, o.description))
       : [choice(entry.value, entry.name, entry.description)]
   )
+}
+
+/** The select options the user can change (other types are not shown yet). */
+function toConfigOptions(options: acp.SessionConfigOption[]): ConfigOption[] {
+  return options.flatMap((o) => {
+    const choices = selectChoices(o)
+    if (o.type !== "select" || choices.length === 0) return []
+    return [
+      {
+        id: o.id,
+        name: o.name,
+        ...(o.description ? { description: o.description } : {}),
+        category: o.category ?? null,
+        choices,
+        currentId: o.currentValue,
+      },
+    ]
+  })
 }
 
 /**
@@ -141,7 +189,8 @@ export class AgentSession {
   private sessionId = ""
   private prompting = false
   private cancelledAt = 0
-  readonly config: SessionConfig = {
+  /** Kiro CLI V2 state; unused once the agent sends standard config options. */
+  private readonly legacy: LegacyConfig = {
     agents: [],
     currentAgentId: null,
     models: [],
@@ -149,6 +198,8 @@ export class AgentSession {
     efforts: [],
     currentEffortId: null,
   }
+  /** Standard config options, once the agent sent them (then `legacy` is not used). */
+  private standard: ConfigOption[] | null = null
   /**
    * True while a request (session/new, set_model, set_effort) waits for the
    * metadata that follows it. That request reports the result itself, so the metadata handler
@@ -156,8 +207,6 @@ export class AgentSession {
    */
   private awaitingReasoning = true
   private effortWaiters: Array<() => void> = []
-  /** Set when the agent reports standard config options; then those are used for changes. */
-  private configIds: ConfigIds | null = null
 
   /** The agent supports `session/list`. */
   private canList = false
@@ -175,6 +224,11 @@ export class AgentSession {
   /** The ACP session id. */
   get id() {
     return this.sessionId
+  }
+
+  /** The options and their current values (a copy). */
+  get config(): SessionConfig {
+    return structuredClone({ options: this.standard ?? legacyOptions(this.legacy) })
   }
 
   /**
@@ -241,9 +295,12 @@ export class AgentSession {
           toolCalls.set(call.toolCallId, call)
           onEvent({ type: "tool_call", call: summarizeToolCall(call) })
         } else if (update.sessionUpdate === "current_mode_update" && session) {
-          session.config.currentAgentId = update.currentModeId
+          // With config options the mode is also an option (normally updated with it).
+          const mode = session.standard?.find((o) => o.category === "mode")
+          if (mode) mode.currentId = update.currentModeId
+          else session.legacy.currentAgentId = update.currentModeId
           onEvent({ type: "config_changed", config: session.config })
-        } else if (update.sessionUpdate === "config_option_update" && session?.configIds) {
+        } else if (update.sessionUpdate === "config_option_update" && session?.standard) {
           // Kiro sends one before the session/new answer too; that answer is used instead.
           if (session.applyConfigOptions(update.configOptions)) {
             onEvent({ type: "config_changed", config: session.config })
@@ -254,14 +311,15 @@ export class AgentSession {
         KIRO_AGENT_SWITCHED,
         (params) => params as KiroAgentSwitched,
         ({ params }) => {
-          if (!session || params.sessionId !== session.sessionId) return
-          session.config.currentAgentId = params.agentName
-          if (params.model && params.model !== session.config.currentModelId) {
-            session.config.currentModelId = params.model
+          if (!session || params.sessionId !== session.sessionId || session.standard) return
+          const legacy = session.legacy
+          legacy.currentAgentId = params.agentName
+          if (params.model && params.model !== legacy.currentModelId) {
+            legacy.currentModelId = params.model
             // Kiro sends no effort metadata after an agent switch (only with the next prompt),
             // so the old model's levels no longer apply and the new ones are not known yet.
-            session.config.efforts = []
-            session.config.currentEffortId = null
+            legacy.efforts = []
+            legacy.currentEffortId = null
           }
           onEvent({ type: "config_changed", config: session.config })
         }
@@ -351,17 +409,17 @@ export class AgentSession {
       session.canList = Boolean(init.agentCapabilities?.sessionCapabilities?.list)
       session.canLoad = Boolean(init.agentCapabilities?.loadSession)
       if (response.modes) {
-        session.config.agents = response.modes.availableModes.map((m) =>
+        session.legacy.agents = response.modes.availableModes.map((m) =>
           choice(m.id, m.name, m.description)
         )
-        session.config.currentAgentId = response.modes.currentModeId
+        session.legacy.currentAgentId = response.modes.currentModeId
       }
       const models = (response as { models?: SessionModelState | null }).models
       if (models) {
-        session.config.models = models.availableModels.map((m) =>
+        session.legacy.models = models.availableModels.map((m) =>
           choice(m.modelId, m.name, m.description)
         )
-        session.config.currentModelId = models.currentModelId
+        session.legacy.currentModelId = models.currentModelId
       }
       if (response.configOptions?.length) {
         session.applyConfigOptions(response.configOptions)
@@ -376,44 +434,11 @@ export class AgentSession {
     }
   }
 
-  /**
-   * Reads agents, models and effort from standard config options; returns true if anything
-   * changed. Each list is taken from the option with that category, if any: a model without an
-   * effort setting has no `thought_level` option, which empties the effort list.
-   */
+  /** Takes the agent's config options as the new state; returns true if anything changed. */
   private applyConfigOptions(options: acp.SessionConfigOption[]) {
-    const byCategory = (category: string) => options.find((o) => o.category === category)
-    const agent = byCategory("mode")
-    const model = byCategory("model")
-    const effort = byCategory("thought_level")
-    // Which kinds the agent supports is decided by the first answer; later updates may only
-    // drop the effort option (model without effort levels).
-    this.configIds ??= { agent: agent?.id, model: model?.id, effort: effort?.id }
-    if (effort) this.configIds.effort = effort.id
-
-    const before = JSON.stringify(this.config)
-    const current = (o: acp.SessionConfigOption | undefined) =>
-      o && o.type === "select" ? o.currentValue : null
-    if (this.configIds.agent) {
-      this.config.agents = agent ? selectChoices(agent) : this.config.agents
-      this.config.currentAgentId = current(agent) ?? this.config.currentAgentId
-    }
-    if (this.configIds.model) {
-      this.config.models = model ? selectChoices(model) : this.config.models
-      this.config.currentModelId = current(model) ?? this.config.currentModelId
-    }
-    this.config.efforts = effort ? selectChoices(effort) : []
-    this.config.currentEffortId = current(effort)
-    return JSON.stringify(this.config) !== before
-  }
-
-  /** Changes a standard config option and takes the agent's answer as the new state. */
-  private async setConfigOption(configId: string, value: string) {
-    const response = await this.connection.agent.request(
-      acp.methods.agent.session.setConfigOption,
-      { sessionId: this.sessionId, configId, value }
-    )
-    this.applyConfigOptions(response.configOptions)
+    const before = JSON.stringify(this.standard)
+    this.standard = toConfigOptions(options)
+    return JSON.stringify(this.standard) !== before
   }
 
   /**
@@ -423,11 +448,12 @@ export class AgentSession {
   private applyReasoning(reasoning: NonNullable<KiroMetadata["reasoning"]>) {
     const levels = reasoning.effortLevels ?? []
     const current = levels.length > 0 ? (reasoning.effort ?? null) : null
+    const legacy = this.legacy
     const changed =
-      current !== this.config.currentEffortId ||
-      levels.join() !== this.config.efforts.map((e) => e.id).join()
-    this.config.efforts = levels.map((level) => choice(level, level))
-    this.config.currentEffortId = current
+      current !== legacy.currentEffortId ||
+      levels.join() !== legacy.efforts.map((e) => e.id).join()
+    legacy.efforts = levels.map((level) => choice(level, level))
+    legacy.currentEffortId = current
     this.settleReasoning()
     return changed
   }
@@ -455,54 +481,51 @@ export class AgentSession {
     })
   }
 
-  /** Sets the reasoning effort for the current model (Kiro `/effort <level>`). */
-  async setEffort(effortId: string) {
-    if (!this.config.efforts.some((e) => e.id === effortId)) {
-      throw new UserError(`Effort "${effortId}" is not available for this model`)
-    }
-    if (this.configIds?.effort) return this.setConfigOption(this.configIds.effort, effortId)
-    this.awaitingReasoning = true
-    const result = await this.connection.agent.request<KiroCommandResult>(KIRO_EXECUTE_COMMAND, {
-      sessionId: this.sessionId,
-      command: { command: "effort", args: { value: effortId } },
-    })
-    if (!result?.success) {
-      this.settleReasoning()
-      throw new UserError(result?.message ?? "Could not set effort")
-    }
-    this.config.currentEffortId = effortId
-    await this.whenEffortsKnown()
-  }
-
-  /** Switches the agent (ACP `session/set_mode`). */
-  async setAgent(agentId: string) {
-    if (!this.config.agents.some((a) => a.id === agentId)) {
-      throw new UserError(`Unknown agent "${agentId}"`)
-    }
-    if (this.configIds?.agent) return this.setConfigOption(this.configIds.agent, agentId)
-    await this.connection.agent.request(acp.methods.agent.session.setMode, {
-      sessionId: this.sessionId,
-      modeId: agentId,
-    })
-    this.config.currentAgentId = agentId
-  }
-
   /**
-   * Switches the model (ACP `session/set_model`). Checked against the list first: Kiro accepts
-   * unknown ids and only fails on the next prompt.
+   * Sets a config option to one of its values. Checked against the list first: Kiro accepts
+   * unknown model ids and only fails on the next prompt.
    */
-  async setModel(modelId: string) {
-    if (!this.config.models.some((m) => m.id === modelId)) {
-      throw new UserError(`Unknown model "${modelId}"`)
+  async setOption(optionId: string, value: string) {
+    const option = this.config.options.find((o) => o.id === optionId)
+    if (!option) throw new UserError(`Unknown setting "${optionId}"`)
+    if (!option.choices.some((c) => c.id === value)) {
+      throw new UserError(`"${value}" is not available for ${option.name}`)
     }
-    if (this.configIds?.model) return this.setConfigOption(this.configIds.model, modelId)
-    this.awaitingReasoning = true
-    await this.connection.agent.request("session/set_model", {
-      sessionId: this.sessionId,
-      modelId,
-    })
-    this.config.currentModelId = modelId
-    await this.whenEffortsKnown() // effort levels depend on the model
+    if (this.standard) {
+      // The answer is the new state of all options (one change may change others).
+      const response = await this.connection.agent.request(
+        acp.methods.agent.session.setConfigOption,
+        { sessionId: this.sessionId, configId: optionId, value }
+      )
+      this.applyConfigOptions(response.configOptions)
+    } else if (optionId === LEGACY.agent) {
+      await this.connection.agent.request(acp.methods.agent.session.setMode, {
+        sessionId: this.sessionId,
+        modeId: value,
+      })
+      this.legacy.currentAgentId = value
+    } else if (optionId === LEGACY.model) {
+      this.awaitingReasoning = true
+      await this.connection.agent.request("session/set_model", {
+        sessionId: this.sessionId,
+        modelId: value,
+      })
+      this.legacy.currentModelId = value
+      await this.whenEffortsKnown() // effort levels depend on the model
+    } else {
+      // Kiro `/effort <level>`.
+      this.awaitingReasoning = true
+      const result = await this.connection.agent.request<KiroCommandResult>(KIRO_EXECUTE_COMMAND, {
+        sessionId: this.sessionId,
+        command: { command: "effort", args: { value } },
+      })
+      if (!result?.success) {
+        this.settleReasoning()
+        throw new UserError(result?.message ?? "Could not set effort")
+      }
+      this.legacy.currentEffortId = value
+      await this.whenEffortsKnown()
+    }
   }
 
   /** Sends one prompt; resolves when the agent ends its turn. */

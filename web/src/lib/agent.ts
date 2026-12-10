@@ -8,25 +8,46 @@ export interface ConnectorInfo {
   name: string
 }
 
-/** An agent or a model offered by the connector. */
+/** One value of a setting (or a connector). */
 export interface Choice {
   id: string
   name: string
   description?: string
 }
 
-/** What the current session offers; empty lists = the connector does not support it. */
+/** A setting of the session (one picker), labelled by the agent. */
+export interface ConfigOption {
+  id: string
+  /** The agent's label, e.g. "Mode", "Model", "Fast mode". */
+  name: string
+  description?: string
+  /** ACP category: "mode", "model", "thought_level", ... or null. */
+  category: string | null
+  choices: Choice[]
+  currentId: string | null
+}
+
+/** What the current session offers, in the agent's order. */
 export interface SessionInfo {
   connectorId: string
   /** The agent's id for this conversation. */
   sessionId: string
-  agents: Choice[]
-  currentAgentId: string | null
-  models: Choice[]
-  currentModelId: string | null
-  /** Reasoning effort levels for the current model. */
-  efforts: Choice[]
-  currentEffortId: string | null
+  options: ConfigOption[]
+}
+
+/**
+ * Whether a picker shows only the value: a model or effort level reads clearly on its own
+ * (effort gets an icon); other values ("Auto", "Off") need the option's name in front.
+ */
+export const showsValueOnly = (option: ConfigOption) =>
+  option.category === "model" || option.category === "thought_level"
+
+/** "Opus 5.5", "High effort", "Mode: Auto"; null when nothing is selected. */
+export function describeOption(option: ConfigOption) {
+  const value = option.choices.find((c) => c.id === option.currentId)?.name
+  if (!value) return null
+  if (option.category === "thought_level") return `${value} effort`
+  return showsValueOnly(option) ? value : `${option.name}: ${value}`
 }
 
 /** A saved session of the agent (for the sidebar). */
@@ -131,9 +152,6 @@ export function isWaitingForAnswer(entries: ChatEntry[]) {
   )
 }
 
-const nameOf = (choices: Choice[], id: string | null) =>
-  choices.find((c) => c.id === id)?.name ?? id
-
 /** One WebSocket to the backend = one conversation at a time (new or opened from `sessions`). */
 export function useAgent() {
   const socketRef = useRef<WebSocket | null>(null)
@@ -141,8 +159,13 @@ export function useAgent() {
   const [connectors, setConnectors] = useState<ConnectorInfo[]>([])
   const [connectorId, setConnectorId] = useState<string | null>(null)
   const connectorIdRef = useRef<string | null>(null)
-  /** Agents/models of the session for the selected connector; null while it starts. */
+  /** Settings of the session for the selected connector; null while it starts. */
   const [session, setSession] = useState<SessionInfo | null>(null)
+  /**
+   * The server has a session for the selected connector (it then restarts it after a folder
+   * change). False after a connector failed to start: a folder change then brings no session.
+   */
+  const hasSessionRef = useRef(false)
   /** Waiting for the server to start a session or apply a change. */
   const [pending, setPending] = useState(false)
   /** The agent's working directory, as reported by the server. */
@@ -168,6 +191,7 @@ export function useAgent() {
   /** Selects a connector and starts its session, so its agents and models are known. */
   const selectConnector = useCallback((id: string) => {
     connectorIdRef.current = id
+    hasSessionRef.current = false
     setConnectorId(id)
     setSession(null)
     if (post({ type: "start", connectorId: id })) setPending(true)
@@ -194,18 +218,9 @@ export function useAgent() {
         case "session": {
           // Ignore a late reply for a connector that is no longer selected.
           if (message.connectorId !== connectorIdRef.current) break
-          const { connectorId, sessionId, agents, currentAgentId, models, currentModelId } = message
-          const { efforts, currentEffortId } = message
-          setSession({
-            connectorId,
-            sessionId,
-            agents,
-            currentAgentId,
-            models,
-            currentModelId,
-            efforts,
-            currentEffortId,
-          })
+          const { connectorId, sessionId, options } = message
+          hasSessionRef.current = true
+          setSession({ connectorId, sessionId, options })
           setPending(false)
           break
         }
@@ -226,8 +241,10 @@ export function useAgent() {
           // The session restarts in the new folder (the same one, or a new one after a
           // "conversation" message).
           setCwdState(message.path)
-          setSession(null)
-          setPending(true)
+          if (hasSessionRef.current) {
+            setSession(null)
+            setPending(true)
+          }
           break
         case "user_text":
           // Chunks of one replayed message are appended to the same entry.
@@ -304,9 +321,7 @@ export function useAgent() {
       if (!post({ type: "prompt", connectorId: connector.id, text })) return false
       const target = [
         connector.name,
-        session && nameOf(session.agents, session.currentAgentId),
-        session && nameOf(session.models, session.currentModelId),
-        session?.currentEffortId && `${session.currentEffortId} effort`,
+        ...(session?.options.map(describeOption) ?? []),
       ]
         .filter(Boolean)
         .join(" · ")
@@ -317,12 +332,9 @@ export function useAgent() {
     [connector, running, session]
   )
 
-  const setAgent = useCallback((agentId: string) => {
-    if (post({ type: "set_agent", agentId })) setPending(true)
-  }, [])
-
-  const setModel = useCallback((modelId: string) => {
-    if (post({ type: "set_model", modelId })) setPending(true)
+  /** Picks a value of one of the session's options; the server answers with "session". */
+  const setOption = useCallback((optionId: string, value: string) => {
+    if (post({ type: "set_option", optionId, value })) setPending(true)
   }, [])
 
   /** Stops the running reply (ACP session/cancel); the server answers with turn_end. */
@@ -342,11 +354,7 @@ export function useAgent() {
     )
   }, [])
 
-  const setEffort = useCallback((effortId: string) => {
-    if (post({ type: "set_effort", effortId })) setPending(true)
-  }, [])
-
-  /** Starts a new conversation with the same agent, model and effort. */
+  /** Starts a new conversation with the same option values. */
   const newSession = useCallback(() => {
     if (connectorIdRef.current) post({ type: "new_session", connectorId: connectorIdRef.current })
   }, [])
@@ -375,9 +383,7 @@ export function useAgent() {
     selectConnector,
     session,
     pending,
-    setAgent,
-    setModel,
-    setEffort,
+    setOption,
     answerPermission,
     cwd,
     setCwd,

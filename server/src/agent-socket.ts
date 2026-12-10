@@ -14,15 +14,13 @@ import type { SessionFolders } from "./session-folders.js"
  * Messages on /ws (JSON).
  *
  * UI → server:
- *   { type: "start", connectorId }             start (or keep) a session, to learn its agents/models
+ *   { type: "start", connectorId }             start (or keep) a session, to learn its options
  *   { type: "prompt", connectorId, text }      starts a session first if needed
- *   { type: "set_agent", agentId }
- *   { type: "set_model", modelId }
- *   { type: "set_effort", effortId }           reasoning effort for the current model
+ *   { type: "set_option", optionId, value }    pick a value of one of the session's options
  *   { type: "set_cwd", path }                  change the working directory: the open session
  *                                              continues there if the agent can open sessions,
  *                                              otherwise a new one starts ("conversation")
- *   { type: "new_session", connectorId }       start a new conversation (keeps agent, model, effort)
+ *   { type: "new_session", connectorId }       start a new conversation (keeps the option values)
  *   { type: "switch_branch", branch }          git switch to a local branch of the directory
  *   { type: "open_session", connectorId, sessionId }   open a saved session from "sessions", in
  *                                              its folder ("cwd" first if that differs)
@@ -32,10 +30,13 @@ import type { SessionFolders } from "./session-folders.js"
  *                                              ends with turn_end { stopReason: "cancelled" }
  * Server → UI:
  *   { type: "hello", connectors: [{ id, name }], cwd }
- *   { type: "session", connectorId, sessionId, agents, currentAgentId, models, currentModelId,
- *     efforts, currentEffortId }
- *                                              after start and whenever the selection changes;
- *                                              empty lists = the connector does not offer them
+ *   { type: "session", connectorId, sessionId,
+ *     options: [{ id, name, description?, category, choices: [{ id, name, description? }],
+ *                 currentId }] }
+ *                                              after start and whenever a value changes: the
+ *                                              agent's settings in its order, labelled by it
+ *                                              (category: ACP "mode", "model", "thought_level",
+ *                                              ... or null); none = the agent offers none
  *   { type: "sessions", sessions: [{ id, cwd, title, updatedAt }] }
  *                                              the agent's saved sessions in all folders (named
  *                                              ones plus the open one; cwd = where it opens);
@@ -63,9 +64,7 @@ import type { SessionFolders } from "./session-folders.js"
 export type ClientMessage =
   | { type: "start"; connectorId: string }
   | { type: "prompt"; connectorId: string; text: string }
-  | { type: "set_agent"; agentId: string }
-  | { type: "set_model"; modelId: string }
-  | { type: "set_effort"; effortId: string }
+  | { type: "set_option"; optionId: string; value: string }
   | { type: "set_cwd"; path: string }
   | { type: "new_session"; connectorId: string }
   | { type: "open_session"; connectorId: string; sessionId: string }
@@ -236,28 +235,25 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     return session
   }
 
-  /** Applies the previous agent, model and effort to a new session, where it offers them. */
+  /**
+   * Applies the previous session's values to a new one, where it offers the same option and
+   * value. Options that may bring their own model or effort go first (an agent brings its
+   * model), then the model, which decides the effort levels, then effort.
+   */
   async function restoreSelection(previous: AgentSession, next: AgentSession) {
-    const { currentAgentId, currentModelId, currentEffortId } = previous.config
-    const before = { ...next.config }
-    if (currentAgentId && currentAgentId !== next.config.currentAgentId) {
-      if (next.config.agents.some((a) => a.id === currentAgentId)) await next.setAgent(currentAgentId)
+    const rank = (category: string | null) =>
+      category === "thought_level" ? 2 : category === "model" ? 1 : 0
+    const wanted = previous.config.options
+      .filter((o) => o.currentId !== null)
+      .sort((a, b) => rank(a.category) - rank(b.category))
+    const before = JSON.stringify(next.config)
+    for (const { id, currentId } of wanted) {
+      // Read again after each change: one change may change other options.
+      const option = next.config.options.find((o) => o.id === id)
+      if (!option || option.currentId === currentId) continue
+      if (option.choices.some((c) => c.id === currentId)) await next.setOption(id, currentId!)
     }
-    // After the agent, which may bring its own model.
-    if (currentModelId && currentModelId !== next.config.currentModelId) {
-      if (next.config.models.some((m) => m.id === currentModelId)) await next.setModel(currentModelId)
-    }
-    // After the model, which decides the levels.
-    if (currentEffortId && currentEffortId !== next.config.currentEffortId) {
-      if (next.config.efforts.some((e) => e.id === currentEffortId)) await next.setEffort(currentEffortId)
-    }
-    if (
-      before.currentAgentId !== next.config.currentAgentId ||
-      before.currentModelId !== next.config.currentModelId ||
-      before.currentEffortId !== next.config.currentEffortId
-    ) {
-      sendSession(next)
-    }
+    if (JSON.stringify(next.config) !== before) sendSession(next)
   }
 
   function requireSession() {
@@ -286,21 +282,12 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       await sendSessions() // new or changed title, newer updatedAt
     },
 
-    async set_agent({ agentId }) {
+    async set_option({ optionId, value }) {
+      if (typeof optionId !== "string" || typeof value !== "string") {
+        throw new UserError("Expected { type: 'set_option', optionId, value }")
+      }
       const active = requireSession()
-      await active.setAgent(String(agentId))
-      sendSession(active)
-    },
-
-    async set_model({ modelId }) {
-      const active = requireSession()
-      await active.setModel(String(modelId))
-      sendSession(active)
-    },
-
-    async set_effort({ effortId }) {
-      const active = requireSession()
-      await active.setEffort(String(effortId))
+      await active.setOption(optionId, value)
       sendSession(active)
     },
 
