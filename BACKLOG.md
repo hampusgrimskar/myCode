@@ -68,6 +68,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: BACKLOG: thinking animation, tool calls, Markdown and plans as separate items. PR #7.
 - 2026-12-10: Stop button (`session/cancel`), "Stopped." notice, prompt box stays enabled while running. 36 tests; verified with real `kiro-cli` (long reply, during a permission card, prompt right after). PR #8.
 - 2026-12-10: Animated thinking indicator (shadcn Spinner + shimmer); reasoning display added to "Next up". Verified with real `kiro-cli` in light and dark mode. PR #9.
+- 2026-12-10: Tool calls in the conversation (status, output, diffs, permission buttons inside). 44 tests; verified with real `kiro-cli` (read, shell, edit, exit 1, denied). PR #10.
 
 ## Decisions
 
