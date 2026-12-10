@@ -1,19 +1,21 @@
 import { FolderIcon, PlusIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import type { SavedSession } from "@/lib/agent"
+import type { ConnectorInfo, SavedSession } from "@/lib/agent"
 import { cn } from "@/lib/utils"
 
 interface SessionSidebarProps {
   sessions: SavedSession[]
+  /** For the agent's name next to each session. */
+  connectors: ConnectorInfo[]
   /** The open session, highlighted. */
-  currentId: string | null
+  current: { connectorId: string; sessionId: string } | null
   /** The current folder; its sessions come first. */
   cwd: string | null
   /** True while a reply runs or a session starts: switching is not possible then. */
   disabled: boolean
   onNew: () => void
-  onOpen: (sessionId: string) => void
+  onOpen: (connectorId: string, sessionId: string) => void
 }
 
 /** The last part of a path ("/a/b/" → "b"). */
@@ -22,12 +24,13 @@ function folderName(path: string) {
 }
 
 /**
- * The agent's saved sessions in all folders, grouped by folder: the current folder first, then
+ * The sessions started in MyCode, of all agents and folders, grouped by folder: the current folder first, then
  * the folder with the newest session; newest first within each.
  */
 export function SessionSidebar({
   sessions,
-  currentId,
+  connectors,
+  current,
   cwd,
   disabled,
   onNew,
@@ -35,9 +38,7 @@ export function SessionSidebar({
 }: SessionSidebarProps) {
   const groups = new Map<string, SavedSession[]>()
   if (cwd && sessions.some((s) => s.cwd === cwd)) groups.set(cwd, [])
-  const sorted = [...sessions].sort((a, b) =>
-    (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "")
-  )
+  const sorted = [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   for (const session of sorted) {
     groups.set(session.cwd, [...(groups.get(session.cwd) ?? []), session])
   }
@@ -74,21 +75,27 @@ export function SessionSidebar({
           <ul className="flex flex-col gap-0.5">
             {items.map((session) => {
               const title = session.title || "New session"
-              const current = session.id === currentId
+              const agentName =
+                connectors.find((c) => c.id === session.connectorId)?.name ?? session.connectorId
+              const isCurrent =
+                session.id === current?.sessionId && session.connectorId === current.connectorId
               return (
-                <li key={session.id}>
+                <li key={`${session.connectorId}/${session.id}`}>
                   <button
                     type="button"
-                    title={title}
-                    aria-current={current ? "true" : undefined}
+                    title={`${title} (${agentName})`}
+                    aria-current={isCurrent ? "true" : undefined}
                     disabled={disabled}
-                    onClick={() => onOpen(session.id)}
+                    onClick={() => onOpen(session.connectorId, session.id)}
                     className={cn(
-                      "w-full truncate rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
-                      current && "bg-muted font-medium"
+                      "flex w-full min-w-0 items-baseline gap-2 rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+                      isCurrent && "bg-muted"
                     )}
                   >
-                    {title}
+                    <span className={cn("min-w-0 flex-1 truncate", isCurrent && "font-medium")}>
+                      {title}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted-foreground">{agentName}</span>
                   </button>
                 </li>
               )

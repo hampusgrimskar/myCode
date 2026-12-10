@@ -1,14 +1,9 @@
 import type { WebSocket } from "ws"
-import {
-  AgentSession,
-  UserError,
-  type PermissionRequest,
-  type SavedSession,
-} from "./acp-session.js"
+import { AgentSession, UserError, type PermissionRequest } from "./acp-session.js"
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
 import { GitError, gitBranch, gitBranches, gitSwitch } from "./git.js"
-import type { SessionFolders } from "./session-folders.js"
+import type { SessionStore } from "./session-store.js"
 
 /**
  * Messages on /ws (JSON).
@@ -38,11 +33,12 @@ import type { SessionFolders } from "./session-folders.js"
  *                                              agent's settings in its order, labelled by it
  *                                              (category: ACP "mode", "model", "thought_level",
  *                                              ... or null); none = the agent offers none
- *   { type: "sessions", sessions: [{ id, cwd, title, updatedAt }] }
- *                                              the agent's saved sessions in all folders (named
- *                                              ones plus the open one; cwd = where it opens);
- *                                              after start, each turn and title change. Empty if
- *                                              the agent cannot list
+ *   { type: "sessions", sessions: [{ connectorId, id, cwd, title, updatedAt }] }
+ *                                              the sessions started in MyCode, of all connectors,
+ *                                              newest first (cwd = where it opens; title = the
+ *                                              agent's, or the start of the first prompt); after
+ *                                              hello, the first prompt, each turn, title change
+ *                                              and move
  *   { type: "conversation", sessionId }        a new (null) or opened session replaces the
  *                                              conversation; an opened one replays its history
  *                                              (user_text, agent_text, tool_call), then "session"
@@ -60,7 +56,7 @@ import type { SessionFolders } from "./session-folders.js"
  *                                              the agent waits until the UI answers
  *   { type: "permission_closed", id }          the request was withdrawn (e.g. session ended)
  *   { type: "turn_end", stopReason }           the reply is complete
- *   { type: "error", message }
+ *   { type: "error", message, connectorId? }   connectorId: that connector could not start
  */
 export type ClientMessage =
   | { type: "start"; connectorId: string }
@@ -77,8 +73,24 @@ export interface AgentSocketOptions {
   connectors: Connector[]
   /** Initial working directory the agents are started in. */
   cwd: string
-  /** Where moved sessions open next time. */
-  sessionFolders: SessionFolders
+  /** The sessions started in MyCode (the sidebar). */
+  sessionStore: SessionStore
+}
+
+/** An agent that could not start; the UI shows it with that agent. */
+class StartError extends Error {
+  constructor(
+    readonly connectorId: string,
+    message: string
+  ) {
+    super(message)
+  }
+}
+
+/** The start of a prompt, as a title until the agent names the session. */
+function promptTitle(text: string) {
+  const line = text.trim().split("\n")[0].trim()
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line
 }
 
 /**
@@ -102,15 +114,13 @@ const UNTITLED = "New Session"
  * right after `start` waits for the session instead of starting a second one.
  */
 export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions) {
-  const { connectors, sessionFolders } = options
+  const { connectors, sessionStore } = options
   let cwd = options.cwd
   let session: AgentSession | undefined
   let queue = Promise.resolve()
   /** Unanswered permission requests by id; calling one answers it (null = cancel). */
   const pendingPermissions = new Map<string, (optionId: string | null) => void>()
   let nextPermissionId = 1
-  /** Folders the agent recorded for its sessions, from the last list (for open_session). */
-  const recordedFolders = new Map<string, string>()
   /** Set when the open session runs in another folder than its context says (see folderNote). */
   let pendingFolderNote: string | null = null
 
@@ -127,27 +137,16 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   const sendSession = (active: AgentSession) =>
     send({ type: "session", connectorId: active.connector.id, sessionId: active.id, ...active.config })
 
-  /** Sends the saved sessions in the folder: named ones and the open one. Best effort. */
+  /** Sends the sessions started in MyCode, of all connectors (the sidebar). */
   async function sendSessions() {
-    const active = session
-    if (!active) return
-    let saved: SavedSession[]
-    try {
-      saved = await active.listSessions()
-    } catch {
-      return
-    }
-    if (active !== session) return
-    for (const s of saved) recordedFolders.set(s.id, s.cwd)
-    const shown = saved.filter((s) => s.id === active.id || (s.title && s.title !== UNTITLED))
-    // Where each one opens: the open one runs in the current folder; moved ones where they went.
-    const sessions = await Promise.all(
-      shown.map(async (s) => ({
-        ...s,
-        cwd: s.id === active.id ? active.cwd : ((await sessionFolders.get(s.id)) ?? s.cwd),
-      }))
-    )
-    if (active === session) send({ type: "sessions", sessions })
+    const sessions = (await sessionStore.list()).map((s) => ({
+      connectorId: s.connectorId,
+      id: s.sessionId,
+      cwd: s.cwd,
+      title: s.title,
+      updatedAt: s.updatedAt,
+    }))
+    send({ type: "sessions", sessions })
   }
   const endSession = () => {
     for (const [id, answer] of pendingPermissions) {
@@ -206,34 +205,47 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
 
     endSession()
     let started: AgentSession | undefined
-    session = await AgentSession.start(
-      connector,
-      cwd,
-      (event) => {
-        if (quiet && !started && event.type !== "config_changed" && event.type !== "title") return
-        if (event.type === "config_changed") {
-          if (started) sendSession(started)
-        } else if (event.type === "tool_call") send({ type: "tool_call", ...event.call })
-        else if (event.type === "title") {
-          if (started) void sendSessions()
-        } else send(event)
-      },
-      askPermission,
-      openId
-    )
+    try {
+      session = await AgentSession.start(
+        connector,
+        cwd,
+        (event) => {
+          if (event.type === "title") {
+            // Stored if the session is (a prompt was sent, or it was opened from the store).
+            const id = started?.id ?? openId
+            if (id && event.title !== UNTITLED) void storeTitle(connector.id, id, event.title)
+            return
+          }
+          if (quiet && !started && event.type !== "config_changed") return
+          if (event.type === "config_changed") {
+            if (started) sendSession(started)
+          } else if (event.type === "tool_call") send({ type: "tool_call", ...event.call })
+          else send(event)
+        },
+        askPermission,
+        openId
+      )
+    } catch (error) {
+      if (error instanceof UserError) throw error
+      throw new StartError(connector.id, error instanceof Error ? error.message : String(error))
+    }
     started = session
     // Moved (now or earlier): its context names another folder, so tell it with the next prompt.
     pendingFolderNote = null
     if (openId !== undefined) {
-      const moved =
-        (await sessionFolders.get(openId)) !== undefined ||
-        (recordedFolders.has(openId) && recordedFolders.get(openId) !== cwd)
-      if (moved) pendingFolderNote = cwd
+      const stored = await sessionStore.get(connector.id, openId)
+      if (stored && stored.createdIn !== cwd) pendingFolderNote = cwd
     }
     await session.whenEffortsKnown() // so the first "session" message has them
     sendSession(session)
-    await sendSessions()
     return session
+  }
+
+  async function storeTitle(connectorId: string, sessionId: string, title: string) {
+    const stored = await sessionStore.get(connectorId, sessionId)
+    if (!stored || stored.title === title) return
+    await sessionStore.update(connectorId, sessionId, { title })
+    await sendSessions()
   }
 
   /**
@@ -275,12 +287,28 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw new UserError("Expected { type: 'prompt', connectorId, text }")
       }
       const active = await ensureSession(connectorId)
+      // The first prompt makes it a session worth listing (empty ones are not stored).
+      const added = await sessionStore.add({
+        connectorId: active.connector.id,
+        sessionId: active.id,
+        cwd: active.cwd,
+        createdIn: active.cwd,
+        title: promptTitle(text),
+        updatedAt: new Date().toISOString(),
+      })
+      if (added) await sendSessions()
       const note = pendingFolderNote
-      const stopReason = await active.prompt(note ? folderNote(note) + text : text)
-      if (active === session && pendingFolderNote === note) pendingFolderNote = null
-      send({ type: "turn_end", stopReason })
+      try {
+        const stopReason = await active.prompt(note ? folderNote(note) + text : text)
+        if (active === session && pendingFolderNote === note) pendingFolderNote = null
+        send({ type: "turn_end", stopReason })
+      } finally {
+        await sessionStore.update(active.connector.id, active.id, {
+          updatedAt: new Date().toISOString(),
+        })
+        await sendSessions()
+      }
       await sendGit()
-      await sendSessions() // new or changed title, newer updatedAt
     },
 
     async set_option({ optionId, value }) {
@@ -313,7 +341,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         // The same conversation continues in the new folder; it is remembered for next time.
         try {
           const next = await ensureSession(previous.connector.id, previous.id, true)
-          await sessionFolders.set(previous.id, cwd)
+          await sessionStore.update(previous.connector.id, previous.id, { cwd })
+          await sendSessions()
           await restoreSelection(previous, next)
           return
         } catch (error) {
@@ -351,12 +380,13 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     },
 
     async open_session({ connectorId, sessionId }) {
-      if (typeof sessionId !== "string" || !sessionId) {
+      if (typeof sessionId !== "string" || !sessionId || typeof connectorId !== "string") {
         throw new UserError("Expected { type: 'open_session', connectorId, sessionId }")
       }
-      if (session?.id === sessionId) return // already open
-      const folder = (await sessionFolders.get(sessionId)) ?? recordedFolders.get(sessionId)
-      if (!folder) throw new UserError(`Unknown session "${sessionId}"`)
+      if (session?.connector.id === connectorId && session.id === sessionId) return // already open
+      const stored = await sessionStore.get(connectorId, sessionId)
+      if (!stored) throw new UserError(`Unknown session "${sessionId}"`)
+      const folder = stored.cwd
       let target: string
       try {
         target = await resolveDirectory(folder)
@@ -378,6 +408,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
 
   send({ type: "hello", connectors: connectors.map(publicConnector), cwd })
   void sendGit()
+  void sendSessions()
 
   socket.on("message", (data) => {
     let message: Record<string, unknown>
@@ -416,7 +447,12 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         // Only invalid input keeps the session; anything else may have broken it (e.g. the
         // process died), so start a fresh one next time.
         if (!(error instanceof UserError)) endSession()
-        send({ type: "error", message: error instanceof Error ? error.message : String(error) })
+        send({
+          type: "error",
+          message: error instanceof Error ? error.message : String(error),
+          // An agent that could not start: the UI shows it with that agent.
+          ...(error instanceof StartError ? { connectorId: error.connectorId } : {}),
+        })
       }
     })
   })

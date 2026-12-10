@@ -14,18 +14,20 @@ things a browser cannot: starting agent processes, file access, streaming output
 ## Current state
 
 The UI can chat with Kiro CLI or Claude Code over ACP, in a working directory picked at the top, with
-connector, model and effort pickers in the prompt bar and a cogwheel for the agent's other
+model and effort pickers in the prompt bar and a cogwheel for the agent's other
 settings (its own labels, e.g. Claude Code's Mode, Fast mode and Agent) in a dialog. Tool permission requests are
 answered inside the tool call entries that show each tool with its status and output, and a
-running reply can be stopped. Replies render as Markdown, with ```mermaid diagrams and ```html in a sandboxed frame. A left sidebar lists the agent's saved
-sessions of all folders (Kiro CLI V3); one can be opened with its history (in its folder), or a new
-one started. A folder change keeps the open session. The git branch of the folder is shown above the
+running reply can be stopped. Replies render as Markdown, with ```mermaid diagrams and ```html in a sandboxed frame. An empty conversation shows the agent
+choice (cards: Kiro CLI, Claude Code; the last one used is preselected, a start failure shows on its
+card); the agent is fixed from the first prompt on. A left sidebar lists the sessions started in
+MyCode, of all agents and folders, from `~/.my-code/sessions.json`, each with its agent's name; one
+can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. The git branch of the folder is shown above the
 prompt box and can be switched there.
 
 | Area | State |
 |---|---|
-| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: full-width header with sidebar toggle and the MyCode logo (`components/logo.tsx`, follows the theme) on the left and the working-directory picker (`components/directory-picker.tsx`) on the right; a sliding session sidebar (`components/session-sidebar.tsx`); a scroll area up to the window's right edge with a centred `max-w-3xl` column for the conversation with Markdown replies (`components/markdown.tsx`; Mermaid and sandboxed HTML blocks in `components/rich-blocks.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), prompt box with the connector, model and effort selects (`components/choice-select.tsx`), a cogwheel that opens the other options in a dialog (`components/session-settings.tsx`; `isMainOption` / `describeOption` in `lib/agent.ts`) and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
-| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened from the agent's saved sessions with `session/list` + `session/load`): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected, and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
+| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: full-width header with sidebar toggle and the MyCode logo (`components/logo.tsx`, follows the theme) on the left and the working-directory picker (`components/directory-picker.tsx`) on the right; a sliding session sidebar (`components/session-sidebar.tsx`); a scroll area up to the window's right edge with a centred `max-w-3xl` column for the conversation with Markdown replies (`components/markdown.tsx`; Mermaid and sandboxed HTML blocks in `components/rich-blocks.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), the agent choice in an empty conversation (`components/agent-choice.tsx`), prompt box ("Ask <agent>…") with the model and effort selects (`components/choice-select.tsx`), a cogwheel that opens the other options in a dialog (`components/session-settings.tsx`; `isMainOption` / `describeOption` in `lib/agent.ts`) and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
+| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
 | Tests | `npm test` runs 60 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
@@ -48,8 +50,9 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    above the reply. Kiro sends it for some models (seen with `claude-opus-4.6` at max effort).
 5. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-6. **Connector errors stay on screen**: "Could not start kiro-cli" stays in the conversation after
-   switching to another connector that works.
+6. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+   0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
+   module in Electron, a ~0.5 GB download and RAM against agents' own titles.
 7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
 8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
 9. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
@@ -88,6 +91,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Done
 
+- 2026-12-10: Agent choice in the empty conversation (cards; last agent remembered; start error on its card; not in the prompt bar any more; placeholder "Ask <agent>…"); own session store `~/.my-code/sessions.json` (replaces `session-folders.json`): sidebar lists MyCode sessions of all agents with the agent's name, titles from the agents' events, no agent started to draw it; "not installed" start message. 60 tests; verified with Playwright and the real Claude Code (prompt, title "Pong", new session, reopen, reload). PR #27.
 - 2026-12-10: Monorepo scaffold: web (shadcn/ui), server, desktop (Electron). PR #1.
 - 2026-12-10: Agent environment: `scripts/app.mjs`, Playwright CLI, skill, AGENTS.md. PR #1.
 - 2026-12-10: BACKLOG.md and the backlog workflow in AGENTS.md. PR #2.
@@ -221,3 +225,13 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **`ui/input-group.tsx` addon click handler changed** (shadcn code): it ignores clicks bubbling
   from portals (select popups, dialogs) and focuses the group's control, not the first `<input>`
   (a Select's hidden input). Keep this when updating the component from shadcn.
+
+- **Own session store, not the agents' lists** (user's choice): `~/.my-code/sessions.json` holds
+  the sessions started in MyCode (connectorId, sessionId, cwd, title, updatedAt) and is the
+  sidebar's only source, so no agent process starts to draw it. Titles come from the agents'
+  `session_info_update` (Claude Code generates them with a small model and updates them), stored
+  when they arrive; messages and history stay with the agent. Sessions started outside MyCode are
+  not listed; MyCode sessions from before the store are not listed either (sidebar started empty).
+  A local title model (node-llama-cpp + small Qwen) was discussed and left for later.
+- **The agent is chosen per conversation** (user's choice): in the empty conversation, not in the
+  prompt bar; fixed after the first message.

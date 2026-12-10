@@ -76,7 +76,7 @@ describe("agent socket", () => {
       port: 0,
       token: TOKEN,
       cwd,
-      sessionFoldersFile: path.join(state, "session-folders.json"),
+      sessionsFile: path.join(state, "my-code-sessions.json"),
       connectors: [
         { id: "fake", name: "Fake", command: process.execPath, args: [fakeAgent] },
         { id: "missing", name: "Missing", command: "definitely-not-installed-xyz", args: [] },
@@ -241,7 +241,12 @@ describe("agent socket", () => {
     const c = await open(server)
     c.prompt("hi", "missing")
     const error = await c.until((m) => m.type === "error")
-    assert.match(error.message, /Could not start "definitely-not-installed-xyz"/)
+    assert.match(error.message, /Could not start "definitely-not-installed-xyz": not installed/)
+    assert.equal(error.connectorId, "missing") // the UI shows it with that agent
+    // Other errors name no connector.
+    send(c, { type: "open_session", connectorId: "v3", sessionId: "nope" })
+    const other = await c.until((m) => m.type === "error" && /Unknown session/.test(m.message))
+    assert.equal(other.connectorId, undefined)
     c.socket.close()
   })
 
@@ -569,24 +574,29 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
-  test("V3 sessions: listed with their folder, new_session starts another, open_session replays one", async () => {
+  test("V3 sessions: stored on the first prompt, new_session starts another, open_session replays one", async () => {
     // A folder of its own, to tell its sessions from those of other tests (all are listed).
     const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-sessions-")))
     const here = (list) => list.sessions.filter((s) => s.cwd === folder)
     const c = await open(server)
+    // Sent right after hello, without starting an agent.
+    await c.until((m) => m.type === "sessions")
     send(c, { type: "set_cwd", path: folder })
     await c.until((m) => m.type === "cwd")
     send(c, { type: "start", connectorId: "v3" })
     const first = await c.until((m) => m.type === "session")
-    // The open session is listed even before it has a title.
-    let list = await c.until((m) => m.type === "sessions")
-    assert.deepEqual(here(list).map((s) => [s.id, s.title]), [[first.sessionId, "New Session"]])
 
     c.messages.length = 0
-    c.prompt("first question", "v3")
+    c.prompt("first question\nmore lines", "v3")
+    // Listed when the prompt is sent, titled by its first line until the agent sends a title.
+    let list = await c.until((m) => m.type === "sessions" && here(m).length === 1)
+    assert.deepEqual(here(list).map((s) => [s.connectorId, s.id, s.title]), [
+      ["v3", first.sessionId, "first question"],
+    ])
     await c.until((m) => m.type === "turn_end")
-    list = await c.until((m) => m.type === "sessions" && here(m)[0]?.title === "first question")
-    assert.equal(here(list)[0].id, first.sessionId)
+    list = await c.until(
+      (m) => m.type === "sessions" && here(m)[0]?.title === "first question\nmore lines"
+    )
     assert.match(here(list)[0].updatedAt, /^\d{4}-\d\d-\d\dT/)
 
     setOption(c, "effort", "high")
@@ -594,12 +604,10 @@ describe("agent socket", () => {
     c.messages.length = 0
     send(c, { type: "new_session", connectorId: "v3" })
     assert.equal((await c.until((m) => m.type === "conversation")).sessionId, null)
-    // New session, same effort.
+    // New session, same effort; not listed while it is empty.
     const second = await c.until(
       (m) => m.type === "session" && m.sessionId !== first.sessionId && cur(m, "effort") === "high"
     )
-    list = await c.until((m) => m.type === "sessions")
-    assert.deepEqual(here(list).map((s) => s.id).sort(), [first.sessionId, second.sessionId].sort())
 
     c.messages.length = 0
     send(c, { type: "open_session", connectorId: "v3", sessionId: first.sessionId })
@@ -607,16 +615,16 @@ describe("agent socket", () => {
     await c.until((m) => m.type === "session" && m.sessionId === first.sessionId)
     const replay = c.messages.filter((m) => m.type === "user_text" || m.type === "agent_text")
     assert.deepEqual(replay.map((m) => m.type), ["user_text", "agent_text"])
-    assert.equal(replay[0].text, "first question")
+    assert.equal(replay[0].text, "first question\nmore lines")
     assert.match(replay[1].text, /^echo: first question/)
-    // The empty second session is no longer the open one, so it is not listed.
-    list = await c.until((m) => m.type === "sessions")
-    assert.deepEqual(here(list).map((s) => s.id), [first.sessionId])
 
     c.messages.length = 0
     c.prompt("again", "v3")
     await c.until((m) => m.type === "turn_end")
     assert.match(textOf(c.messages), new RegExp(`session ${first.sessionId}`))
+    list = await c.until((m) => m.type === "sessions")
+    assert.deepEqual(here(list).map((s) => s.id), [first.sessionId])
+    assert.ok(!here(list).some((s) => s.id === second.sessionId))
     assert.equal(c.messages.filter((m) => m.type === "error").length, 0)
     c.socket.close()
     await rm(folder, { recursive: true, force: true })
@@ -660,8 +668,7 @@ describe("agent socket", () => {
     c.socket.close()
 
     // A new connection (e.g. after a restart) lists it in two and opens it there.
-    const d = await open(server)
-    send(d, { type: "start", connectorId: "v3" }) // in the server's initial folder
+    const d = await open(server) // in the server's initial folder
     const listed = await d.until((m) => m.type === "sessions")
     assert.equal(listed.sessions.find((s) => s.id === sessionId)?.cwd, two)
     d.messages.length = 0
@@ -699,19 +706,19 @@ describe("agent socket", () => {
     await d.until((m) => m.type === "cwd")
     send(d, { type: "start", connectorId: "v3" })
     const { sessionId } = await d.until((m) => m.type === "session")
+    d.prompt("hi", "v3") // stored
+    await d.until((m) => m.type === "turn_end")
     d.socket.close()
     await rm(gone, { recursive: true, force: true })
     c.messages.length = 0
-    send(c, { type: "new_session", connectorId: "v3" }) // lists the sessions again
-    await c.until((m) => m.type === "sessions")
+    // Another connector's session with the same id is another session.
+    send(c, { type: "open_session", connectorId: "fake", sessionId })
+    await c.until((m) => m.type === "error" && /Unknown session/.test(m.message))
     send(c, { type: "open_session", connectorId: "v3", sessionId })
     await c.until((m) => m.type === "error" && /no longer exists/.test(m.message))
     c.messages.length = 0
     send(c, { type: "open_session", connectorId: "fake" })
     await c.until((m) => m.type === "error" && /Expected/.test(m.message))
-    // Agents without session/list report an empty list.
-    send(c, { type: "start", connectorId: "fake" })
-    assert.deepEqual((await c.until((m) => m.type === "sessions" && m.sessions.length === 0)).sessions, [])
     c.socket.close()
   })
 

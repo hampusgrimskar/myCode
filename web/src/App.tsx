@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { PanelLeftIcon } from "lucide-react"
 
+import { AgentChoice } from "@/components/agent-choice"
 import { BranchPicker } from "@/components/branch-picker"
 import { DirectoryPicker } from "@/components/directory-picker"
 import { Logo } from "@/components/logo"
@@ -124,7 +125,8 @@ export function App() {
           >
             <SessionSidebar
               sessions={agent.sessions}
-              currentId={session?.sessionId ?? null}
+              connectors={agent.connectors}
+              current={session}
               cwd={cwd}
               disabled={!connected || running || pending}
               onNew={agent.newSession}
@@ -153,6 +155,19 @@ export function App() {
             aria-label="Conversation"
             className="min-h-0 flex-1 overflow-y-auto pr-6"
           >
+            {/* A new, empty conversation: choose its agent (fixed from the first prompt on). */}
+            {connected && entries.length === 0 && !running && !agent.opening && (
+              <div className="mx-auto flex min-h-full w-full max-w-3xl items-center justify-center">
+                <AgentChoice
+                  connectors={agent.connectors}
+                  selectedId={agent.connector?.id ?? null}
+                  session={session}
+                  startErrors={agent.startErrors}
+                  disabled={!connected}
+                  onSelect={agent.selectConnector}
+                />
+              </div>
+            )}
             <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3">
               {entries.map((entry, index) => (
                 <Entry key={index} entry={entry} onAnswerPermission={agent.answerPermission} />
@@ -178,9 +193,7 @@ export function App() {
               )}
               <PromptInput
                 pickers={{
-                  connectors: agent.connectors,
-                  connectorId: agent.connector?.id ?? null,
-                  onConnectorChange: agent.selectConnector,
+                  connectorName: agent.connector?.name ?? null,
                   options: session?.options ?? null,
                   onOptionChange: agent.setOption,
                   locked: !connected || running || pending,

@@ -1,0 +1,105 @@
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+
+/** Where the sessions started in MyCode are kept. */
+export const DEFAULT_SESSIONS_FILE = path.join(os.homedir(), ".my-code", "sessions.json")
+
+/**
+ * A session started in MyCode. The agent keeps the conversation itself (history, context); this
+ * is what the sidebar needs without starting the agent.
+ */
+export interface StoredSession {
+  connectorId: string
+  sessionId: string
+  /** Where it opens: the folder it was created in, or the one it was last moved to. */
+  cwd: string
+  /** Where it was created. The agent's context names this folder (see folderNote). */
+  createdIn: string
+  /** The agent's title, or the start of the first prompt until the agent sends one. */
+  title: string | null
+  /** ISO 8601 time of the last turn. */
+  updatedAt: string
+}
+
+const key = (connectorId: string, sessionId: string) => `${connectorId}\u0000${sessionId}`
+
+function isStoredSession(value: unknown): value is StoredSession {
+  const s = value as StoredSession | null
+  return (
+    typeof s?.connectorId === "string" &&
+    typeof s.sessionId === "string" &&
+    typeof s.cwd === "string" &&
+    typeof s.createdIn === "string" &&
+    (s.title === null || typeof s.title === "string") &&
+    typeof s.updatedAt === "string"
+  )
+}
+
+/**
+ * The sessions started in MyCode, in one JSON file shared by all connections of the server.
+ * Writes are atomic and in order; the file is readable only by the user.
+ */
+export class SessionStore {
+  private sessions: Promise<Map<string, StoredSession>> | undefined
+  private writing = Promise.resolve()
+
+  constructor(private readonly file: string = DEFAULT_SESSIONS_FILE) {}
+
+  private load() {
+    this.sessions ??= readFile(this.file, "utf8")
+      .then((text) => {
+        const parsed = JSON.parse(text) as { sessions?: unknown }
+        const list = Array.isArray(parsed?.sessions) ? parsed.sessions.filter(isStoredSession) : []
+        return new Map(list.map((s) => [key(s.connectorId, s.sessionId), s]))
+      })
+      .catch(() => new Map<string, StoredSession>()) // missing or unreadable: none yet
+    return this.sessions
+  }
+
+  /** All stored sessions, newest first. */
+  async list(): Promise<StoredSession[]> {
+    const sessions = [...(await this.load()).values()]
+    return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }
+
+  async get(connectorId: string, sessionId: string): Promise<StoredSession | undefined> {
+    return (await this.load()).get(key(connectorId, sessionId))
+  }
+
+  /** Adds the session if it is not stored yet; returns true if it was added. */
+  async add(session: StoredSession) {
+    const sessions = await this.load()
+    const k = key(session.connectorId, session.sessionId)
+    if (sessions.has(k)) return false
+    sessions.set(k, { ...session })
+    await this.save(sessions)
+    return true
+  }
+
+  /** Changes a stored session; returns false if it is not stored. */
+  async update(
+    connectorId: string,
+    sessionId: string,
+    changes: Partial<Pick<StoredSession, "cwd" | "title" | "updatedAt">>
+  ) {
+    const sessions = await this.load()
+    const stored = sessions.get(key(connectorId, sessionId))
+    if (!stored) return false
+    Object.assign(stored, changes)
+    await this.save(sessions)
+    return true
+  }
+
+  private async save(sessions: Map<string, StoredSession>) {
+    const write = async () => {
+      await mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 })
+      const temp = `${this.file}.${process.pid}.tmp`
+      const text = JSON.stringify({ sessions: [...sessions.values()] }, null, 2) + "\n"
+      await writeFile(temp, text, { mode: 0o600 })
+      await rename(temp, this.file)
+    }
+    this.writing = this.writing.then(write, write)
+    await this.writing
+  }
+}
