@@ -28,7 +28,13 @@ running reply can be stopped. Replies render as Markdown.
 
 ## In progress
 
-_Nothing in progress._
+### Full-width header (branch `feat/wide-header`)
+- Goal: on wide windows the header spans the window; the conversation and prompt stay a
+  centred 768 px column.
+- Done so far: `App.tsx` outer div no longer capped; conversation + prompt wrapped in a
+  `max-w-3xl` column. Build, lint, typecheck clean. Playwright at 1920, 2560 and 800 px wide:
+  header at the window edges, column centred, narrow layout unchanged; console 0 errors.
+- Next step: commit and open a PR.
 
 ## Next up
 

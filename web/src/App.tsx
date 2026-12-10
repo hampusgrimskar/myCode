@@ -72,7 +72,8 @@ export function App() {
   }, [entries, running])
 
   return (
-    <div className="mx-auto flex h-svh max-w-3xl flex-col gap-4 p-6 text-sm">
+    <div className="flex h-svh flex-col gap-4 p-6 text-sm">
+      {/* The header spans the window; the conversation stays a readable column. */}
       <header className="flex items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-2">
           <h1 className="shrink-0 font-medium">my-code</h1>
@@ -87,53 +88,55 @@ export function App() {
         </p>
       </header>
 
-      {status === "no token" && (
-        <p className="text-muted-foreground">
-          Open the link with <span className="font-mono">#token=</span> that the server prints
-          on startup.
-        </p>
-      )}
-
-      <main
-        ref={conversationRef}
-        onScroll={(event) => {
-          const el = event.currentTarget
-          atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
-        }}
-        aria-label="Conversation"
-        className="flex flex-1 flex-col gap-3 overflow-y-auto"
-      >
-        {entries.map((entry, index) => (
-          <Entry key={index} entry={entry} onAnswerPermission={agent.answerPermission} />
-        ))}
-        {/* No "Thinking…" while the agent waits for an answer or is already writing. */}
-        {running && !waitingForAnswer && !toolRunning && last?.role !== "agent" && (
-          <ThinkingIndicator label={agent.stopping ? "Stopping…" : "Thinking…"} />
+      <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4">
+        {status === "no token" && (
+          <p className="text-muted-foreground">
+            Open the link with <span className="font-mono">#token=</span> that the server prints
+            on startup.
+          </p>
         )}
-      </main>
 
-      <PromptInput
-        pickers={{
-          connectors: agent.connectors,
-          connectorId: agent.connector?.id ?? null,
-          onConnectorChange: agent.selectConnector,
-          agents: session?.agents ?? null,
-          agentId: session?.currentAgentId ?? null,
-          onAgentChange: agent.setAgent,
-          models: session?.models ?? null,
-          modelId: session?.currentModelId ?? null,
-          onModelChange: agent.setModel,
-          efforts: session?.efforts ?? null,
-          effortId: session?.currentEffortId ?? null,
-          onEffortChange: agent.setEffort,
-          locked: !connected || running || pending,
-        }}
-        disabled={!connected}
-        running={running}
-        stopping={agent.stopping}
-        onStop={agent.stop}
-        onSubmit={agent.send}
-      />
+        <main
+          ref={conversationRef}
+          onScroll={(event) => {
+            const el = event.currentTarget
+            atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+          }}
+          aria-label="Conversation"
+          className="flex flex-1 flex-col gap-3 overflow-y-auto"
+        >
+          {entries.map((entry, index) => (
+            <Entry key={index} entry={entry} onAnswerPermission={agent.answerPermission} />
+          ))}
+          {/* No "Thinking…" while the agent waits for an answer or is already writing. */}
+          {running && !waitingForAnswer && !toolRunning && last?.role !== "agent" && (
+            <ThinkingIndicator label={agent.stopping ? "Stopping…" : "Thinking…"} />
+          )}
+        </main>
+
+        <PromptInput
+          pickers={{
+            connectors: agent.connectors,
+            connectorId: agent.connector?.id ?? null,
+            onConnectorChange: agent.selectConnector,
+            agents: session?.agents ?? null,
+            agentId: session?.currentAgentId ?? null,
+            onAgentChange: agent.setAgent,
+            models: session?.models ?? null,
+            modelId: session?.currentModelId ?? null,
+            onModelChange: agent.setModel,
+            efforts: session?.efforts ?? null,
+            effortId: session?.currentEffortId ?? null,
+            onEffortChange: agent.setEffort,
+            locked: !connected || running || pending,
+          }}
+          disabled={!connected}
+          running={running}
+          stopping={agent.stopping}
+          onStop={agent.stop}
+          onSubmit={agent.send}
+        />
+      </div>
     </div>
   )
 }
