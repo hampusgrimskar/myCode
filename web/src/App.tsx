@@ -81,7 +81,7 @@ export function App() {
     <div className="flex h-svh flex-col gap-4 p-6 text-sm">
       {/* The header spans the window; the conversation stays a readable column. */}
       <header className="flex items-center justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <Button
             variant="ghost"
             size="icon-sm"
@@ -92,15 +92,15 @@ export function App() {
             <PanelLeftIcon />
           </Button>
           <h1 className="shrink-0 font-medium">my-code</h1>
+        </div>
+        {/* Takes the rest of the row; a long path is cut off rather than pushing into the title. */}
+        <div className="flex min-w-0 flex-1 justify-end">
           <DirectoryPicker
             cwd={cwd}
             disabled={!connected || running || pending}
             onChange={setCwd}
           />
         </div>
-        <p className="shrink-0 text-xs text-muted-foreground">
-          Backend: <span className="font-mono">{status}</span>
-        </p>
       </header>
 
       <div className="flex min-h-0 flex-1 gap-6">
