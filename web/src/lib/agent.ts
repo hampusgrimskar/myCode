@@ -8,8 +8,28 @@ export interface ConnectorInfo {
   name: string
 }
 
+/** An agent or a model offered by the connector. */
+export interface Choice {
+  id: string
+  name: string
+  description?: string
+}
+
+/** What the current session offers; empty lists = the connector does not support it. */
+export interface SessionInfo {
+  connectorId: string
+  agents: Choice[]
+  currentAgentId: string | null
+  models: Choice[]
+  currentModelId: string | null
+  /** Reasoning effort levels for the current model. */
+  efforts: Choice[]
+  currentEffortId: string | null
+}
+
 type ServerMessage =
   | { type: "hello"; connectors: ConnectorInfo[]; cwd: string }
+  | ({ type: "session" } & SessionInfo)
   | { type: "cwd"; path: string }
   | { type: "agent_text"; text: string }
   | { type: "permission_declined"; title: string }
@@ -17,22 +37,47 @@ type ServerMessage =
   | { type: "error"; message: string }
 
 export type ChatEntry =
-  | { role: "user"; text: string; connectorName: string }
+  /** `target`: who the prompt went to, e.g. "Kiro CLI · kiro_default · claude-sonnet-5.5 · high". */
+  | { role: "user"; text: string; target: string }
   | { role: "agent"; text: string }
   | { role: "notice"; text: string }
   | { role: "error"; text: string }
 
 export type Status = "connecting" | "connected" | "offline" | "no token"
 
+const nameOf = (choices: Choice[], id: string | null) =>
+  choices.find((c) => c.id === id)?.name ?? id
+
 /** One WebSocket to the backend = one conversation. */
 export function useAgent() {
   const socketRef = useRef<WebSocket | null>(null)
   const [status, setStatus] = useState<Status>(token ? "connecting" : "no token")
   const [connectors, setConnectors] = useState<ConnectorInfo[]>([])
+  const [connectorId, setConnectorId] = useState<string | null>(null)
+  const connectorIdRef = useRef<string | null>(null)
+  /** Agents/models of the session for the selected connector; null while it starts. */
+  const [session, setSession] = useState<SessionInfo | null>(null)
+  /** Waiting for the server to start a session or apply a change. */
+  const [pending, setPending] = useState(false)
   /** The agent's working directory, as reported by the server. */
   const [cwd, setCwdState] = useState<string | null>(null)
   const [entries, setEntries] = useState<ChatEntry[]>([])
   const [running, setRunning] = useState(false)
+
+  const post = (message: object) => {
+    const socket = socketRef.current
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false
+    socket.send(JSON.stringify(message))
+    return true
+  }
+
+  /** Selects a connector and starts its session, so its agents and models are known. */
+  const selectConnector = useCallback((id: string) => {
+    connectorIdRef.current = id
+    setConnectorId(id)
+    setSession(null)
+    if (post({ type: "start", connectorId: id })) setPending(true)
+  }, [])
 
   useEffect(() => {
     if (!token) return
@@ -42,6 +87,7 @@ export function useAgent() {
     socket.onclose = () => {
       setStatus("offline")
       setRunning(false)
+      setPending(false)
     }
     socket.onmessage = (event) => {
       const message = JSON.parse(event.data) as ServerMessage
@@ -49,9 +95,29 @@ export function useAgent() {
         case "hello":
           setConnectors(message.connectors)
           setCwdState(message.cwd)
+          if (message.connectors[0]) selectConnector(message.connectors[0].id)
           break
+        case "session": {
+          // Ignore a late reply for a connector that is no longer selected.
+          if (message.connectorId !== connectorIdRef.current) break
+          const { connectorId, agents, currentAgentId, models, currentModelId } = message
+          const { efforts, currentEffortId } = message
+          setSession({
+            connectorId,
+            agents,
+            currentAgentId,
+            models,
+            currentModelId,
+            efforts,
+            currentEffortId,
+          })
+          setPending(false)
+          break
+        }
         case "cwd":
           setCwdState(message.path)
+          setSession(null) // a new session follows
+          setPending(true)
           setEntries((prev) =>
             prev.length === 0
               ? prev
@@ -89,30 +155,65 @@ export function useAgent() {
         case "error":
           setEntries((prev) => [...prev, { role: "error", text: message.message }])
           setRunning(false)
+          setPending(false)
           break
       }
     }
     return () => socket.close()
-  }, [])
+  }, [selectConnector])
+
+  const connector = connectors.find((c) => c.id === connectorId)
 
   const send = useCallback(
-    (connector: ConnectorInfo, text: string) => {
-      const socket = socketRef.current
-      if (!socket || socket.readyState !== WebSocket.OPEN || running) return false
-      socket.send(JSON.stringify({ type: "prompt", connectorId: connector.id, text }))
-      setEntries((prev) => [...prev, { role: "user", text, connectorName: connector.name }])
+    (text: string) => {
+      if (!connector || running) return false
+      if (!post({ type: "prompt", connectorId: connector.id, text })) return false
+      const target = [
+        connector.name,
+        session && nameOf(session.agents, session.currentAgentId),
+        session && nameOf(session.models, session.currentModelId),
+        session?.currentEffortId && `${session.currentEffortId} effort`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+      setEntries((prev) => [...prev, { role: "user", text, target }])
       setRunning(true)
       return true
     },
-    [running]
+    [connector, running, session]
   )
+
+  const setAgent = useCallback((agentId: string) => {
+    if (post({ type: "set_agent", agentId })) setPending(true)
+  }, [])
+
+  const setModel = useCallback((modelId: string) => {
+    if (post({ type: "set_model", modelId })) setPending(true)
+  }, [])
+
+  const setEffort = useCallback((effortId: string) => {
+    if (post({ type: "set_effort", effortId })) setPending(true)
+  }, [])
 
   /** Asks the server to switch directory; the reply arrives as a "cwd" (or "error") message. */
   const setCwd = useCallback((path: string) => {
-    const socket = socketRef.current
-    if (!socket || socket.readyState !== WebSocket.OPEN) return
-    socket.send(JSON.stringify({ type: "set_cwd", path }))
+    post({ type: "set_cwd", path })
   }, [])
 
-  return { status, connectors, cwd, setCwd, entries, running, send }
+  return {
+    status,
+    connectors,
+    connector,
+    selectConnector,
+    session,
+    pending,
+    setAgent,
+    setModel,
+    setEffort,
+    cwd,
+    setCwd,
+    entries,
+    running,
+    send,
+  }
 }

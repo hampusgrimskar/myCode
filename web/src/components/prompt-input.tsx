@@ -1,5 +1,5 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react"
-import { ArrowUpIcon } from "lucide-react"
+import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react"
+import { ArrowUpIcon, BrainIcon } from "lucide-react"
 
 import {
   InputGroup,
@@ -14,31 +14,100 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import type { ConnectorInfo } from "@/lib/agent"
+import type { Choice } from "@/lib/agent"
 
-interface PromptInputProps {
-  connectors: ConnectorInfo[]
-  disabled: boolean
-  /** Returns false if the prompt could not be sent (the text is then kept). */
-  onSubmit: (connector: ConnectorInfo, text: string) => boolean
+interface ChoiceSelectProps {
+  label: string
+  choices: Choice[]
+  value: string | null
+  placeholder: string
+  /** Read-only rather than disabled: InputGroup dims itself when any child is disabled. */
+  readOnly: boolean
+  onChange: (id: string) => void
+  /** Shown before the value, e.g. to tell "high" (effort) apart from a model name. */
+  icon?: ReactNode
 }
 
-/** Prompt box with the connector picker at the right, next to the send button. */
-export function PromptInput({ connectors, disabled, onSubmit }: PromptInputProps) {
+function ChoiceSelect({
+  label,
+  choices,
+  value,
+  placeholder,
+  readOnly,
+  onChange,
+  icon,
+}: ChoiceSelectProps) {
+  return (
+    <Select
+      items={choices.map((c) => ({ value: c.id, label: c.name }))}
+      value={value}
+      onValueChange={(next) => {
+        if (typeof next === "string" && next !== value) onChange(next)
+      }}
+      readOnly={readOnly}
+    >
+      <SelectTrigger
+        size="sm"
+        aria-label={label}
+        title={label}
+        className="max-w-48 data-readonly:opacity-50"
+      >
+        {icon}
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent className="max-h-80 w-auto max-w-80">
+        {choices.map((c) => (
+          <SelectItem key={c.id} value={c.id} title={c.description}>
+            {c.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+export interface Pickers {
+  connectors: Choice[]
+  connectorId: string | null
+  onConnectorChange: (id: string) => void
+  /** null while the session starts; an empty list hides that picker. */
+  agents: Choice[] | null
+  agentId: string | null
+  onAgentChange: (id: string) => void
+  models: Choice[] | null
+  modelId: string | null
+  onModelChange: (id: string) => void
+  /** Effort levels of the current model; empty = the model has no effort setting. */
+  efforts: Choice[] | null
+  effortId: string | null
+  onEffortChange: (id: string) => void
+  /** Pickers cannot be changed (session starting, reply running, ...). */
+  locked: boolean
+}
+
+interface PromptInputProps {
+  pickers: Pickers
+  disabled: boolean
+  /** Returns false if the prompt could not be sent (the text is then kept). */
+  onSubmit: (text: string) => boolean
+}
+
+/** Prompt box with the connector, agent, model and effort pickers at the right, next to Send. */
+export function PromptInput({ pickers, disabled, onSubmit }: PromptInputProps) {
   const [text, setText] = useState("")
-  const [connectorId, setConnectorId] = useState<string | null>(null)
-  const connector = connectors.find((c) => c.id === connectorId) ?? connectors[0]
-  const canSend = !disabled && Boolean(connector) && text.trim().length > 0
+  const canSend = !disabled && pickers.connectorId !== null && text.trim().length > 0
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault()
-    if (canSend && onSubmit(connector, text.trim())) setText("")
+    if (canSend && onSubmit(text.trim())) setText("")
   }
 
   // Enter sends, Shift+Enter adds a new line.
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) submit(event)
   }
+
+  const { agents, models, efforts, locked } = pickers
 
   return (
     <form onSubmit={submit}>
@@ -53,23 +122,45 @@ export function PromptInput({ connectors, disabled, onSubmit }: PromptInputProps
           rows={3}
         />
         <InputGroupAddon align="block-end" className="justify-end gap-2">
-          <Select
-            items={connectors.map((c) => ({ value: c.id, label: c.name }))}
-            value={connector?.id ?? null}
-            onValueChange={(value) => setConnectorId(value as string)}
-            disabled={connectors.length === 0}
-          >
-            <SelectTrigger size="sm" aria-label="Connector">
-              <SelectValue placeholder="No connectors" />
-            </SelectTrigger>
-            <SelectContent>
-              {connectors.map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {c.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <ChoiceSelect
+            label="Connector"
+            choices={pickers.connectors}
+            value={pickers.connectorId}
+            placeholder="No connectors"
+            readOnly={locked || pickers.connectors.length === 0}
+            onChange={pickers.onConnectorChange}
+          />
+          {(agents === null || agents.length > 0) && (
+            <ChoiceSelect
+              label="Agent"
+              choices={agents ?? []}
+              value={pickers.agentId}
+              placeholder="Agent…"
+              readOnly={locked || agents === null}
+              onChange={pickers.onAgentChange}
+            />
+          )}
+          {(models === null || models.length > 0) && (
+            <ChoiceSelect
+              label="Model"
+              choices={models ?? []}
+              value={pickers.modelId}
+              placeholder="Model…"
+              readOnly={locked || models === null}
+              onChange={pickers.onModelChange}
+            />
+          )}
+          {efforts !== null && efforts.length > 0 && (
+            <ChoiceSelect
+              label="Effort"
+              choices={efforts}
+              value={pickers.effortId}
+              placeholder="default"
+              readOnly={locked}
+              onChange={pickers.onEffortChange}
+              icon={<BrainIcon className="text-muted-foreground" />}
+            />
+          )}
           {/* aria-disabled, not disabled: InputGroup dims itself when any child is disabled. */}
           <InputGroupButton
             type="submit"

@@ -8,7 +8,7 @@ function Entry({ entry }: { entry: ChatEntry }) {
     case "user":
       return (
         <div className="self-end max-w-[80%] rounded-lg bg-muted px-3 py-2">
-          <div className="text-xs text-muted-foreground">To {entry.connectorName}</div>
+          <div className="text-xs text-muted-foreground">To {entry.target}</div>
           <div className="whitespace-pre-wrap">{entry.text}</div>
         </div>
       )
@@ -31,7 +31,9 @@ function Entry({ entry }: { entry: ChatEntry }) {
 }
 
 export function App() {
-  const { status, connectors, cwd, setCwd, entries, running, send } = useAgent()
+  const agent = useAgent()
+  const { status, cwd, setCwd, entries, running, session, pending } = agent
+  const connected = status === "connected"
 
   return (
     <div className="mx-auto flex h-svh max-w-3xl flex-col gap-4 p-6 text-sm">
@@ -40,7 +42,7 @@ export function App() {
           <h1 className="shrink-0 font-medium">my-code</h1>
           <DirectoryPicker
             cwd={cwd}
-            disabled={status !== "connected" || running}
+            disabled={!connected || running || pending}
             onChange={setCwd}
           />
         </div>
@@ -68,9 +70,23 @@ export function App() {
       </main>
 
       <PromptInput
-        connectors={connectors}
-        disabled={status !== "connected" || running}
-        onSubmit={send}
+        pickers={{
+          connectors: agent.connectors,
+          connectorId: agent.connector?.id ?? null,
+          onConnectorChange: agent.selectConnector,
+          agents: session?.agents ?? null,
+          agentId: session?.currentAgentId ?? null,
+          onAgentChange: agent.setAgent,
+          models: session?.models ?? null,
+          modelId: session?.currentModelId ?? null,
+          onModelChange: agent.setModel,
+          efforts: session?.efforts ?? null,
+          effortId: session?.currentEffortId ?? null,
+          onEffortChange: agent.setEffort,
+          locked: !connected || running || pending,
+        }}
+        disabled={!connected || running}
+        onSubmit={agent.send}
       />
     </div>
   )
