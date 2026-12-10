@@ -66,7 +66,10 @@ describe("auth", () => {
   test("/ws with the token from a local page is accepted", async () => {
     const message = await connect(wsUrl(TOKEN), "http://localhost:5173")
     assert.equal(message.type, "hello")
-    assert.deepEqual(message.connectors, [{ id: "kiro", name: "Kiro CLI" }])
+    assert.deepEqual(message.connectors, [
+      { id: "kiro", name: "Kiro CLI" },
+      { id: "claude", name: "Claude Code" },
+    ])
   })
 
   test("/ws with the token from a foreign page is rejected", async () => {

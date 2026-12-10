@@ -190,6 +190,7 @@ export class AgentSession {
   ): Promise<AgentSession> {
     const child = spawn(connector.command, connector.args, {
       cwd,
+      env: connector.env ? { ...process.env, ...connector.env } : process.env,
       stdio: ["pipe", "pipe", "pipe"],
     })
     child.stderr.on("data", (data: Buffer) => {
