@@ -53,6 +53,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 - 2026-12-10: Monorepo scaffold: web (shadcn/ui), server, desktop (Electron). PR #1.
 - 2026-12-10: Agent environment: `scripts/app.mjs`, Playwright CLI, skill, AGENTS.md. PR #1.
+- 2026-12-10: BACKLOG.md and the backlog workflow in AGENTS.md. PR #2.
 
 ## Decisions
 
