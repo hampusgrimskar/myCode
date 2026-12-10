@@ -1,0 +1,62 @@
+import { memo, type ComponentProps, type JSX } from "react"
+import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown"
+import remarkGfm from "remark-gfm"
+
+import { cn } from "@/lib/utils"
+
+/** A Markdown element with our classes; drops react-markdown's `node` (not a DOM attribute). */
+function styled<Tag extends keyof JSX.IntrinsicElements>(
+  Tag: Tag,
+  base: string,
+  extra?: Partial<ComponentProps<Tag>>
+) {
+  return function MarkdownElement({
+    node,
+    className,
+    ...props
+  }: ComponentProps<Tag> & ExtraProps) {
+    void node
+    const Element = Tag as React.ElementType
+    return <Element className={cn(base, className)} {...extra} {...props} />
+  }
+}
+
+// Element styles for agent replies. react-markdown renders no raw HTML and drops unsafe URLs
+// (e.g. javascript:), so agent text cannot inject markup.
+const components: Components = {
+  p: styled("p", "leading-relaxed"),
+  h1: styled("h1", "text-lg font-semibold"),
+  h2: styled("h2", "text-base font-semibold"),
+  h3: styled("h3", "font-semibold"),
+  h4: styled("h4", "font-medium"),
+  ul: styled("ul", "list-disc space-y-1 pl-5"),
+  ol: styled("ol", "list-decimal space-y-1 pl-5"),
+  li: styled("li", "leading-relaxed"),
+  blockquote: styled("blockquote", "border-l-2 pl-3 text-muted-foreground"),
+  hr: styled("hr", "border-border"),
+  // External links open outside the app (Electron routes them to the default browser).
+  a: styled("a", "underline underline-offset-2 hover:text-muted-foreground", {
+    target: "_blank",
+    rel: "noopener noreferrer",
+  }),
+  // Inline code; code inside <pre> is restyled by the pre rule.
+  code: styled("code", "rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]"),
+  pre: styled(
+    "pre",
+    "overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs leading-relaxed [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-xs"
+  ),
+  table: styled("table", "w-full border-collapse text-left"),
+  th: styled("th", "border px-2 py-1 font-medium"),
+  td: styled("td", "border px-2 py-1 align-top"),
+}
+
+/** Renders an agent reply (Markdown, GitHub flavor: tables, task lists, strikethrough). */
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-3 break-words [&_.task-list-item_input]:mr-1.5 [&_.task-list-item_input]:align-middle [&_table]:block [&_table]:overflow-x-auto [&_ul.contains-task-list]:list-none [&_ul.contains-task-list]:pl-0">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+        {text}
+      </ReactMarkdown>
+    </div>
+  )
+})
