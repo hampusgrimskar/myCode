@@ -13,16 +13,17 @@ things a browser cannot: starting agent processes, file access, streaming output
 
 ## Current state
 
-The UI can chat with Kiro CLI over ACP, in a working directory picked at the top. Tool
-permissions are always declined; there is no Stop button yet.
+The UI can chat with Kiro CLI over ACP, in a working directory picked at the top, with
+connector, agent, model and effort pickers in the prompt bar. Tool permissions are always
+declined; there is no Stop button yet.
 
 | Area | State |
 |---|---|
-| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: header with working-directory picker (`components/directory-picker.tsx`), conversation as plain text, prompt box with connector dropdown (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
-| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation: ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`, only `kiro-cli acp`) in the working directory; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
+| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: header with working-directory picker (`components/directory-picker.tsx`), conversation as plain text, prompt box with connector, agent, model and effort selects (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
+| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation: ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`, only `kiro-cli acp`) in the working directory as soon as it is selected, and reports its agents (ACP modes), models and effort levels (Kiro extension); protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 21 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 30 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -46,7 +47,10 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    launches get a minimal PATH), and optionally the native folder picker for the working directory.
 9. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
    which agents may read as an error. Decide whether to keep 400.
-10. Later: offer agents from the ACP Registry
+10. **Kiro CLI V3 engine** (`kiro-cli acp --agent-engine=v3`): model and effort move to the standard
+   `session/set_config_option` (`model`, `effortLevel`); `session/set_model`,
+   `_kiro.dev/metadata` and `_kiro.dev/commands/execute` (used today) are v2 only.
+11. Later: offer agents from the ACP Registry
    (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -91,3 +95,12 @@ Record decisions here so they are not re-discussed. Include the reason.
   sees a notice. No `fs/*` or `terminal/*` client capabilities are advertised yet.
 - **Folder picker is served by the backend** (`GET /api/dirs`), not a browser/native dialog, so it
   works the same in the browser and in Electron and returns absolute paths.
+- **Session starts when a connector is selected** (not on the first prompt), so agents, models and
+  effort levels are known up front. `/ws` messages are handled one at a time, in order.
+- **Agents = ACP modes, models = ACP `models` (unstable feature, `session/set_model` called by
+  name), effort = Kiro v2 extension** (`_kiro.dev/metadata` + `/effort` via
+  `_kiro.dev/commands/execute`). A picker is hidden when the connector/model offers no list.
+  Model ids are validated server-side because Kiro accepts unknown ids.
+- **Folder change keeps connector, agent, model and effort** in the new session.
+- **Agent switch that changes the model clears the effort levels** until Kiro reports them (it
+  sends no metadata after `session/set_mode`), rather than showing the old model's levels.

@@ -60,6 +60,7 @@ describe("agent socket", () => {
       connectors: [
         { id: "fake", name: "Fake", command: process.execPath, args: [fakeAgent] },
         { id: "missing", name: "Missing", command: "definitely-not-installed-xyz", args: [] },
+        { id: "plain", name: "Plain", command: process.execPath, args: [fakeAgent, "--plain"] },
       ],
     })
   })
@@ -75,6 +76,7 @@ describe("agent socket", () => {
     assert.deepEqual(hello.connectors, [
       { id: "fake", name: "Fake" },
       { id: "missing", name: "Missing" },
+      { id: "plain", name: "Plain" },
     ])
     c.socket.close()
   })
@@ -136,7 +138,7 @@ describe("agent socket", () => {
     const c = await open(server)
     c.prompt("hi")
     await c.until((m) => m.type === "turn_end")
-    assert.ok(textOf(c.messages).endsWith(`cwd ${cwd})`), textOf(c.messages))
+    assert.ok(textOf(c.messages).includes(`cwd ${cwd},`), textOf(c.messages))
 
     c.messages.length = 0
     c.socket.send(JSON.stringify({ type: "set_cwd", path: path.join(cwd, "a") }))
@@ -146,7 +148,10 @@ describe("agent socket", () => {
     c.prompt("hi")
     await c.until((m) => m.type === "turn_end")
     // New process (cwd a), so the fake agent's session counter starts again at s1.
-    assert.equal(textOf(c.messages), `echo: hi (session s1, cwd ${path.join(cwd, "a")})`)
+    assert.ok(
+      textOf(c.messages).startsWith(`echo: hi (session s1, cwd ${path.join(cwd, "a")},`),
+      textOf(c.messages)
+    )
     c.socket.close()
   })
 
@@ -170,6 +175,186 @@ describe("agent socket", () => {
     c.socket.send(JSON.stringify({ type: "set_cwd", path: "~" }))
     const changed = await c.until((m) => m.type === "cwd")
     assert.equal(changed.path, os.homedir())
+    c.socket.close()
+  })
+
+  const send = (c, message) => c.socket.send(JSON.stringify(message))
+
+  test("start reports the agents and models before the first prompt", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "fake" })
+    const session = await c.until((m) => m.type === "session")
+    assert.deepEqual(session, {
+      type: "session",
+      connectorId: "fake",
+      agents: [
+        { id: "default", name: "Default", description: "The default agent" },
+        { id: "fast", name: "Fast" },
+        { id: "deep", name: "Deep" },
+      ],
+      currentAgentId: "default",
+      models: [
+        { id: "big", name: "Big model" },
+        { id: "small", name: "Small model", description: "Cheaper" },
+      ],
+      currentModelId: "big",
+      efforts: [
+        { id: "low", name: "low" },
+        { id: "medium", name: "medium" },
+        { id: "high", name: "high" },
+      ],
+      currentEffortId: "medium",
+    })
+
+    // A prompt right after start reuses that session (no second process).
+    c.prompt("hi")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /session s1,/)
+    assert.equal(c.messages.filter((m) => m.type === "session").length, 1)
+    c.socket.close()
+  })
+
+  test("set_model and set_agent change what the agent uses", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+
+    c.messages.length = 0
+    send(c, { type: "set_model", modelId: "small" })
+    const afterModel = await c.until((m) => m.type === "session")
+    assert.equal(afterModel.currentModelId, "small")
+    c.prompt("hi")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /agent default, model small, effort none\)$/)
+
+    c.messages.length = 0
+    send(c, { type: "set_model", modelId: "big" })
+    await c.until((m) => m.type === "session")
+    c.messages.length = 0
+    // Agent "fast" brings its own model; the UI is told about both changes.
+    send(c, { type: "set_agent", agentId: "fast" })
+    await c.until((m) => m.type === "session" && m.currentAgentId === "fast")
+    const last = () => c.messages.filter((m) => m.type === "session").at(-1)
+    assert.equal(last().currentModelId, "small")
+    c.prompt("hi")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /agent fast, model small, effort none\)$/)
+    c.socket.close()
+  })
+
+  test("unknown agents and models are rejected and the session keeps working", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+    send(c, { type: "set_model", modelId: "nope" })
+    await c.until((m) => m.type === "error" && /Unknown model "nope"/.test(m.message))
+    send(c, { type: "set_agent", agentId: "nope" })
+    await c.until((m) => m.type === "error" && /Unknown agent "nope"/.test(m.message))
+    c.prompt("hi")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /session s1,/)
+    c.socket.close()
+  })
+
+  test("set_effort changes the effort; the levels follow the model", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+    send(c, { type: "set_effort", effortId: "high" })
+    const high = await c.until((m) => m.type === "session" && m.currentEffortId === "high")
+    assert.equal(high.efforts.length, 3)
+    c.prompt("hi")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /model big, effort high\)$/)
+
+    // "small" has no effort levels: the list empties with the model change.
+    c.messages.length = 0
+    send(c, { type: "set_model", modelId: "small" })
+    const small = await c.until((m) => m.type === "session" && m.currentModelId === "small")
+    assert.deepEqual([small.efforts, small.currentEffortId], [[], null])
+    send(c, { type: "set_effort", effortId: "high" })
+    await c.until((m) => m.type === "error" && /not available for this model/.test(m.message))
+    c.socket.close()
+  })
+
+  test("an agent switch that changes the model clears the efforts until the agent reports them", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+    send(c, { type: "set_model", modelId: "small" })
+    await c.until((m) => m.type === "session" && m.currentModelId === "small")
+    c.messages.length = 0
+    send(c, { type: "set_agent", agentId: "deep" }) // brings model "big"
+    const switched = await c.until((m) => m.type === "session" && m.currentModelId === "big")
+    assert.deepEqual([switched.efforts, switched.currentEffortId], [[], null])
+
+    // The metadata that comes with the next prompt fills them in.
+    c.prompt("hi")
+    const known = await c.until((m) => m.type === "session" && m.efforts.length === 3)
+    assert.equal(known.currentEffortId, "medium")
+    await c.until((m) => m.type === "turn_end")
+    c.socket.close()
+  })
+
+  test("set_effort rejects unknown levels and keeps the session", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+    send(c, { type: "set_effort", effortId: "ultra" })
+    await c.until((m) => m.type === "error" && /"ultra" is not available/.test(m.message))
+    c.prompt("hi")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /session s1,.*effort medium\)$/)
+    c.socket.close()
+  })
+
+  test("set_agent before any session is an error", async () => {
+    const c = await open(server)
+    send(c, { type: "set_agent", agentId: "fast" })
+    await c.until((m) => m.type === "error" && /pick a connector first/.test(m.message))
+    c.socket.close()
+  })
+
+  test("a connector without agents or models reports empty lists", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "plain" })
+    const session = await c.until((m) => m.type === "session")
+    assert.deepEqual(
+      [session.agents, session.currentAgentId, session.models, session.currentModelId],
+      [[], null, [], null]
+    )
+    assert.deepEqual(
+      [session.efforts, session.currentEffortId],
+      [[], null]
+    )
+    c.socket.close()
+  })
+
+  test("set_cwd restarts the session for the same connector, agent and model", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+    send(c, { type: "set_agent", agentId: "fast" }) // also switches the model to "small"
+    await c.until((m) => m.type === "session" && m.currentAgentId === "fast")
+    send(c, { type: "set_model", modelId: "big" })
+    await c.until((m) => m.type === "session" && m.currentModelId === "big")
+    send(c, { type: "set_effort", effortId: "high" })
+    await c.until((m) => m.type === "session" && m.currentEffortId === "high")
+    c.messages.length = 0
+    send(c, { type: "set_cwd", path: path.join(cwd, "b") })
+    await c.until((m) => m.type === "cwd")
+    const session = await c.until(
+      (m) =>
+        m.type === "session" &&
+        m.currentAgentId === "fast" &&
+        m.currentModelId === "big" &&
+        m.currentEffortId === "high"
+    )
+    assert.equal(session.connectorId, "fake")
+    c.prompt("hi")
+    await c.until((m) => m.type === "turn_end")
+    assert.ok(textOf(c.messages).includes(`cwd ${path.join(cwd, "b")},`), textOf(c.messages))
+    assert.match(textOf(c.messages), /agent fast, model big, effort high\)$/)
     c.socket.close()
   })
 

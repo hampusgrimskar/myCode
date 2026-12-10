@@ -1,10 +1,36 @@
 #!/usr/bin/env node
-// A tiny ACP agent for tests. Replies "echo: <prompt>" in two chunks.
-// A prompt of "permission" makes it ask for a permission first; "crash" makes it exit.
+// A tiny ACP agent for tests. Replies "echo: <prompt> (session …, cwd …, agent …, model …)" in
+// two chunks. A prompt of "permission" makes it ask for a permission first; "crash" makes it exit.
+// Offers two agents (ACP modes) and two models; with --plain it offers neither.
+// Like Kiro, reports effort levels in `_kiro.dev/metadata` (model "big": low/medium/high,
+// "small": none) and sets them with `_kiro.dev/commands/execute` (`/effort`).
+// Agents "fast" and "deep" bring their own model ("small" / "big"), like Kiro agents with their
+// own model (reported through the Kiro `_kiro.dev/agent/switched` extension notification).
 import { Readable, Writable } from "node:stream"
 import * as acp from "@agentclientprotocol/sdk"
 
+const plain = process.argv.includes("--plain")
 let nextSession = 1
+let agent = "default"
+let model = "big"
+let effort = "medium"
+const EFFORTS = { big: ["low", "medium", "high"], small: [] }
+
+function metadata(sessionId) {
+  const levels = EFFORTS[model]
+  return {
+    sessionId,
+    reasoning: levels.length
+      ? { support: "alwaysOn", effort, effortLevels: levels }
+      : { support: "unavailable", effortLevels: [] },
+  }
+}
+
+/** Sends Kiro-style metadata shortly after the current request's response, like Kiro does. */
+function sendMetadata(client, sessionId) {
+  if (plain) return
+  setTimeout(() => void client.notify("_kiro.dev/metadata", metadata(sessionId)), 20)
+}
 
 const app = acp
   .agent({ name: "fake-agent" })
@@ -13,10 +39,75 @@ const app = acp
     agentCapabilities: {},
     authMethods: [],
   }))
-  .onRequest(acp.methods.agent.session.new, () => ({ sessionId: `s${nextSession++}` }))
+  .onRequest(acp.methods.agent.session.new, ({ client }) => {
+    const sessionId = `s${nextSession++}`
+    sendMetadata(client, sessionId)
+    return {
+    sessionId,
+    ...(plain
+      ? {}
+      : {
+          modes: {
+            currentModeId: agent,
+            availableModes: [
+              { id: "default", name: "Default", description: "The default agent" },
+              { id: "fast", name: "Fast" },
+              { id: "deep", name: "Deep" },
+            ],
+          },
+          models: {
+            currentModelId: model,
+            availableModels: [
+              { modelId: "big", name: "Big model" },
+              { modelId: "small", name: "Small model", description: "Cheaper" },
+            ],
+          },
+        }),
+    }
+  })
+  .onRequest(acp.methods.agent.session.setMode, async ({ params, client }) => {
+    agent = params.modeId
+    const own = { fast: "small", deep: "big" }[agent]
+    if (own) {
+      model = own
+      await client.notify("_kiro.dev/agent/switched", {
+        sessionId: params.sessionId,
+        agentName: agent,
+        model,
+      })
+      // Like Kiro: no metadata after an agent switch.
+    }
+    return {}
+  })
+  .onRequest(
+    "session/set_model",
+    (params) => params,
+    ({ params, client }) => {
+      model = params.modelId
+      if (EFFORTS[model].length && !EFFORTS[model].includes(effort)) effort = "medium"
+      sendMetadata(client, params.sessionId)
+      return {}
+    }
+  )
+  .onRequest(
+    "_kiro.dev/commands/execute",
+    (params) => params,
+    ({ params, client }) => {
+      const value = params.command?.args?.value
+      if (params.command?.command !== "effort") return { success: false, message: "unknown command" }
+      if (!EFFORTS[model].includes(value)) {
+        return { success: false, message: `Effort is not available on ${model}` }
+      }
+      effort = value
+      sendMetadata(client, params.sessionId)
+      return { success: true, message: `Effort set to ${value}` }
+    }
+  )
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
     const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("")
     if (text === "crash") process.exit(3)
+    // Like Kiro, metadata during every prompt (before the reply).
+    if (!plain) await client.notify("_kiro.dev/metadata", metadata(params.sessionId))
 
     if (text === "permission") {
       await client.request(acp.methods.client.session.requestPermission, {
@@ -26,7 +117,8 @@ const app = acp
       })
     }
 
-    for (const chunk of ["echo: ", `${text} (session ${params.sessionId}, cwd ${process.cwd()})`]) {
+    const details = `session ${params.sessionId}, cwd ${process.cwd()}, agent ${agent}, model ${model}, effort ${EFFORTS[model].length ? effort : "none"}`
+    for (const chunk of ["echo: ", `${text} (${details})`]) {
       await client.notify(acp.methods.client.session.update, {
         sessionId: params.sessionId,
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } },
