@@ -1,5 +1,10 @@
 import type { WebSocket } from "ws"
-import { AgentSession, UserError, type SessionConfig } from "./acp-session.js"
+import {
+  AgentSession,
+  UserError,
+  type PermissionRequest,
+  type SessionConfig,
+} from "./acp-session.js"
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
 
@@ -13,6 +18,8 @@ import { DirectoryError, resolveDirectory } from "./dirs.js"
  *   { type: "set_model", modelId }
  *   { type: "set_effort", effortId }           reasoning effort for the current model
  *   { type: "set_cwd", path }                  change the working directory (restarts the session)
+ *   { type: "permission_response", id, optionId }   answer a permission_request (null = cancel);
+ *                                              handled at once, not after the running prompt
  * Server → UI:
  *   { type: "hello", connectors: [{ id, name }], cwd }
  *   { type: "session", connectorId, agents, currentAgentId, models, currentModelId,
@@ -21,7 +28,9 @@ import { DirectoryError, resolveDirectory } from "./dirs.js"
  *                                              empty lists = the connector does not offer them
  *   { type: "cwd", path }                      the directory changed; a new session follows
  *   { type: "agent_text", text }               streamed reply chunk
- *   { type: "permission_declined", title }     the agent asked to run a tool; declined for now
+ *   { type: "permission_request", id, title, kind, command, options: [{ id, name, kind }] }
+ *                                              the agent waits until the UI answers
+ *   { type: "permission_closed", id }          the request was withdrawn (e.g. session ended)
  *   { type: "turn_end", stopReason }           the reply is complete
  *   { type: "error", message }
  */
@@ -32,6 +41,7 @@ export type ClientMessage =
   | { type: "set_model"; modelId: string }
   | { type: "set_effort"; effortId: string }
   | { type: "set_cwd"; path: string }
+  | { type: "permission_response"; id: string; optionId: string | null }
 
 export interface AgentSocketOptions {
   connectors: Connector[]
@@ -49,6 +59,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   let cwd = options.cwd
   let session: AgentSession | undefined
   let queue = Promise.resolve()
+  /** Unanswered permission requests by id; calling one answers it (null = cancel). */
+  const pendingPermissions = new Map<string, (optionId: string | null) => void>()
+  let nextPermissionId = 1
 
   const send = (message: object) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
@@ -56,8 +69,32 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   const sendSession = (connectorId: string, config: SessionConfig) =>
     send({ type: "session", connectorId, ...config })
   const endSession = () => {
+    for (const [id, answer] of pendingPermissions) {
+      answer(null)
+      send({ type: "permission_closed", id })
+    }
     session?.close()
     session = undefined
+  }
+
+  function askPermission(request: PermissionRequest, signal: AbortSignal) {
+    return new Promise<string | null>((resolve) => {
+      const id = `p${nextPermissionId++}`
+      const answer = (optionId: string | null) => {
+        if (pendingPermissions.delete(id)) resolve(optionId)
+      }
+      pendingPermissions.set(id, answer)
+      signal.addEventListener(
+        "abort",
+        () => {
+          if (!pendingPermissions.has(id)) return
+          answer(null)
+          send({ type: "permission_closed", id })
+        },
+        { once: true }
+      )
+      send({ type: "permission_request", id, ...request })
+    })
   }
 
   /** Returns a session for the connector, starting one if needed. */
@@ -67,10 +104,15 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     if (session?.connector.id === connector.id) return session
 
     endSession()
-    session = await AgentSession.start(connector, cwd, (event) => {
-      if (event.type === "config_changed") sendSession(connector.id, event.config)
-      else send(event)
-    })
+    session = await AgentSession.start(
+      connector,
+      cwd,
+      (event) => {
+        if (event.type === "config_changed") sendSession(connector.id, event.config)
+        else send(event)
+      },
+      askPermission
+    )
     await session.whenEffortsKnown() // so the first "session" message has them
     sendSession(connector.id, session.config)
     return session
@@ -163,6 +205,17 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       send({ type: "error", message: "Invalid JSON" })
       return
     }
+    // Answers go straight to the waiting agent: the prompt that asked is still in the queue.
+    if (message?.type === "permission_response") {
+      const answer = pendingPermissions.get(String(message.id))
+      const { optionId } = message
+      if (!answer) send({ type: "error", message: "No such permission request" })
+      else if (optionId !== null && typeof optionId !== "string") {
+        send({ type: "error", message: "Expected { type: 'permission_response', id, optionId }" })
+      } else answer(optionId)
+      return
+    }
+
     const handler = typeof message?.type === "string" ? handlers[message.type] : undefined
     if (!handler) {
       send({ type: "error", message: "Unknown message type" })

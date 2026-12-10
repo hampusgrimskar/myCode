@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // A tiny ACP agent for tests. Replies "echo: <prompt> (session …, cwd …, agent …, model …)" in
-// two chunks. A prompt of "permission" makes it ask for a permission first; "crash" makes it exit.
+// two chunks. "crash" makes it exit. "permission" makes it ask to run a command (like Kiro: a
+// `tool_call` update, then the request without `kind`) and reply with the outcome;
+// "permission-withdraw" asks and withdraws the request after 100 ms.
 // Offers two agents (ACP modes) and two models; with --plain it offers neither.
 // Like Kiro, reports effort levels in `_kiro.dev/metadata` (model "big": low/medium/high,
 // "small": none) and sets them with `_kiro.dev/commands/execute` (`/effort`).
@@ -109,12 +111,40 @@ const app = acp
     // Like Kiro, metadata during every prompt (before the reply).
     if (!plain) await client.notify("_kiro.dev/metadata", metadata(params.sessionId))
 
-    if (text === "permission") {
-      await client.request(acp.methods.client.session.requestPermission, {
+    if (text === "permission" || text === "permission-withdraw") {
+      const toolCall = { toolCallId: "t1", title: "Running: echo hi", rawInput: { command: "echo hi" } }
+      await client.notify(acp.methods.client.session.update, {
         sessionId: params.sessionId,
-        toolCall: { toolCallId: "t1", title: "Run rm -rf /" },
-        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        update: { sessionUpdate: "tool_call", kind: "execute", ...toolCall },
       })
+      const withdraw = new AbortController()
+      if (text === "permission-withdraw") setTimeout(() => withdraw.abort(), 100)
+      let outcome
+      try {
+        const response = await client.request(
+          acp.methods.client.session.requestPermission,
+          {
+            sessionId: params.sessionId,
+            toolCall,
+            options: [
+              { optionId: "allow_once", name: "Yes", kind: "allow_once" },
+              { optionId: "allow_always", name: "Always", kind: "allow_always" },
+              { optionId: "reject_once", name: "No", kind: "reject_once" },
+            ],
+          },
+          { cancellationSignal: withdraw.signal }
+        )
+        outcome = response.outcome.outcome === "selected"
+          ? `selected ${response.outcome.optionId}`
+          : "cancelled"
+      } catch {
+        outcome = "withdrawn"
+      }
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `outcome: ${outcome}` } },
+      })
+      return { stopReason: "end_turn" }
     }
 
     const details = `session ${params.sessionId}, cwd ${process.cwd()}, agent ${agent}, model ${model}, effort ${EFFORTS[model].length ? effort : "none"}`
