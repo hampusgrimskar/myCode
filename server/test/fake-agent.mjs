@@ -19,10 +19,14 @@ import * as acp from "@agentclientprotocol/sdk"
 const plain = process.argv.includes("--plain")
 // --v3: like Kiro CLI V3, agents/models/effort as standard config options (session/set_config_option,
 // config_option_update) instead of modes/models/Kiro metadata. Also like V3, saves sessions
-// (in .fake-agent-sessions.json in its working directory) for session/list and session/load:
-// a new session is titled "New Session" until its first prompt names it after the prompt.
+// (in --store=<file>, default .fake-agent-sessions.json in its working directory) for
+// session/list and session/load: a new session is titled "New Session" until its first prompt
+// names it after the prompt; like Kiro, it keeps the folder it was created in, also when it is
+// opened in another one.
 const v3 = process.argv.includes("--v3")
-const STORE = path.join(process.cwd(), ".fake-agent-sessions.json")
+const STORE =
+  process.argv.find((a) => a.startsWith("--store="))?.slice("--store=".length) ??
+  path.join(process.cwd(), ".fake-agent-sessions.json")
 const loadStore = () => (existsSync(STORE) ? JSON.parse(readFileSync(STORE, "utf8")) : {})
 const saveSession = (saved) => writeFileSync(STORE, JSON.stringify({ ...loadStore(), [saved.id]: saved }))
 let nextSession = 1

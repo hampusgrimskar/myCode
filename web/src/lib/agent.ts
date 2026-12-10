@@ -29,9 +29,11 @@ export interface SessionInfo {
   currentEffortId: string | null
 }
 
-/** A saved session of the agent in the current folder (for the sidebar). */
+/** A saved session of the agent (for the sidebar). */
 export interface SavedSession {
   id: string
+  /** The folder it opens in. */
+  cwd: string
   title: string | null
   /** ISO 8601 time of the last change. */
   updatedAt: string | null
@@ -139,7 +141,7 @@ export function useAgent() {
   /** The agent's working directory, as reported by the server. */
   const [cwd, setCwdState] = useState<string | null>(null)
   const [entries, setEntries] = useState<ChatEntry[]>([])
-  /** The agent's saved sessions in the folder; empty if it cannot list them. */
+  /** The agent's saved sessions in all folders; empty if it cannot list them. */
   const [sessions, setSessions] = useState<SavedSession[]>([])
   const [running, setRunning] = useState(false)
   /** Stop was clicked; waiting for the agent to end the turn. */
@@ -206,12 +208,11 @@ export function useAgent() {
           setEntries([])
           break
         case "cwd":
-          // A new session in the new folder follows, with that folder's saved sessions.
+          // The session restarts in the new folder (the same one, or a new one after a
+          // "conversation" message).
           setCwdState(message.path)
           setSession(null)
           setPending(true)
-          setEntries([])
-          setSessions([])
           break
         case "user_text":
           // Chunks of one replayed message are appended to the same entry.

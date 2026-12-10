@@ -121,6 +121,7 @@ export function App() {
             <SessionSidebar
               sessions={agent.sessions}
               currentId={session?.sessionId ?? null}
+              cwd={cwd}
               disabled={!connected || running || pending}
               onNew={agent.newSession}
               onOpen={agent.openSession}

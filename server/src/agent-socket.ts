@@ -7,6 +7,7 @@ import {
 } from "./acp-session.js"
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
+import type { SessionFolders } from "./session-folders.js"
 
 /**
  * Messages on /ws (JSON).
@@ -17,9 +18,12 @@ import { DirectoryError, resolveDirectory } from "./dirs.js"
  *   { type: "set_agent", agentId }
  *   { type: "set_model", modelId }
  *   { type: "set_effort", effortId }           reasoning effort for the current model
- *   { type: "set_cwd", path }                  change the working directory (restarts the session)
+ *   { type: "set_cwd", path }                  change the working directory: the open session
+ *                                              continues there if the agent can open sessions,
+ *                                              otherwise a new one starts ("conversation")
  *   { type: "new_session", connectorId }       start a new conversation (keeps agent, model, effort)
- *   { type: "open_session", connectorId, sessionId }   open a saved session from "sessions"
+ *   { type: "open_session", connectorId, sessionId }   open a saved session from "sessions", in
+ *                                              its folder ("cwd" first if that differs)
  *   { type: "permission_response", id, optionId }   answer a permission_request (null = cancel);
  *                                              handled at once, not after the running prompt
  *   { type: "cancel" }                         stop the running prompt (handled at once); it
@@ -30,14 +34,15 @@ import { DirectoryError, resolveDirectory } from "./dirs.js"
  *     efforts, currentEffortId }
  *                                              after start and whenever the selection changes;
  *                                              empty lists = the connector does not offer them
- *   { type: "sessions", sessions: [{ id, title, updatedAt }] }
- *                                              the agent's saved sessions in the folder (named
- *                                              ones plus the open one); after start, each turn
- *                                              and title change. Empty if the agent cannot list
+ *   { type: "sessions", sessions: [{ id, cwd, title, updatedAt }] }
+ *                                              the agent's saved sessions in all folders (named
+ *                                              ones plus the open one; cwd = where it opens);
+ *                                              after start, each turn and title change. Empty if
+ *                                              the agent cannot list
  *   { type: "conversation", sessionId }        a new (null) or opened session replaces the
  *                                              conversation; an opened one replays its history
  *                                              (user_text, agent_text, tool_call), then "session"
- *   { type: "cwd", path }                      the directory changed; a new session follows
+ *   { type: "cwd", path }                      the directory changed; the session restarts there
  *   { type: "user_text", text }                user message chunk (only in a replay)
  *   { type: "agent_text", text }               streamed reply chunk
  *   { type: "tool_call", id, title, kind, status, command, output, exitCode, diffs, truncated }
@@ -65,6 +70,8 @@ export interface AgentSocketOptions {
   connectors: Connector[]
   /** Initial working directory the agents are started in. */
   cwd: string
+  /** Where moved sessions open next time. */
+  sessionFolders: SessionFolders
 }
 
 /** Kiro's title for a session until its first prompt; such sessions are empty. */
@@ -76,13 +83,15 @@ const UNTITLED = "New Session"
  * right after `start` waits for the session instead of starting a second one.
  */
 export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions) {
-  const { connectors } = options
+  const { connectors, sessionFolders } = options
   let cwd = options.cwd
   let session: AgentSession | undefined
   let queue = Promise.resolve()
   /** Unanswered permission requests by id; calling one answers it (null = cancel). */
   const pendingPermissions = new Map<string, (optionId: string | null) => void>()
   let nextPermissionId = 1
+  /** Folders the agent recorded for its sessions, from the last list (for open_session). */
+  const recordedFolders = new Map<string, string>()
 
   const send = (message: object) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
@@ -101,8 +110,16 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       return
     }
     if (active !== session) return
-    const sessions = saved.filter((s) => s.id === active.id || (s.title && s.title !== UNTITLED))
-    send({ type: "sessions", sessions })
+    for (const s of saved) recordedFolders.set(s.id, s.cwd)
+    const shown = saved.filter((s) => s.id === active.id || (s.title && s.title !== UNTITLED))
+    // Where each one opens: the open one runs in the current folder; moved ones where they went.
+    const sessions = await Promise.all(
+      shown.map(async (s) => ({
+        ...s,
+        cwd: s.id === active.id ? active.cwd : ((await sessionFolders.get(s.id)) ?? s.cwd),
+      }))
+    )
+    if (active === session) send({ type: "sessions", sessions })
   }
   const endSession = () => {
     for (const [id, answer] of pendingPermissions) {
@@ -151,9 +168,10 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
 
   /**
    * Returns a session for the connector, starting one if needed; with `openId`, always starts
-   * the agent with that saved session.
+   * the agent with that saved session. `quiet`: its replayed history is not sent (it is already
+   * on screen).
    */
-  async function ensureSession(connectorId: unknown, openId?: string) {
+  async function ensureSession(connectorId: unknown, openId?: string, quiet = false) {
     const connector = connectors.find((c) => c.id === connectorId)
     if (!connector) throw new UserError(`Unknown connector "${String(connectorId)}"`)
     if (openId === undefined && session?.connector.id === connector.id) return session
@@ -164,6 +182,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       connector,
       cwd,
       (event) => {
+        if (quiet && !started && event.type !== "config_changed" && event.type !== "title") return
         if (event.type === "config_changed") {
           if (started) sendSession(started)
         } else if (event.type === "tool_call") send({ type: "tool_call", ...event.call })
@@ -255,10 +274,23 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw error
       }
       const previous = session
-      endSession()
       send({ type: "cwd", path: cwd })
       if (!previous) return
       // Same connector, agent and model in the new folder, so the pickers do not reset.
+      if (previous.canLoad) {
+        // The same conversation continues in the new folder; it is remembered for next time.
+        try {
+          const next = await ensureSession(previous.connector.id, previous.id, true)
+          await sessionFolders.set(previous.id, cwd)
+          await restoreSelection(previous, next)
+          return
+        } catch (error) {
+          if (error instanceof UserError) throw error
+          // Could not reopen it here: start a new one instead.
+        }
+      }
+      endSession()
+      send({ type: "conversation", sessionId: null })
       await restoreSelection(previous, await ensureSession(previous.connector.id))
     },
 
@@ -277,6 +309,21 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw new UserError("Expected { type: 'open_session', connectorId, sessionId }")
       }
       if (session?.id === sessionId) return // already open
+      const folder = (await sessionFolders.get(sessionId)) ?? recordedFolders.get(sessionId)
+      if (!folder) throw new UserError(`Unknown session "${sessionId}"`)
+      let target: string
+      try {
+        target = await resolveDirectory(folder)
+      } catch (error) {
+        if (error instanceof DirectoryError) {
+          throw new UserError(`The folder of this session no longer exists: ${folder}`)
+        }
+        throw error
+      }
+      if (target !== cwd) {
+        cwd = target
+        send({ type: "cwd", path: cwd })
+      }
       send({ type: "conversation", sessionId })
       await ensureSession(connectorId, sessionId)
     },
