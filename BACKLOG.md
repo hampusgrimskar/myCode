@@ -35,33 +35,42 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Plans** from `session/update` `plan`.
-2. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
-3. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
+1. **Render Mermaid and HTML in the chat**, so agents can show data and results as diagrams,
+   tables, charts. Mermaid from ```mermaid code blocks (lazy-loaded, `securityLevel: "strict"`).
+   HTML (e.g. ```html blocks) only in a sandboxed iframe (`sandbox` without
+   `allow-same-origin`, no access to the token or `/ws`); this extends the "no raw HTML in
+   Markdown" decision rather than replacing it. Check bundle size.
+2. **Git branch above the prompt box** (left side) when the working directory is in a git
+   repo. Server reads it (e.g. `git rev-parse --abbrev-ref HEAD`, short hash when detached) and
+   sends it with `cwd`; refresh after each turn, since the agent may switch branches. Nothing
+   shown outside a repo.
+3. **Plans** from `session/update` `plan`.
+4. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
+5. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
    above the reply. Kiro sends it for some models (seen with `claude-opus-4.6` at max effort).
-4. **Claude Code and Codex connectors** via `@agentclientprotocol/claude-agent-acp` and
+6. **Claude Code and Codex connectors** via `@agentclientprotocol/claude-agent-acp` and
    `@agentclientprotocol/codex-acp` (verify the Codex package exists on npm first).
-5. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-6. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-7. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+9. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
    500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-8. **Electron install step.** The Electron binary did not download during `npm install` on the
-   first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
-9. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
-   launches get a minimal PATH), and optionally the native folder picker for the working directory.
-10. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
-   which agents may read as an error. Decide whether to keep 400.
-11. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-12. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
-   commands in tests), `memoryReflection`, ... Decide which to show.
-13. **Background sessions**: keep a session running (and its permission prompts) while another
+10. **Electron install step.** The Electron binary did not download during `npm install` on the
+    first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
+11. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
+    launches get a minimal PATH), and optionally the native folder picker for the working directory.
+12. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+    which agents may read as an error. Decide whether to keep 400.
+13. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+14. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+    commands in tests), `memoryReflection`, ... Decide which to show.
+15. **Background sessions**: keep a session running (and its permission prompts) while another
     is open; today switching is locked while a reply runs and only one agent process runs.
-14. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
-15. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+16. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
+17. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-16. Later: offer agents from the ACP Registry
-   (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
+18. Later: offer agents from the ACP Registry
+    (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
 
