@@ -20,7 +20,7 @@ running reply can be stopped. Replies render as Markdown.
 
 | Area | State |
 |---|---|
-| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: header with working-directory picker (`components/directory-picker.tsx`), conversation with Markdown replies (`components/markdown.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), prompt box with connector, agent, model and effort selects and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
+| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: full-width header with working-directory picker, then a centred `max-w-3xl` column with (`components/directory-picker.tsx`), conversation with Markdown replies (`components/markdown.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), prompt box with connector, agent, model and effort selects and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation: ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`, only `kiro-cli acp`) in the working directory as soon as it is selected, and reports its agents, models and effort levels (standard ACP config options, e.g. Kiro CLI V3; or V2 modes / models / Kiro metadata); protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
@@ -72,6 +72,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: Markdown in agent replies (react-markdown + remark-gfm; raw HTML stays text). Verified with real `kiro-cli` incl. safety check. PR #11.
 - 2026-12-10: Scrollbars follow the theme (no white tracks in dark mode), thin. Verified with visible scrollbars in light and dark. PR #12.
 - 2026-12-10: Kiro CLI V3 support (config options for agent/model/effort; V3 tool call output, diffs, paths); V2 still works. 49 tests; verified with real `kiro-cli` 3.10.1 in the browser and with both engines on the server. PR #13.
+- 2026-12-10: Full-width header on wide windows; conversation and prompt stay a centred 768 px column. Verified at 1920, 2560 and 800 px. PR #14.
 
 ## Decisions
 
