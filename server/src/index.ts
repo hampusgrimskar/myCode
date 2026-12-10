@@ -9,7 +9,11 @@ import {
 import type { AddressInfo } from "node:net"
 import path from "node:path"
 import { WebSocketServer } from "ws"
+import { handleAgentSocket } from "./agent-socket.js"
+import { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
+import { DirectoryError, listDirectories } from "./dirs.js"
 
+export { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
 export { DEFAULT_TOKEN_FILE, generateToken, loadOrCreateToken } from "./token.js"
 
 export interface ServerOptions {
@@ -24,6 +28,10 @@ export interface ServerOptions {
   host?: string
   /** Directory with the built web UI (web/dist). When omitted, only /api and /ws are served. */
   staticDir?: string
+  /** Agents the UI can talk to. Defaults to DEFAULT_CONNECTORS. */
+  connectors?: Connector[]
+  /** Working directory agents are started in. Defaults to $INIT_CWD, then process.cwd(). */
+  cwd?: string
 }
 
 export interface RunningServer {
@@ -103,7 +111,15 @@ function bearerToken(req: IncomingMessage) {
 export async function startServer(
   options: ServerOptions
 ): Promise<RunningServer> {
-  const { port = 3001, host = "127.0.0.1", staticDir, token } = options
+  const {
+    port = 3001,
+    host = "127.0.0.1",
+    staticDir,
+    token,
+    connectors = DEFAULT_CONNECTORS,
+    // INIT_CWD is where `npm run ...` was started (the repo root in dev).
+    cwd = process.env.INIT_CWD ?? process.cwd(),
+  } = options
   if (!token) throw new Error("startServer: a token is required")
   const expectedToken = Buffer.from(token)
 
@@ -118,6 +134,17 @@ export async function startServer(
     if (pathname.startsWith("/api/")) {
       if (!tokenMatches(expectedToken, bearerToken(req))) {
         sendJson(res, 401, { error: "Unauthorized" })
+        return
+      }
+      if (pathname === "/api/dirs" && req.method === "GET") {
+        const requested = new URL(req.url ?? "/", "http://localhost").searchParams.get("path")
+        listDirectories(requested ?? cwd).then(
+          (listing) => sendJson(res, 200, listing),
+          (error: unknown) =>
+            error instanceof DirectoryError
+              ? sendJson(res, 400, { error: error.message })
+              : sendJson(res, 500, { error: "Internal error" })
+        )
         return
       }
       sendJson(res, 404, { error: "Not found" })
@@ -144,11 +171,7 @@ export async function startServer(
   })
 
   wss.on("connection", (socket) => {
-    socket.send(JSON.stringify({ type: "hello" }))
-    socket.on("message", (data) => {
-      // Placeholder: echo messages back until agent handling is implemented.
-      socket.send(JSON.stringify({ type: "echo", data: data.toString() }))
-    })
+    handleAgentSocket(socket, { connectors, cwd })
   })
 
   await new Promise<void>((resolve, reject) => {

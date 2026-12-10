@@ -1,49 +1,77 @@
-import { useEffect, useState } from "react"
+import { DirectoryPicker } from "@/components/directory-picker"
+import { PromptInput } from "@/components/prompt-input"
+import { useAgent, type ChatEntry } from "@/lib/agent"
+import { cn } from "@/lib/utils"
 
-import { Button } from "@/components/ui/button"
-import { token, wsUrl } from "@/lib/api"
-
-type Status = "connecting" | "connected" | "offline" | "no token"
-
-/** Opens a WebSocket to the local backend (same origin, proxied by Vite in dev). */
-function useServerStatus(): Status {
-  const [status, setStatus] = useState<Status>(token ? "connecting" : "no token")
-
-  useEffect(() => {
-    if (!token) return
-    const socket = new WebSocket(wsUrl("/ws"))
-    socket.onopen = () => setStatus("connected")
-    socket.onclose = () => setStatus("offline")
-    return () => socket.close()
-  }, [])
-
-  return status
+function Entry({ entry }: { entry: ChatEntry }) {
+  switch (entry.role) {
+    case "user":
+      return (
+        <div className="self-end max-w-[80%] rounded-lg bg-muted px-3 py-2">
+          <div className="text-xs text-muted-foreground">To {entry.connectorName}</div>
+          <div className="whitespace-pre-wrap">{entry.text}</div>
+        </div>
+      )
+    case "agent":
+      return <div className="whitespace-pre-wrap">{entry.text}</div>
+    case "notice":
+    case "error":
+      return (
+        <div
+          role={entry.role === "error" ? "alert" : "status"}
+          className={cn(
+            "text-xs",
+            entry.role === "error" ? "text-destructive" : "text-muted-foreground"
+          )}
+        >
+          {entry.text}
+        </div>
+      )
+  }
 }
 
 export function App() {
-  const status = useServerStatus()
+  const { status, connectors, cwd, setCwd, entries, running, send } = useAgent()
 
   return (
-    <div className="flex min-h-svh p-6">
-      <div className="flex max-w-md min-w-0 flex-col gap-4 text-sm leading-loose">
-        <div>
-          <h1 className="font-medium">my-code</h1>
-          <p>UI for coding agents.</p>
-          <p>
-            Backend: <span className="font-mono">{status}</span>
-          </p>
-          {status === "no token" && (
-            <p className="text-muted-foreground">
-              Open the link with <span className="font-mono">#token=</span> that the
-              server prints on startup.
-            </p>
-          )}
-          <Button className="mt-2">Button</Button>
+    <div className="mx-auto flex h-svh max-w-3xl flex-col gap-4 p-6 text-sm">
+      <header className="flex items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <h1 className="shrink-0 font-medium">my-code</h1>
+          <DirectoryPicker
+            cwd={cwd}
+            disabled={status !== "connected" || running}
+            onChange={setCwd}
+          />
         </div>
-        <div className="font-mono text-xs text-muted-foreground">
-          (Press <kbd>d</kbd> to toggle dark mode)
-        </div>
-      </div>
+        <p className="shrink-0 text-xs text-muted-foreground">
+          Backend: <span className="font-mono">{status}</span>
+        </p>
+      </header>
+
+      {status === "no token" && (
+        <p className="text-muted-foreground">
+          Open the link with <span className="font-mono">#token=</span> that the server prints
+          on startup.
+        </p>
+      )}
+
+      <main aria-label="Conversation" className="flex flex-1 flex-col gap-3 overflow-y-auto">
+        {entries.map((entry, index) => (
+          <Entry key={index} entry={entry} />
+        ))}
+        {running && entries.at(-1)?.role !== "agent" && (
+          <div role="status" className="text-muted-foreground">
+            Thinking…
+          </div>
+        )}
+      </main>
+
+      <PromptInput
+        connectors={connectors}
+        disabled={status !== "connected" || running}
+        onSubmit={send}
+      />
     </div>
   )
 }
