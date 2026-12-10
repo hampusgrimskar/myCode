@@ -16,19 +16,45 @@ things a browser cannot: starting agent processes, file access, streaming output
 The UI can chat with Kiro CLI over ACP, in a working directory picked at the top, with
 connector, agent, model and effort pickers in the prompt bar. Tool permission requests are
 answered inside the tool call entries that show each tool with its status and output, and a
-running reply can be stopped. Replies render as Markdown.
+running reply can be stopped. Replies render as Markdown. A left sidebar lists the agent's saved
+sessions in the folder (Kiro CLI V3); one can be opened with its history, or a new one started.
 
 | Area | State |
 |---|---|
-| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: full-width header with working-directory picker, then a centred `max-w-3xl` column with (`components/directory-picker.tsx`), conversation with Markdown replies (`components/markdown.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), prompt box with connector, agent, model and effort selects and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
-| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation: ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`, only `kiro-cli acp`) in the working directory as soon as it is selected, and reports its agents, models and effort levels (standard ACP config options, e.g. Kiro CLI V3; or V2 modes / models / Kiro metadata); protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
+| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: full-width header with sidebar toggle and working-directory picker (`components/directory-picker.tsx`); a sliding session sidebar (`components/session-sidebar.tsx`); a centred `max-w-3xl` column with the conversation with Markdown replies (`components/markdown.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), prompt box with connector, agent, model and effort selects and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
+| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened from the agent's saved sessions with `session/list` + `session/load`): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`, only `kiro-cli acp`) in the working directory as soon as it is selected, and reports its agents, models and effort levels (standard ACP config options, e.g. Kiro CLI V3; or V2 modes / models / Kiro metadata); protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 49 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 51 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
-_Nothing in progress._
+### Session sidebar (branch `feat/session-sidebar`)
+- Goal: a left sidebar with the agent's saved sessions in the current folder; open one to see
+  its history and continue it, or start a new one. Kiro CLI V3 only (user's choice).
+- Probed (kiro-cli 3.10.1): V3 `initialize` offers `loadSession` and `sessionCapabilities`
+  list/close/delete/fork; V2 only `loadSession` (`session/list` = Method not found).
+  `session/list {cwd}` returns `{sessionId, cwd, title, updatedAt}`, all in one page. Every
+  `session/new` is saved, titled "New Session" until the first prompt. `session/load` (~0.5 s)
+  replays `user_message_chunk`, `tool_call`/`tool_call_update`, `agent_message_chunk` before
+  answering with `modes` + `configOptions`. Live titles come in `session_info_update.title`.
+- Done so far: server `AgentSession.start(..., openId)` (`session/load`), `listSessions()`,
+  `user_text` / `title` events; `/ws` `new_session`, `open_session`, `sessions`,
+  `conversation`, `user_text`, `sessionId` in `session`. Web: `components/session-sidebar.tsx`
+  (New session, grouped Today / Yesterday / Previous 7 days / Older), toggle in the header (open
+  by default from 1024 px; slides in/out in 200 ms, none with reduced motion, inert when
+  closed), replayed messages without "To …". Fake agent `--v3` saves sessions;
+  2 new tests, `npm test` 51/51 (4 runs). Build, lint, typecheck clean.
+- Verified with real `kiro-cli` 3.10.1 (browser, :3099): prompt → sidebar entry renamed to
+  Kiro's title; New session → second entry; opening the first replays prompt, Read File tool
+  call and reply, and a follow-up prompt remembers it; folder change shows that folder's list
+  and back; narrow window starts collapsed; dark mode; console 0 errors.
+- Animation measured in the browser: width 240 → 76 → 26 → 0 px at 0 / 60 / 120 / 260 ms while
+  the list slides left and the conversation column follows; reverse on open.
+- Narrow windows: the conversation column has `min-w-0` (a long code line kept it 768 px wide and
+  pushed it out of view when the sidebar opened) and the prompt pickers wrap. Measured at 600,
+  700 and 900 px with the sidebar open: nothing wider than the window; the code block scrolls.
+- Next step: commit and open a PR.
 
 ## Next up
 
@@ -53,7 +79,13 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 11. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
 12. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
    commands in tests), `memoryReflection`, ... Decide which to show.
-13. Later: offer agents from the ACP Registry
+13. **Background sessions**: keep a session running (and its permission prompts) while another
+    is open; today switching is locked while a reply runs and only one agent process runs.
+14. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
+15. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+    saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
+    session only on the first prompt, or reuse the empty one.
+16. Later: offer agents from the ACP Registry
    (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -140,3 +172,7 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **Scrollbars follow the theme** (`color-scheme` on `:root` / `.dark`, thin with a `--border` thumb,
   in `index.css`). Headless Playwright hides scrollbars (`--hide-scrollbars`); to check them, launch
   Chromium with `ignoreDefaultArgs: ["--hide-scrollbars"]`.
+- **Session sidebar = the agent's own saved sessions** (ACP `session/list` / `session/load`, Kiro
+  CLI V3 only, user's choice), for the current folder, one open at a time. Kiro's empty sessions
+  (title "New Session") are hidden except the open one. A folder change clears the conversation.
+  The sidebar starts open from 1024 px and slides (200 ms, none with reduced motion).

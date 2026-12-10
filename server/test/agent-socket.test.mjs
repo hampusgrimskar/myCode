@@ -267,6 +267,7 @@ describe("agent socket", () => {
     assert.deepEqual(session, {
       type: "session",
       connectorId: "fake",
+      sessionId: "s1",
       agents: [
         { id: "default", name: "Default", description: "The default agent" },
         { id: "fast", name: "Fast" },
@@ -472,6 +473,77 @@ describe("agent socket", () => {
     assert.match(textOf(c.messages), /agent deep, model big, effort high\)$/)
     send(c, { type: "set_model", modelId: "nope" })
     await c.until((m) => m.type === "error" && /Unknown model "nope"/.test(m.message))
+    c.socket.close()
+  })
+
+  test("V3 sessions: listed by folder, new_session starts another, open_session replays one", async () => {
+    // A folder of its own, so sessions from other tests are not listed.
+    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-sessions-")))
+    const c = await open(server)
+    send(c, { type: "set_cwd", path: folder })
+    await c.until((m) => m.type === "cwd")
+    send(c, { type: "start", connectorId: "v3" })
+    const first = await c.until((m) => m.type === "session")
+    // The open session is listed even before it has a title.
+    let list = await c.until((m) => m.type === "sessions")
+    assert.deepEqual(list.sessions.map((s) => [s.id, s.title]), [[first.sessionId, "New Session"]])
+
+    c.messages.length = 0
+    c.prompt("first question", "v3")
+    await c.until((m) => m.type === "turn_end")
+    list = await c.until((m) => m.type === "sessions" && m.sessions[0]?.title === "first question")
+    assert.equal(list.sessions[0].id, first.sessionId)
+    assert.match(list.sessions[0].updatedAt, /^\d{4}-\d\d-\d\dT/)
+
+    send(c, { type: "set_effort", effortId: "high" })
+    await c.until((m) => m.type === "session" && m.currentEffortId === "high")
+    c.messages.length = 0
+    send(c, { type: "new_session", connectorId: "v3" })
+    assert.equal((await c.until((m) => m.type === "conversation")).sessionId, null)
+    // New session, same effort.
+    const second = await c.until(
+      (m) => m.type === "session" && m.sessionId !== first.sessionId && m.currentEffortId === "high"
+    )
+    list = await c.until((m) => m.type === "sessions")
+    assert.deepEqual(list.sessions.map((s) => s.id).sort(), [first.sessionId, second.sessionId].sort())
+
+    c.messages.length = 0
+    send(c, { type: "open_session", connectorId: "v3", sessionId: first.sessionId })
+    assert.equal((await c.until((m) => m.type === "conversation")).sessionId, first.sessionId)
+    await c.until((m) => m.type === "session" && m.sessionId === first.sessionId)
+    const replay = c.messages.filter((m) => m.type === "user_text" || m.type === "agent_text")
+    assert.deepEqual(replay.map((m) => m.type), ["user_text", "agent_text"])
+    assert.equal(replay[0].text, "first question")
+    assert.match(replay[1].text, /^echo: first question/)
+    // The empty second session is no longer the open one, so it is not listed.
+    list = await c.until((m) => m.type === "sessions")
+    assert.deepEqual(list.sessions.map((s) => s.id), [first.sessionId])
+
+    c.messages.length = 0
+    c.prompt("again", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`session ${first.sessionId}`))
+    assert.equal(c.messages.filter((m) => m.type === "error").length, 0)
+    c.socket.close()
+    await rm(folder, { recursive: true, force: true })
+  })
+
+  test("open_session: an unknown id or an agent without saved sessions is an error", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "v3" })
+    await c.until((m) => m.type === "session")
+    c.messages.length = 0
+    send(c, { type: "open_session", connectorId: "v3", sessionId: "nope" })
+    await c.until((m) => m.type === "error") // the agent's error
+    c.messages.length = 0
+    send(c, { type: "open_session", connectorId: "fake", sessionId: "s1" })
+    await c.until((m) => m.type === "error" && /cannot open saved sessions/.test(m.message))
+    c.messages.length = 0
+    send(c, { type: "open_session", connectorId: "fake" })
+    await c.until((m) => m.type === "error" && /Expected/.test(m.message))
+    // Agents without session/list report an empty list.
+    send(c, { type: "start", connectorId: "fake" })
+    assert.deepEqual((await c.until((m) => m.type === "sessions" && m.sessions.length === 0)).sessions, [])
     c.socket.close()
   })
 

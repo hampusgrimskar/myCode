@@ -11,13 +11,20 @@
 // "small": none) and sets them with `_kiro.dev/commands/execute` (`/effort`).
 // Agents "fast" and "deep" bring their own model ("small" / "big"), like Kiro agents with their
 // own model (reported through the Kiro `_kiro.dev/agent/switched` extension notification).
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import path from "node:path"
 import { Readable, Writable } from "node:stream"
 import * as acp from "@agentclientprotocol/sdk"
 
 const plain = process.argv.includes("--plain")
 // --v3: like Kiro CLI V3, agents/models/effort as standard config options (session/set_config_option,
-// config_option_update) instead of modes/models/Kiro metadata.
+// config_option_update) instead of modes/models/Kiro metadata. Also like V3, saves sessions
+// (in .fake-agent-sessions.json in its working directory) for session/list and session/load:
+// a new session is titled "New Session" until its first prompt names it after the prompt.
 const v3 = process.argv.includes("--v3")
+const STORE = path.join(process.cwd(), ".fake-agent-sessions.json")
+const loadStore = () => (existsSync(STORE) ? JSON.parse(readFileSync(STORE, "utf8")) : {})
+const saveSession = (saved) => writeFileSync(STORE, JSON.stringify({ ...loadStore(), [saved.id]: saved }))
 let nextSession = 1
 let agent = "default"
 let model = "big"
@@ -64,12 +71,14 @@ const app = acp
   .agent({ name: "fake-agent" })
   .onRequest(acp.methods.agent.initialize, () => ({
     protocolVersion: acp.PROTOCOL_VERSION,
-    agentCapabilities: {},
+    agentCapabilities: v3 ? { loadSession: true, sessionCapabilities: { list: {} } } : {},
     authMethods: [],
   }))
-  .onRequest(acp.methods.agent.session.new, async ({ client }) => {
-    const sessionId = `s${nextSession++}`
+  .onRequest(acp.methods.agent.session.new, async ({ params, client }) => {
+    const sessionId = v3 ? `v3-${process.pid}-${nextSession++}` : `s${nextSession++}`
     if (v3) {
+      const now = new Date().toISOString()
+      saveSession({ id: sessionId, cwd: params.cwd, title: "New Session", updatedAt: now, history: [] })
       // Like Kiro V3: an early config_option_update (before the answer), then the answer.
       await client.notify(acp.methods.client.session.update, {
         sessionId,
@@ -100,6 +109,27 @@ const app = acp
           },
         }),
     }
+  })
+  .onRequest(acp.methods.agent.session.list, ({ params }) => ({
+    sessions: Object.values(loadStore())
+      .filter((saved) => !params.cwd || saved.cwd === params.cwd)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map(({ id, cwd, title, updatedAt }) => ({ sessionId: id, cwd, title, updatedAt })),
+  }))
+  .onRequest(acp.methods.agent.session.load, async ({ params, client }) => {
+    const saved = loadStore()[params.sessionId]
+    if (!saved) throw new Error(`Session ${params.sessionId} not found`)
+    // Like Kiro: the history is replayed as session updates before the answer.
+    for (const { role, text } of saved.history) {
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: saved.id,
+        update: {
+          sessionUpdate: role === "user" ? "user_message_chunk" : "agent_message_chunk",
+          content: { type: "text", text },
+        },
+      })
+    }
+    return { configOptions: configOptions() }
   })
   .onRequest(acp.methods.agent.session.setMode, async ({ params, client }) => {
     agent = params.modeId
@@ -261,11 +291,25 @@ const app = acp
     }
 
     const details = `session ${params.sessionId}, cwd ${process.cwd()}, agent ${agent}, model ${model}, effort ${EFFORTS[model].length ? effort : "none"}`
-    for (const chunk of ["echo: ", `${text} (${details})`]) {
+    const reply = ["echo: ", `${text} (${details})`]
+    const saved = v3 && loadStore()[params.sessionId]
+    if (saved && saved.title === "New Session") {
+      saved.title = text
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: "session_info_update", title: text },
+      })
+    }
+    for (const chunk of reply) {
       await client.notify(acp.methods.client.session.update, {
         sessionId: params.sessionId,
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } },
       })
+    }
+    if (saved) {
+      saved.history.push({ role: "user", text }, { role: "agent", text: reply.join("") })
+      saved.updatedAt = new Date().toISOString()
+      saveSession(saved)
     }
     return { stopReason: "end_turn" }
   })
