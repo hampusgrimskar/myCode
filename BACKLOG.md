@@ -60,6 +60,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: Server auth: token on `/api/*` and `/ws`, `npm test` (10 tests). Verified in web, `npm start`, desktop dev and built desktop. PR #3.
 - 2026-12-10: Kiro CLI connector (ACP client in `server/`), prompt input with connector dropdown, working-directory picker. 21 tests; verified with Playwright against real `kiro-cli`. PR #4.
 - 2026-12-10: Agent, model and effort pickers next to the connector picker (agents = ACP modes, models = ACP `models`, effort = Kiro v2 extension). 30 tests; verified with Playwright against real `kiro-cli`. PR #5.
+- 2026-12-10: Permission prompts: cards in the chat with the agent's options instead of declining; auto-scroll. 33 tests; verified with real `kiro-cli` (allow, reject, file write, always). PR #6.
 
 ## Decisions
 
