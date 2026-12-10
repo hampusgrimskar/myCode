@@ -71,6 +71,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: Animated thinking indicator (shadcn Spinner + shimmer); reasoning display added to "Next up". Verified with real `kiro-cli` in light and dark mode. PR #9.
 - 2026-12-10: Tool calls in the conversation (status, output, diffs, permission buttons inside). 44 tests; verified with real `kiro-cli` (read, shell, edit, exit 1, denied). PR #10.
 - 2026-12-10: Markdown in agent replies (react-markdown + remark-gfm; raw HTML stays text). Verified with real `kiro-cli` incl. safety check. PR #11.
+- 2026-12-10: Scrollbars follow the theme (no white tracks in dark mode), thin. Verified with visible scrollbars in light and dark. PR #12.
 
 ## Decisions
 
@@ -133,3 +134,6 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **Markdown with `react-markdown` + `remark-gfm`** (not Streamdown): no raw HTML is rendered and
   unsafe URLs are dropped, so agent text cannot inject markup; element styles via Tailwind classes
   in `components/markdown.tsx`, no typography plugin.
+- **Scrollbars follow the theme** (`color-scheme` on `:root` / `.dark`, thin with a `--border` thumb,
+  in `index.css`). Headless Playwright hides scrollbars (`--hide-scrollbars`); to check them, launch
+  Chromium with `ignoreDefaultArgs: ["--hide-scrollbars"]`.

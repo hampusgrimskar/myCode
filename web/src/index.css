@@ -127,4 +127,16 @@
   html {
     @apply font-sans;
     }
+  /* Native scrollbars and form controls follow the theme (otherwise dark mode gets white
+     scrollbar tracks), and scrollbars are thin with a theme-colored thumb. */
+  :root {
+    color-scheme: light;
+  }
+  .dark {
+    color-scheme: dark;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
 }
