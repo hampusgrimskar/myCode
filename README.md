@@ -1,4 +1,4 @@
-# my-code
+# MyCode
 UI for coding agents
 
 Runs in the browser or as a desktop app (Electron), sharing one React + shadcn/ui frontend.

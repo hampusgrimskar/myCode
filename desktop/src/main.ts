@@ -1,5 +1,5 @@
 import path from "node:path"
-import { app, BrowserWindow, shell } from "electron"
+import { app, BrowserWindow, nativeTheme, shell } from "electron"
 import { loadOrCreateToken, startServer, type RunningServer } from "@my-code/server"
 
 // Set by `npm run dev:desktop` so the window uses Vite's dev server (hot reload).
@@ -17,11 +17,25 @@ if (remoteDebuggingPort) {
 
 let server: RunningServer | undefined
 
+// The black icon on light desktops, the white one on dark ones (taskbar, window, dock).
+function iconPath() {
+  const variant = nativeTheme.shouldUseDarkColors ? "white" : "black"
+  return path.resolve(import.meta.dirname, `../assets/icon-${variant}.png`)
+}
+
+function updateIcons() {
+  const icon = iconPath()
+  for (const win of BrowserWindow.getAllWindows()) win.setIcon(icon)
+  // macOS takes the window icon from the app bundle; set the dock icon instead.
+  app.dock?.setIcon(icon)
+}
+
 async function createWindow(url: string) {
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
-    title: "my-code",
+    title: "MyCode",
+    icon: iconPath(),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -54,6 +68,8 @@ app.whenReady().then(async () => {
   // The UI reads the token from the URL fragment (never sent to the server in requests).
   const url = `${devServerUrl ?? server.url}/#token=${token}`
   await createWindow(url)
+  app.dock?.setIcon(iconPath())
+  nativeTheme.on("updated", updateIcons)
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) void createWindow(url)
