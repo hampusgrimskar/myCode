@@ -1,5 +1,24 @@
 # Agent instructions
 
+## Start here: BACKLOG.md
+
+`BACKLOG.md` holds the project state, the task in progress, what's next and past decisions.
+Assume you have no memory of earlier sessions; the backlog is the memory.
+
+1. **At the start of a session**, read `BACKLOG.md` before doing anything else.
+   - If a task is under "In progress", continue from its "Next step" unless the user asks for
+     something else.
+   - Otherwise take the user's request; if there is none, propose the top item from "Next up".
+   - Do not re-open anything listed under "Decisions" unless the user asks.
+2. **When you start a task**, move it to "In progress" using the template in the file.
+3. **While working**, keep "Done so far" and "Next step" current after each meaningful step, so a
+   new agent could take over if the session ends abruptly.
+4. **When a task is finished**, move it to "Done" with the date and PR link, update
+   "Current state" if the project changed, and add any new follow-up work to "Next up".
+5. **When a decision is made** (by you or the user), add it to "Decisions" with the reason.
+6. Update "Last updated". Keep entries short and factual; record what was verified, not
+   assumptions. Commit `BACKLOG.md` together with the work it describes.
+
 ## Environment
 
 - Node 24. If `node`/`npm` is not on PATH, prefix commands with `export PATH=~/.nvm/versions/node/v24.15.0/bin:$PATH;`.
