@@ -1,9 +1,17 @@
+import { useEffect, useRef } from "react"
+
 import { DirectoryPicker } from "@/components/directory-picker"
+import { PermissionCard } from "@/components/permission-card"
 import { PromptInput } from "@/components/prompt-input"
 import { useAgent, type ChatEntry } from "@/lib/agent"
 import { cn } from "@/lib/utils"
 
-function Entry({ entry }: { entry: ChatEntry }) {
+interface EntryProps {
+  entry: ChatEntry
+  onAnswerPermission: (id: string, optionId: string | null) => void
+}
+
+function Entry({ entry, onAnswerPermission }: EntryProps) {
   switch (entry.role) {
     case "user":
       return (
@@ -14,6 +22,14 @@ function Entry({ entry }: { entry: ChatEntry }) {
       )
     case "agent":
       return <div className="whitespace-pre-wrap">{entry.text}</div>
+    case "permission":
+      return (
+        <PermissionCard
+          request={entry.request}
+          answer={entry.answer}
+          onAnswer={(optionId) => onAnswerPermission(entry.request.id, optionId)}
+        />
+      )
     case "notice":
     case "error":
       return (
@@ -34,6 +50,15 @@ export function App() {
   const agent = useAgent()
   const { status, cwd, setCwd, entries, running, session, pending } = agent
   const connected = status === "connected"
+  const waitingForAnswer = entries.some((e) => e.role === "permission" && e.answer === null)
+
+  // Follow new messages while the user is at the bottom; leave them alone if they scrolled up.
+  const conversationRef = useRef<HTMLElement>(null)
+  const atBottomRef = useRef(true)
+  useEffect(() => {
+    const el = conversationRef.current
+    if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
+  }, [entries, running])
 
   return (
     <div className="mx-auto flex h-svh max-w-3xl flex-col gap-4 p-6 text-sm">
@@ -58,11 +83,20 @@ export function App() {
         </p>
       )}
 
-      <main aria-label="Conversation" className="flex flex-1 flex-col gap-3 overflow-y-auto">
+      <main
+        ref={conversationRef}
+        onScroll={(event) => {
+          const el = event.currentTarget
+          atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+        }}
+        aria-label="Conversation"
+        className="flex flex-1 flex-col gap-3 overflow-y-auto"
+      >
         {entries.map((entry, index) => (
-          <Entry key={index} entry={entry} />
+          <Entry key={index} entry={entry} onAnswerPermission={agent.answerPermission} />
         ))}
-        {running && entries.at(-1)?.role !== "agent" && (
+        {/* No "Thinking…" while the agent waits for an answer or is already writing. */}
+        {running && !waitingForAnswer && entries.at(-1)?.role !== "agent" && (
           <div role="status" className="text-muted-foreground">
             Thinking…
           </div>

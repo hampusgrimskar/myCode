@@ -27,12 +27,22 @@ export interface SessionInfo {
   currentEffortId: string | null
 }
 
+/** A tool call the agent wants to run (from the server's permission_request). */
+export interface PermissionInfo {
+  id: string
+  title: string
+  kind: string | null
+  command: string | null
+  options: Array<{ id: string; name: string; kind: string }>
+}
+
 type ServerMessage =
   | { type: "hello"; connectors: ConnectorInfo[]; cwd: string }
   | ({ type: "session" } & SessionInfo)
   | { type: "cwd"; path: string }
   | { type: "agent_text"; text: string }
-  | { type: "permission_declined"; title: string }
+  | ({ type: "permission_request" } & PermissionInfo)
+  | { type: "permission_closed"; id: string }
   | { type: "turn_end"; stopReason: string }
   | { type: "error"; message: string }
 
@@ -40,6 +50,8 @@ export type ChatEntry =
   /** `target`: who the prompt went to, e.g. "Kiro CLI · kiro_default · claude-sonnet-5.5 · high". */
   | { role: "user"; text: string; target: string }
   | { role: "agent"; text: string }
+  /** `answer`: name of the chosen option; "withdrawn" when the agent no longer waits. */
+  | { role: "permission"; request: PermissionInfo; answer: string | null }
   | { role: "notice"; text: string }
   | { role: "error"; text: string }
 
@@ -140,14 +152,20 @@ export function useAgent() {
             return [...prev, { role: "agent", text: message.text }]
           })
           break
-        case "permission_declined":
-          setEntries((prev) => [
-            ...prev,
-            {
-              role: "notice",
-              text: `Declined "${message.title}": tool permissions are not supported yet.`,
-            },
-          ])
+        case "permission_request": {
+          const { id, title, kind, command, options } = message
+          const request = { id, title, kind, command, options }
+          setEntries((prev) => [...prev, { role: "permission", request, answer: null }])
+          break
+        }
+        case "permission_closed":
+          setEntries((prev) =>
+            prev.map((entry) =>
+              entry.role === "permission" && entry.request.id === message.id && !entry.answer
+                ? { ...entry, answer: "withdrawn" }
+                : entry
+            )
+          )
           break
         case "turn_end":
           setRunning(false)
@@ -191,6 +209,18 @@ export function useAgent() {
     if (post({ type: "set_model", modelId })) setPending(true)
   }, [])
 
+  /** Sends the user's choice for a permission request (null = cancel). */
+  const answerPermission = useCallback((id: string, optionId: string | null) => {
+    if (!post({ type: "permission_response", id, optionId })) return
+    setEntries((prev) =>
+      prev.map((entry) => {
+        if (entry.role !== "permission" || entry.request.id !== id) return entry
+        const option = entry.request.options.find((o) => o.id === optionId)
+        return { ...entry, answer: option?.name ?? "Cancelled" }
+      })
+    )
+  }, [])
+
   const setEffort = useCallback((effortId: string) => {
     if (post({ type: "set_effort", effortId })) setPending(true)
   }, [])
@@ -210,6 +240,7 @@ export function useAgent() {
     setAgent,
     setModel,
     setEffort,
+    answerPermission,
     cwd,
     setCwd,
     entries,

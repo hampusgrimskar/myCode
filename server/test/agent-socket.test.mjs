@@ -95,12 +95,55 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
-  test("permission requests are declined and reported", async () => {
+  /** Sends a prompt that makes the fake agent ask, then answers with `optionId`. */
+  async function answerPermission(optionId) {
     const c = await open(server)
     c.prompt("permission")
-    const notice = await c.until((m) => m.type === "permission_declined")
-    assert.equal(notice.title, "Run rm -rf /")
+    const request = await c.until((m) => m.type === "permission_request")
+    c.socket.send(JSON.stringify({ type: "permission_response", id: request.id, optionId }))
     await c.until((m) => m.type === "turn_end")
+    c.socket.close()
+    return { request, reply: textOf(c.messages) }
+  }
+
+  test("permission requests are forwarded with the tool details and options", async () => {
+    const { request } = await answerPermission("allow_once")
+    assert.deepEqual(request, {
+      type: "permission_request",
+      id: request.id,
+      title: "Running: echo hi",
+      kind: "execute", // taken from the earlier tool_call update
+      command: "echo hi",
+      options: [
+        { id: "allow_once", name: "Yes", kind: "allow_once" },
+        { id: "allow_always", name: "Always", kind: "allow_always" },
+        { id: "reject_once", name: "No", kind: "reject_once" },
+      ],
+    })
+  })
+
+  test("the chosen option goes back to the agent", async () => {
+    assert.equal((await answerPermission("allow_once")).reply, "outcome: selected allow_once")
+    assert.equal((await answerPermission("reject_once")).reply, "outcome: selected reject_once")
+  })
+
+  test("null or an option the agent did not offer cancels", async () => {
+    assert.equal((await answerPermission(null)).reply, "outcome: cancelled")
+    assert.equal((await answerPermission("allow_everything")).reply, "outcome: cancelled")
+  })
+
+  test("a withdrawn request is reported as closed", async () => {
+    const c = await open(server)
+    c.prompt("permission-withdraw")
+    const request = await c.until((m) => m.type === "permission_request")
+    const closed = await c.until((m) => m.type === "permission_closed")
+    assert.equal(closed.id, request.id)
+    await c.until((m) => m.type === "turn_end")
+    // We answer the withdrawn request with "cancelled", as ACP asks.
+    assert.equal(textOf(c.messages), "outcome: cancelled")
+    // Answering it now is an error.
+    c.socket.send(JSON.stringify({ type: "permission_response", id: request.id, optionId: "allow_once" }))
+    await c.until((m) => m.type === "error" && /No such permission request/.test(m.message))
     c.socket.close()
   })
 

@@ -22,9 +22,24 @@ export interface SessionConfig {
 }
 
 /** What a session reports back. Sent to the UI as-is. */
+/** A tool call the agent wants to run; the user picks one of `options`. */
+export interface PermissionRequest {
+  title: string
+  /** ACP tool kind, e.g. "execute", "edit", "read". */
+  kind: string | null
+  /** The shell command, for `execute` tools. */
+  command: string | null
+  options: Array<{ id: string; name: string; kind: string }>
+}
+
+/**
+ * Asks the user. Resolves with the chosen option id, or null to cancel. `signal` aborts when the
+ * agent withdraws the request or the connection closes.
+ */
+export type AskPermission = (request: PermissionRequest, signal: AbortSignal) => Promise<string | null>
+
 export type AgentEvent =
   | { type: "agent_text"; text: string }
-  | { type: "permission_declined"; title: string }
   /** The agent changed the selection itself (e.g. a new agent brings its own model). */
   | { type: "config_changed"; config: SessionConfig }
 
@@ -69,8 +84,8 @@ const choice = (id: string, name: string, description?: string | null): Choice =
  * One ACP agent process with one ACP session. Prompts sent to the same AgentSession continue
  * the same conversation.
  *
- * We advertise no client capabilities (no fs/*, no terminal/*), and decline every permission
- * request until the UI can ask the user.
+ * We advertise no client capabilities (no fs/*, no terminal/*): the agent runs its tools itself,
+ * after asking the user through `askPermission`.
  */
 export class AgentSession {
   private sessionId = ""
@@ -99,7 +114,8 @@ export class AgentSession {
   static async start(
     connector: Connector,
     cwd: string,
-    onEvent: (event: AgentEvent) => void
+    onEvent: (event: AgentEvent) => void,
+    askPermission: AskPermission
   ): Promise<AgentSession> {
     const child = spawn(connector.command, connector.args, {
       cwd,
@@ -124,6 +140,9 @@ export class AgentSession {
     // latest reasoning info is kept and applied when the session exists.
     let session: AgentSession | undefined
     let earlyReasoning: KiroMetadata["reasoning"] | undefined
+    // Latest known state of each tool call. Kiro's permission request repeats only part of it
+    // (no `kind`), so it is completed from the `tool_call` update sent just before.
+    const toolCalls = new Map<string, acp.ToolCallUpdate>()
 
     const app = acp
       .client({ name: CLIENT_INFO.name })
@@ -131,6 +150,12 @@ export class AgentSession {
         const { update } = params
         if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
           onEvent({ type: "agent_text", text: update.content.text })
+        } else if (
+          update.sessionUpdate === "tool_call" ||
+          update.sessionUpdate === "tool_call_update"
+        ) {
+          const { sessionUpdate: _, ...call } = update
+          toolCalls.set(call.toolCallId, { ...toolCalls.get(call.toolCallId), ...call })
         } else if (update.sessionUpdate === "current_mode_update" && session) {
           session.config.currentAgentId = update.currentModeId
           onEvent({ type: "config_changed", config: session.config })
@@ -168,9 +193,24 @@ export class AgentSession {
           }
         }
       )
-      .onRequest(acp.methods.client.session.requestPermission, ({ params }) => {
-        onEvent({ type: "permission_declined", title: params.toolCall.title ?? "a tool call" })
-        return { outcome: { outcome: "cancelled" } }
+      .onRequest(acp.methods.client.session.requestPermission, async ({ params, signal }) => {
+        const call = { ...toolCalls.get(params.toolCall.toolCallId), ...params.toolCall }
+        const input = call.rawInput as { command?: unknown } | null | undefined
+        const optionId = await askPermission(
+          {
+            title: call.title ?? "Run a tool",
+            kind: call.kind ?? null,
+            // Only shell tools: Kiro's file tool also has a `command` ("create", "append", ...).
+            command:
+              call.kind === "execute" && typeof input?.command === "string" ? input.command : null,
+            options: params.options.map((o) => ({ id: o.optionId, name: o.name, kind: o.kind })),
+          },
+          signal
+        )
+        // Only an option the agent offered counts; anything else cancels.
+        return optionId && params.options.some((o) => o.optionId === optionId)
+          ? { outcome: { outcome: "selected", optionId } }
+          : { outcome: { outcome: "cancelled" } }
       })
 
     const connection = app.connect(
