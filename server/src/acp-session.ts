@@ -97,18 +97,6 @@ export type AgentEvent =
   /** The agent changed the selection itself (e.g. a new agent brings its own model). */
   | { type: "config_changed"; config: SessionConfig }
 
-/** A saved session of the agent (ACP `session/list`). */
-export interface SavedSession {
-  id: string
-  /** The folder the agent recorded for it (where it was created). */
-  cwd: string
-  title: string | null
-  /** ISO 8601 time of the last change. */
-  updatedAt: string | null
-}
-
-/** Pages of `session/list` read at most (Kiro sends all sessions in one page). */
-const MAX_LIST_PAGES = 10
 
 const CLIENT_INFO = { name: "my-code", version: "0.0.1" }
 
@@ -209,7 +197,6 @@ export class AgentSession {
   private effortWaiters: Array<() => void> = []
 
   /** The agent supports `session/list`. */
-  private canList = false
   /** The agent supports `session/load` (opening a saved session, also in another folder). */
   canLoad = false
 
@@ -253,8 +240,14 @@ export class AgentSession {
 
     // Fails the pending requests if the process cannot start or dies.
     const exited = new Promise<never>((_, reject) => {
-      child.once("error", (error) =>
-        reject(new Error(`Could not start "${connector.command}": ${error.message}`))
+      child.once("error", (error: NodeJS.ErrnoException) =>
+        reject(
+          new Error(
+            error.code === "ENOENT"
+              ? `Could not start "${connector.command}": not installed (not found on PATH)`
+              : `Could not start "${connector.command}": ${error.message}`
+          )
+        )
       )
       child.once("exit", (code, signal) =>
         reject(new Error(`${connector.name} exited (${signal ?? `code ${code}`})`))
@@ -406,7 +399,6 @@ export class AgentSession {
 
       session = new AgentSession(connector, cwd, connection, kill)
       session.sessionId = response.sessionId
-      session.canList = Boolean(init.agentCapabilities?.sessionCapabilities?.list)
       session.canLoad = Boolean(init.agentCapabilities?.loadSession)
       if (response.modes) {
         session.legacy.agents = response.modes.availableModes.map((m) =>
@@ -559,29 +551,6 @@ export class AgentSession {
       sessionId: this.sessionId,
     })
     return true
-  }
-
-  /** All saved sessions of the agent, in every folder; empty if it cannot list them. */
-  async listSessions(): Promise<SavedSession[]> {
-    if (!this.canList) return []
-    const sessions: SavedSession[] = []
-    let cursor: string | null | undefined
-    for (let page = 0; page < MAX_LIST_PAGES; page++) {
-      const response = await this.connection.agent.request(acp.methods.agent.session.list, {
-        cursor,
-      })
-      for (const s of response.sessions) {
-        sessions.push({
-          id: s.sessionId,
-          cwd: s.cwd,
-          title: s.title ?? null,
-          updatedAt: s.updatedAt ?? null,
-        })
-      }
-      cursor = response.nextCursor
-      if (!cursor) break
-    }
-    return sessions
   }
 
   close() {

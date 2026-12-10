@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net"
 import path from "node:path"
 import { WebSocketServer } from "ws"
 import { handleAgentSocket } from "./agent-socket.js"
-import { SessionFolders } from "./session-folders.js"
+import { SessionStore } from "./session-store.js"
 import { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
 import { DirectoryError, listDirectories } from "./dirs.js"
 
@@ -33,8 +33,8 @@ export interface ServerOptions {
   connectors?: Connector[]
   /** Working directory agents are started in. Defaults to $INIT_CWD, then process.cwd(). */
   cwd?: string
-  /** Where the folders of moved sessions are kept. Defaults to ~/.my-code/session-folders.json. */
-  sessionFoldersFile?: string
+  /** Where the sessions started in MyCode are kept. Defaults to ~/.my-code/sessions.json. */
+  sessionsFile?: string
 }
 
 export interface RunningServer {
@@ -173,9 +173,9 @@ export async function startServer(
       ),
   })
 
-  const sessionFolders = new SessionFolders(options.sessionFoldersFile)
+  const sessionStore = new SessionStore(options.sessionsFile)
   wss.on("connection", (socket) => {
-    handleAgentSocket(socket, { connectors, cwd, sessionFolders })
+    handleAgentSocket(socket, { connectors, cwd, sessionStore })
   })
 
   await new Promise<void>((resolve, reject) => {

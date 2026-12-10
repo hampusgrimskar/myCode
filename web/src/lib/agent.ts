@@ -51,14 +51,15 @@ export function describeOption(option: ConfigOption) {
   return isMainOption(option) ? value : `${option.name}: ${value}`
 }
 
-/** A saved session of the agent (for the sidebar). */
+/** A session started in MyCode, of any connector (for the sidebar). */
 export interface SavedSession {
+  connectorId: string
   id: string
   /** The folder it opens in. */
   cwd: string
   title: string | null
-  /** ISO 8601 time of the last change. */
-  updatedAt: string | null
+  /** ISO 8601 time of the last turn. */
+  updatedAt: string
 }
 
 /** A tool call as the server reports it (server/src/tool-calls.ts). */
@@ -98,7 +99,8 @@ type ServerMessage =
   | ({ type: "permission_request" } & PermissionInfo)
   | { type: "permission_closed"; id: string }
   | { type: "turn_end"; stopReason: string }
-  | { type: "error"; message: string }
+  /** connectorId: that connector could not start. */
+  | { type: "error"; message: string; connectorId?: string }
 
 export type ChatEntry =
   /**
@@ -125,6 +127,16 @@ export type Status = "connecting" | "connected" | "offline" | "no token"
  * (folderNote in server/src/agent-socket.ts); hidden when the history is replayed.
  */
 const FOLDER_NOTE = /^<my-code-context>[\s\S]*?<\/my-code-context>\s*/
+
+/** The connector chosen last, for the next conversation. */
+const CONNECTOR_KEY = "my-code.connector"
+
+function withoutKey<T>(record: Record<string, T>, key: string) {
+  if (!(key in record)) return record
+  const copy = { ...record }
+  delete copy[key]
+  return copy
+}
 
 /** Sets the answer of an unanswered permission request, wherever it is shown. */
 function setPermissionAnswer(
@@ -169,6 +181,10 @@ export function useAgent() {
   const hasSessionRef = useRef(false)
   /** Waiting for the server to start a session or apply a change. */
   const [pending, setPending] = useState(false)
+  /** A saved session is being opened: its history follows (the conversation is not new). */
+  const [opening, setOpening] = useState(false)
+  /** Why a connector could not start, by connector id; cleared when it starts. */
+  const [startErrors, setStartErrors] = useState<Record<string, string>>({})
   /** The agent's working directory, as reported by the server. */
   const [cwd, setCwdState] = useState<string | null>(null)
   /** Git branch of the working directory (short hash when detached); null outside a repo. */
@@ -176,7 +192,7 @@ export function useAgent() {
   /** Local branches of the repository, to switch to. */
   const [gitBranches, setGitBranches] = useState<string[]>([])
   const [entries, setEntries] = useState<ChatEntry[]>([])
-  /** The agent's saved sessions in all folders; empty if it cannot list them. */
+  /** The sessions started in MyCode, of all connectors, newest first. */
   const [sessions, setSessions] = useState<SavedSession[]>([])
   const [running, setRunning] = useState(false)
   /** Stop was clicked; waiting for the agent to end the turn. */
@@ -189,12 +205,19 @@ export function useAgent() {
     return true
   }
 
-  /** Selects a connector and starts its session, so its agents and models are known. */
-  const selectConnector = useCallback((id: string) => {
+  /** Makes the connector the selected one (and the one the next conversation starts with). */
+  const chooseConnector = (id: string) => {
     connectorIdRef.current = id
     hasSessionRef.current = false
     setConnectorId(id)
     setSession(null)
+    localStorage.setItem(CONNECTOR_KEY, id)
+    setStartErrors((prev) => withoutKey(prev, id))
+  }
+
+  /** Selects a connector and starts its session, so its models and settings are known. */
+  const selectConnector = useCallback((id: string) => {
+    chooseConnector(id)
     if (post({ type: "start", connectorId: id })) setPending(true)
   }, [])
 
@@ -214,7 +237,11 @@ export function useAgent() {
         case "hello":
           setConnectors(message.connectors)
           setCwdState(message.cwd)
-          if (message.connectors[0]) selectConnector(message.connectors[0].id)
+          {
+            const last = localStorage.getItem(CONNECTOR_KEY)
+            const first = message.connectors.find((c) => c.id === last) ?? message.connectors[0]
+            if (first) selectConnector(first.id)
+          }
           break
         case "session": {
           // Ignore a late reply for a connector that is no longer selected.
@@ -223,6 +250,8 @@ export function useAgent() {
           hasSessionRef.current = true
           setSession({ connectorId, sessionId, options })
           setPending(false)
+          setOpening(false)
+          setStartErrors((prev) => withoutKey(prev, connectorId))
           break
         }
         case "git":
@@ -236,6 +265,7 @@ export function useAgent() {
           // A new or opened session follows; an opened one replays its history first.
           setSession(null)
           setPending(true)
+          setOpening(message.sessionId !== null)
           setEntries([])
           break
         case "cwd":
@@ -303,12 +333,19 @@ export function useAgent() {
             setEntries((prev) => [...prev, { role: "notice", text: "Stopped." }])
           }
           break
-        case "error":
-          setEntries((prev) => [...prev, { role: "error", text: message.message }])
+        case "error": {
+          const { connectorId, message: text } = message
+          if (connectorId) setStartErrors((prev) => ({ ...prev, [connectorId]: text }))
+          // An agent that could not start: in an empty conversation its card shows why.
+          setEntries((prev) =>
+            connectorId && prev.length === 0 ? prev : [...prev, { role: "error", text }]
+          )
           setRunning(false)
           setStopping(false)
           setPending(false)
+          setOpening(false)
           break
+        }
       }
     }
     return () => socket.close()
@@ -370,11 +407,10 @@ export function useAgent() {
     if (connectorIdRef.current) post({ type: "new_session", connectorId: connectorIdRef.current })
   }, [])
 
-  /** Opens a saved session; the server replays its history. */
-  const openSession = useCallback((sessionId: string) => {
-    if (connectorIdRef.current) {
-      post({ type: "open_session", connectorId: connectorIdRef.current, sessionId })
-    }
+  /** Opens a saved session with its own connector; the server replays its history. */
+  const openSession = useCallback((connectorId: string, sessionId: string) => {
+    if (connectorId !== connectorIdRef.current) chooseConnector(connectorId)
+    post({ type: "open_session", connectorId, sessionId })
   }, [])
 
   /** git switch in the working directory; the server answers with "git" (or "error"). */
@@ -394,6 +430,8 @@ export function useAgent() {
     selectConnector,
     session,
     pending,
+    opening,
+    startErrors,
     setOption,
     answerPermission,
     cwd,

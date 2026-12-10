@@ -9,12 +9,11 @@ import {
   InputGroupButton,
   InputGroupTextarea,
 } from "@/components/ui/input-group"
-import { isMainOption, type Choice, type ConfigOption } from "@/lib/agent"
+import { isMainOption, type ConfigOption } from "@/lib/agent"
 
 export interface Pickers {
-  connectors: Choice[]
-  connectorId: string | null
-  onConnectorChange: (id: string) => void
+  /** The conversation's agent (chosen in the empty conversation); null if there is none. */
+  connectorName: string | null
   /** The session's settings, one picker each, in the agent's order; null while it starts. */
   options: ConfigOption[] | null
   onOptionChange: (optionId: string, value: string) => void
@@ -34,7 +33,7 @@ interface PromptInputProps {
   onSubmit: (text: string) => boolean
 }
 
-/** Prompt box with the connector picker and the session's settings at the right, next to Send. */
+/** Prompt box with the session's settings at the right, next to Send. */
 export function PromptInput({
   pickers,
   disabled,
@@ -47,7 +46,7 @@ export function PromptInput({
   const canSend =
     !disabled &&
     !running &&
-    pickers.connectorId !== null &&
+    pickers.connectorName !== null &&
     text.trim().length > 0
 
   const submit = (event?: FormEvent) => {
@@ -65,15 +64,14 @@ export function PromptInput({
       submit(event)
   }
 
-  const { options, locked } = pickers
-  const connectorName = pickers.connectors.find((c) => c.id === pickers.connectorId)?.name
+  const { options, locked, connectorName } = pickers
 
   return (
     <form onSubmit={submit}>
       <InputGroup>
         <InputGroupTextarea
           aria-label="Prompt"
-          placeholder="Ask the agent…"
+          placeholder={`Ask ${connectorName ?? "the agent"}…`}
           value={text}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}
@@ -82,14 +80,6 @@ export function PromptInput({
         />
         {/* Wraps onto a second line when the box is too narrow for all pickers. */}
         <InputGroupAddon align="block-end" className="flex-wrap justify-end gap-2">
-          <ChoiceSelect
-            label="Connector"
-            choices={pickers.connectors}
-            value={pickers.connectorId}
-            placeholder="No connectors"
-            readOnly={locked || pickers.connectors.length === 0}
-            onChange={pickers.onConnectorChange}
-          />
           {/* Model and effort here; the agent's other settings behind the cogwheel. */}
           {options?.filter(isMainOption).map((option) => (
             <ChoiceSelect
