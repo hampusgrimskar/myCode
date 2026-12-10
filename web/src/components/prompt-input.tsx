@@ -1,79 +1,15 @@
-import {
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react"
+import { useState, type FormEvent, type KeyboardEvent } from "react"
 import { ArrowUpIcon, BrainIcon, SquareIcon } from "lucide-react"
 
+import { ChoiceSelect } from "@/components/choice-select"
+import { SessionSettings } from "@/components/session-settings"
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupTextarea,
 } from "@/components/ui/input-group"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import { showsValueOnly, type Choice, type ConfigOption } from "@/lib/agent"
-
-interface ChoiceSelectProps {
-  label: string
-  choices: Choice[]
-  value: string | null
-  placeholder: string
-  /** Read-only rather than disabled: InputGroup dims itself when any child is disabled. */
-  readOnly: boolean
-  onChange: (id: string) => void
-  /** Shown before the value, e.g. to tell "high" (effort) apart from a model name. */
-  icon?: ReactNode
-  /** Text before the value, e.g. "Fast mode:" for a value ("Off") that needs its name. */
-  prefix?: string
-}
-
-function ChoiceSelect({
-  label,
-  choices,
-  value,
-  placeholder,
-  readOnly,
-  onChange,
-  icon,
-  prefix,
-}: ChoiceSelectProps) {
-  return (
-    <Select
-      items={choices.map((c) => ({ value: c.id, label: c.name }))}
-      value={value}
-      onValueChange={(next) => {
-        if (typeof next === "string" && next !== value) onChange(next)
-      }}
-      readOnly={readOnly}
-    >
-      <SelectTrigger
-        size="sm"
-        aria-label={label}
-        title={label}
-        className="max-w-48 data-readonly:opacity-50"
-      >
-        {icon}
-        {prefix && <span className="text-muted-foreground">{prefix}</span>}
-        <SelectValue placeholder={placeholder} />
-      </SelectTrigger>
-      <SelectContent className="max-h-80 w-auto max-w-80">
-        {choices.map((c) => (
-          <SelectItem key={c.id} value={c.id} title={c.description}>
-            {c.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
-}
+import { isMainOption, type Choice, type ConfigOption } from "@/lib/agent"
 
 export interface Pickers {
   connectors: Choice[]
@@ -130,6 +66,7 @@ export function PromptInput({
   }
 
   const { options, locked } = pickers
+  const connectorName = pickers.connectors.find((c) => c.id === pickers.connectorId)?.name
 
   return (
     <form onSubmit={submit}>
@@ -153,7 +90,8 @@ export function PromptInput({
             readOnly={locked || pickers.connectors.length === 0}
             onChange={pickers.onConnectorChange}
           />
-          {options?.map((option) => (
+          {/* Model and effort here; the agent's other settings behind the cogwheel. */}
+          {options?.filter(isMainOption).map((option) => (
             <ChoiceSelect
               key={option.id}
               label={option.name}
@@ -167,9 +105,14 @@ export function PromptInput({
                   <BrainIcon className="text-muted-foreground" />
                 ) : undefined
               }
-              prefix={showsValueOnly(option) ? undefined : `${option.name}:`}
             />
           ))}
+          <SessionSettings
+            title={`${connectorName ?? "Agent"} settings`}
+            options={options?.filter((o) => !isMainOption(o)) ?? []}
+            locked={locked}
+            onOptionChange={pickers.onOptionChange}
+          />
           {/* aria-disabled, not disabled: InputGroup dims itself when any child is disabled. */}
           {running ? (
             <InputGroupButton

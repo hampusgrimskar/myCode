@@ -36,10 +36,11 @@ export interface SessionInfo {
 }
 
 /**
- * Whether a picker shows only the value: a model or effort level reads clearly on its own
- * (effort gets an icon); other values ("Auto", "Off") need the option's name in front.
+ * Model and effort: changed often, so in the prompt bar, and clear from the value alone. The
+ * agent's other settings (Mode, Fast mode, ...) are in the settings dialog and need their name
+ * in front of the value ("Auto", "Off").
  */
-export const showsValueOnly = (option: ConfigOption) =>
+export const isMainOption = (option: ConfigOption) =>
   option.category === "model" || option.category === "thought_level"
 
 /** "Opus 5.5", "High effort", "Mode: Auto"; null when nothing is selected. */
@@ -47,7 +48,7 @@ export function describeOption(option: ConfigOption) {
   const value = option.choices.find((c) => c.id === option.currentId)?.name
   if (!value) return null
   if (option.category === "thought_level") return `${value} effort`
-  return showsValueOnly(option) ? value : `${option.name}: ${value}`
+  return isMainOption(option) ? value : `${option.name}: ${value}`
 }
 
 /** A saved session of the agent (for the sidebar). */
