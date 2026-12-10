@@ -18,7 +18,8 @@ connector, agent, model and effort pickers in the prompt bar. Tool permission re
 answered inside the tool call entries that show each tool with its status and output, and a
 running reply can be stopped. Replies render as Markdown, with ```mermaid diagrams and ```html in a sandboxed frame. A left sidebar lists the agent's saved
 sessions of all folders (Kiro CLI V3); one can be opened with its history (in its folder), or a new
-one started. A folder change keeps the open session.
+one started. A folder change keeps the open session. The git branch of the folder is shown above the
+prompt box and can be switched there.
 
 | Area | State |
 |---|---|
@@ -36,40 +37,40 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Git branch above the prompt box** (left side) when the working directory is in a git
-   repo. Server reads it (e.g. `git rev-parse --abbrev-ref HEAD`, short hash when detached) and
-   sends it with `cwd`; refresh after each turn, since the agent may switch branches. Nothing
-   shown outside a repo.
-2. **Plans** from `session/update` `plan`.
-3. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
-4. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
+1. **Plans** from `session/update` `plan`.
+2. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
+3. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
    above the reply. Kiro sends it for some models (seen with `claude-opus-4.6` at max effort).
-5. **Claude Code and Codex connectors** via `@agentclientprotocol/claude-agent-acp` and
+4. **Claude Code and Codex connectors** via `@agentclientprotocol/claude-agent-acp` and
    `@agentclientprotocol/codex-acp` (verify the Codex package exists on npm first).
-6. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-7. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-8. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+5. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+6. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+7. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
    500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-9. **Electron install step.** The Electron binary did not download during `npm install` on the
+8. **Electron install step.** The Electron binary did not download during `npm install` on the
    first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
-10. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
-    launches get a minimal PATH), and optionally the native folder picker for the working directory.
-11. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+9. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
+   launches get a minimal PATH), and optionally the native folder picker for the working directory.
+10. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-12. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-13. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+11. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+12. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-14. **Background sessions**: keep a session running (and its permission prompts) while another
+13. **Background sessions**: keep a session running (and its permission prompts) while another
     is open; today switching is locked while a reply runs and only one agent process runs.
-15. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
-16. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+14. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
+15. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-17. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
+16. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
     no longer exists (opening them is an error).
-18. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+17. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
+18. **More integrated git features** (user; scope to decide together). Ideas: create a branch,
+    remote branches, search in the branch list, changed-file count / status next to the branch,
+    a diff view of the agent's changes, commit, pull/push. Keep using plain `git` via
+    `server/src/git.ts` and never force anything without asking.
 19. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
@@ -96,6 +97,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: The chat scrolls with the mouse anywhere right of the sidebar; its scroll area reaches the window's right edge, the conversation and prompt stay a centred column. Measured in the browser with real `kiro-cli`. PR #19.
 - 2026-12-10: A folder change keeps the open session (reopened there, folder remembered in `~/.my-code/session-folders.json`); the sidebar lists sessions of all folders grouped by folder; opening one switches to its folder. 52 tests; verified with real `kiro-cli`. PR #20.
 - 2026-12-10: After a folder change the first prompt tells the agent the new workspace root (hidden note, stripped from replays); Kiro then names the new folder. Verified with real `kiro-cli`. PR #21.
+- 2026-12-10: Git branch above the prompt box (short hash when detached, hidden outside a repo), updated after each turn and folder change; click it to `git switch` to a local branch (git's refusal shown). 58 tests; verified in the browser with real `kiro-cli`. PR #22.
 
 ## Decisions
 
