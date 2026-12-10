@@ -181,15 +181,8 @@ export function App() {
                   connectors: agent.connectors,
                   connectorId: agent.connector?.id ?? null,
                   onConnectorChange: agent.selectConnector,
-                  agents: session?.agents ?? null,
-                  agentId: session?.currentAgentId ?? null,
-                  onAgentChange: agent.setAgent,
-                  models: session?.models ?? null,
-                  modelId: session?.currentModelId ?? null,
-                  onModelChange: agent.setModel,
-                  efforts: session?.efforts ?? null,
-                  effortId: session?.currentEffortId ?? null,
-                  onEffortChange: agent.setEffort,
+                  options: session?.options ?? null,
+                  onOptionChange: agent.setOption,
                   locked: !connected || running || pending,
                 }}
                 disabled={!connected}

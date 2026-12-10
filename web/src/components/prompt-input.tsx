@@ -1,91 +1,23 @@
-import {
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react"
+import { useState, type FormEvent, type KeyboardEvent } from "react"
 import { ArrowUpIcon, BrainIcon, SquareIcon } from "lucide-react"
 
+import { ChoiceSelect } from "@/components/choice-select"
+import { SessionSettings } from "@/components/session-settings"
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupTextarea,
 } from "@/components/ui/input-group"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import type { Choice } from "@/lib/agent"
-
-interface ChoiceSelectProps {
-  label: string
-  choices: Choice[]
-  value: string | null
-  placeholder: string
-  /** Read-only rather than disabled: InputGroup dims itself when any child is disabled. */
-  readOnly: boolean
-  onChange: (id: string) => void
-  /** Shown before the value, e.g. to tell "high" (effort) apart from a model name. */
-  icon?: ReactNode
-}
-
-function ChoiceSelect({
-  label,
-  choices,
-  value,
-  placeholder,
-  readOnly,
-  onChange,
-  icon,
-}: ChoiceSelectProps) {
-  return (
-    <Select
-      items={choices.map((c) => ({ value: c.id, label: c.name }))}
-      value={value}
-      onValueChange={(next) => {
-        if (typeof next === "string" && next !== value) onChange(next)
-      }}
-      readOnly={readOnly}
-    >
-      <SelectTrigger
-        size="sm"
-        aria-label={label}
-        title={label}
-        className="max-w-48 data-readonly:opacity-50"
-      >
-        {icon}
-        <SelectValue placeholder={placeholder} />
-      </SelectTrigger>
-      <SelectContent className="max-h-80 w-auto max-w-80">
-        {choices.map((c) => (
-          <SelectItem key={c.id} value={c.id} title={c.description}>
-            {c.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
-}
+import { isMainOption, type Choice, type ConfigOption } from "@/lib/agent"
 
 export interface Pickers {
   connectors: Choice[]
   connectorId: string | null
   onConnectorChange: (id: string) => void
-  /** null while the session starts; an empty list hides that picker. */
-  agents: Choice[] | null
-  agentId: string | null
-  onAgentChange: (id: string) => void
-  models: Choice[] | null
-  modelId: string | null
-  onModelChange: (id: string) => void
-  /** Effort levels of the current model; empty = the model has no effort setting. */
-  efforts: Choice[] | null
-  effortId: string | null
-  onEffortChange: (id: string) => void
+  /** The session's settings, one picker each, in the agent's order; null while it starts. */
+  options: ConfigOption[] | null
+  onOptionChange: (optionId: string, value: string) => void
   /** Pickers cannot be changed (session starting, reply running, ...). */
   locked: boolean
 }
@@ -102,7 +34,7 @@ interface PromptInputProps {
   onSubmit: (text: string) => boolean
 }
 
-/** Prompt box with the connector, agent, model and effort pickers at the right, next to Send. */
+/** Prompt box with the connector picker and the session's settings at the right, next to Send. */
 export function PromptInput({
   pickers,
   disabled,
@@ -133,7 +65,8 @@ export function PromptInput({
       submit(event)
   }
 
-  const { agents, models, efforts, locked } = pickers
+  const { options, locked } = pickers
+  const connectorName = pickers.connectors.find((c) => c.id === pickers.connectorId)?.name
 
   return (
     <form onSubmit={submit}>
@@ -157,37 +90,29 @@ export function PromptInput({
             readOnly={locked || pickers.connectors.length === 0}
             onChange={pickers.onConnectorChange}
           />
-          {(agents === null || agents.length > 0) && (
+          {/* Model and effort here; the agent's other settings behind the cogwheel. */}
+          {options?.filter(isMainOption).map((option) => (
             <ChoiceSelect
-              label="Agent"
-              choices={agents ?? []}
-              value={pickers.agentId}
-              placeholder="Agent…"
-              readOnly={locked || agents === null}
-              onChange={pickers.onAgentChange}
-            />
-          )}
-          {(models === null || models.length > 0) && (
-            <ChoiceSelect
-              label="Model"
-              choices={models ?? []}
-              value={pickers.modelId}
-              placeholder="Model…"
-              readOnly={locked || models === null}
-              onChange={pickers.onModelChange}
-            />
-          )}
-          {efforts !== null && efforts.length > 0 && (
-            <ChoiceSelect
-              label="Effort"
-              choices={efforts}
-              value={pickers.effortId}
-              placeholder="default"
+              key={option.id}
+              label={option.name}
+              choices={option.choices}
+              value={option.currentId}
+              placeholder="Default"
               readOnly={locked}
-              onChange={pickers.onEffortChange}
-              icon={<BrainIcon className="text-muted-foreground" />}
+              onChange={(value) => pickers.onOptionChange(option.id, value)}
+              icon={
+                option.category === "thought_level" ? (
+                  <BrainIcon className="text-muted-foreground" />
+                ) : undefined
+              }
             />
-          )}
+          ))}
+          <SessionSettings
+            title={`${connectorName ?? "Agent"} settings`}
+            options={options?.filter((o) => !isMainOption(o)) ?? []}
+            locked={locked}
+            onOptionChange={pickers.onOptionChange}
+          />
           {/* aria-disabled, not disabled: InputGroup dims itself when any child is disabled. */}
           {running ? (
             <InputGroupButton

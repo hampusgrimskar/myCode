@@ -33,6 +33,7 @@ let nextSession = 1
 let agent = "default"
 let model = "big"
 let effort = "medium"
+let autopilot = "on"
 const EFFORTS = { big: ["low", "medium", "high"], small: [] }
 let cancelled = false // set by session/cancel for the running prompt
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -61,7 +62,7 @@ function configOptions() {
     select("mode", "mode", agent, ["default", "fast", "deep"]),
     select("model", "model", model, ["big", "small"]),
     ...(EFFORTS[model].length ? [select("effortLevel", "thought_level", effort, EFFORTS[model])] : []),
-    select("autopilot", null, "on", ["on", "off"]),
+    select("autopilot", null, autopilot, ["on", "off"]),
   ]
 }
 
@@ -170,6 +171,8 @@ const app = acp
       if (EFFORTS[model].length && !EFFORTS[model].includes(effort)) effort = "medium"
     } else if (configId === "effortLevel") {
       effort = value
+    } else if (configId === "autopilot") {
+      autopilot = value
     }
     await client.notify(acp.methods.client.session.update, {
       sessionId: params.sessionId,

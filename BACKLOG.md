@@ -14,7 +14,8 @@ things a browser cannot: starting agent processes, file access, streaming output
 ## Current state
 
 The UI can chat with Kiro CLI or Claude Code over ACP, in a working directory picked at the top, with
-connector, agent, model and effort pickers in the prompt bar. Tool permission requests are
+connector, model and effort pickers in the prompt bar and a cogwheel for the agent's other
+settings (its own labels, e.g. Claude Code's Mode, Fast mode and Agent) in a dialog. Tool permission requests are
 answered inside the tool call entries that show each tool with its status and output, and a
 running reply can be stopped. Replies render as Markdown, with ```mermaid diagrams and ```html in a sandboxed frame. A left sidebar lists the agent's saved
 sessions of all folders (Kiro CLI V3); one can be opened with its history (in its folder), or a new
@@ -23,11 +24,11 @@ prompt box and can be switched there.
 
 | Area | State |
 |---|---|
-| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: full-width header with sidebar toggle and the MyCode logo (`components/logo.tsx`, follows the theme) on the left and the working-directory picker (`components/directory-picker.tsx`) on the right; a sliding session sidebar (`components/session-sidebar.tsx`); a scroll area up to the window's right edge with a centred `max-w-3xl` column for the conversation with Markdown replies (`components/markdown.tsx`; Mermaid and sandboxed HTML blocks in `components/rich-blocks.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), prompt box with connector, agent, model and effort selects and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
-| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened from the agent's saved sessions with `session/list` + `session/load`): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected, and reports its agents, models and effort levels (standard ACP config options, e.g. Kiro CLI V3; or V2 modes / models / Kiro metadata); protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
+| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: full-width header with sidebar toggle and the MyCode logo (`components/logo.tsx`, follows the theme) on the left and the working-directory picker (`components/directory-picker.tsx`) on the right; a sliding session sidebar (`components/session-sidebar.tsx`); a scroll area up to the window's right edge with a centred `max-w-3xl` column for the conversation with Markdown replies (`components/markdown.tsx`; Mermaid and sandboxed HTML blocks in `components/rich-blocks.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), prompt box with the connector, model and effort selects (`components/choice-select.tsx`), a cogwheel that opens the other options in a dialog (`components/session-settings.tsx`; `isMainOption` / `describeOption` in `lib/agent.ts`) and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
+| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened from the agent's saved sessions with `session/list` + `session/load`): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected, and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 59 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 60 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -47,10 +48,8 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    above the reply. Kiro sends it for some models (seen with `claude-opus-4.6` at max effort).
 5. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-6. **Claude Code: show "Agent" as "Mode"** (or similar): for Claude Code the agent picker lists
-   permission modes (Manual, Accept edits, Plan, Auto, Bypass permissions), not agents.
-   Also: a connector error ("Could not start kiro-cli") stays in the conversation after switching
-   to another connector that works.
+6. **Connector errors stay on screen**: "Could not start kiro-cli" stays in the conversation after
+   switching to another connector that works.
 7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
 8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
 9. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
@@ -114,6 +113,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: Header: "Backend: connected" removed, working-directory picker moved to the top right (long paths cut off, no overlap with the title). Checked at 1400 / 600 / 400 px. PR #23.
 - 2026-12-10: MyCode logo (user's design): header logo and tab icon follow light/dark, Electron window/dock icon by OS theme, title "MyCode". Verified in the browser (both themes, favicon in both colour schemes); Electron icon not checked (Electron does not start on this Ubuntu 24.04 machine without sudo). PR #24.
 - 2026-12-10: Claude Code connector via `@agentclientprotocol/claude-agent-acp` 0.117.0 (pinned server dependency, bundles the Claude CLI); connectors can set `env`. 59 tests; verified in the browser with the real adapter: modes/models/effort pickers, saved sessions listed and reopened, shell tool call, write with permission ("Yes"), Stop then next prompt. PR #25.
+- 2026-12-10: Pickers from the agent's own config options: every `select` option, in the agent's order and with its labels; model and effort in the prompt bar, the rest (Mode, Fast mode, Claude Code's Agent for custom agents) behind a cogwheel in a dialog (user's choice; the cogwheel turns 90° on hover and back); a settings change shows at once and no longer locks the page; fix: picking a value in a dropdown or the dialog no longer moves focus to the Connector picker (input-group addon click handler); `/ws` `set_option` replaces `set_agent`/`set_model`/`set_effort`; values carried over by option id. Fix: a folder change while no session runs (connector failed) no longer locks the pickers. 60 tests; verified in the browser with real Claude Code (custom agent answered in character, mode kept across a folder change, light/dark; dialog checked on a production build, since a dev server started before new files were added did not generate their Tailwind classes). PR #26.
 
 ## Decisions
 
@@ -151,13 +151,18 @@ Record decisions here so they are not re-discussed. Include the reason.
   works the same in the browser and in Electron and returns absolute paths.
 - **Session starts when a connector is selected** (not on the first prompt), so agents, models and
   effort levels are known up front. `/ws` messages are handled one at a time, in order.
-- **Standard ACP config options first** (categories `mode`, `model`, `thought_level`, set with
-  `session/set_config_option`; Kiro CLI V3, the `kiro-cli acp` default since 3.x). **Otherwise
-  (Kiro CLI V2): agents = ACP modes, models = ACP `models` (unstable feature, `session/set_model`
-  called by name), effort = Kiro v2 extension** (`_kiro.dev/metadata` + `/effort` via
-  `_kiro.dev/commands/execute`). A picker is hidden when the connector/model offers no list.
-  Model ids are validated server-side because Kiro accepts unknown ids.
-- **Folder change keeps connector, agent, model and effort** in the new session.
+- **Settings come from the agent's config options** (user's choice): every `select` option, in
+  the agent's order, labelled with the agent's own name, changed with `session/set_config_option`.
+  **Model and effort (`thought_level`) in the prompt bar, all other options behind a cogwheel in a
+  dialog** (user's choice; also Kiro's agent picker). Elsewhere (message header, cogwheel tooltip)
+  non-model/effort values show as "Name: value" ("Mode: Auto"), because a bare "Auto" or "Off" was
+  unclear. Non-select options (e.g. boolean, needs a client capability) are not shown. **Kiro CLI
+  V2 fallback**: modes (`session/set_mode`), unstable `models` (`session/set_model`, by name) and
+  Kiro's effort extension (`_kiro.dev/metadata` + `/effort`) become the options "mode" (named
+  Agent), "model" and "effort". Values are checked server-side because Kiro accepts unknown ids.
+- **Folder change / new session keeps the option values** where the new session offers the same
+  option id and value; options without model/effort category first (an agent brings its own
+  model), then model, then effort.
 - **Agent switch that changes the model clears the effort levels** until Kiro reports them (it
   sends no metadata after `session/set_mode`), rather than showing the old model's levels.
 - **Permission answers bypass the in-order `/ws` queue**: the prompt that asked is still running,
@@ -210,3 +215,9 @@ Record decisions here so they are not re-discussed. Include the reason.
   Claude CLI it is tested with, ~290 MB in `node_modules`; `CLAUDE_CODE_EXECUTABLE` could point it
   at another one). It runs with `process.execPath` + `ELECTRON_RUN_AS_NODE=1`, so it needs no
   `node` on the PATH, also in Electron. The adapter needs Node >= 22.
+- **Option changes do not lock the UI**: the picker shows the new value at once; the server's
+  "session" answer (sent also after an error) brings the real state. Only session starts (connector,
+  folder, new/open session) lock the page, because they replace the session.
+- **`ui/input-group.tsx` addon click handler changed** (shadcn code): it ignores clicks bubbling
+  from portals (select popups, dialogs) and focuses the group's control, not the first `<input>`
+  (a Select's hidden input). Keep this when updating the component from shadcn.

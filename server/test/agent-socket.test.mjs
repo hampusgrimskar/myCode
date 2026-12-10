@@ -17,8 +17,11 @@ async function open(server) {
   const socket = new WebSocket(url, { origin: "http://localhost:5173" })
   const messages = []
   const waiters = []
+  const c = { lastSession: null }
   socket.on("message", (data) => {
-    messages.push(JSON.parse(data.toString()))
+    const message = JSON.parse(data.toString())
+    if (message.type === "session") c.lastSession = message
+    messages.push(message)
     for (const w of [...waiters]) if (w.check()) waiters.splice(waiters.indexOf(w), 1)
   })
   await new Promise((resolve, reject) => {
@@ -39,8 +42,21 @@ async function open(server) {
     })
   const prompt = (text, connectorId = "fake") =>
     socket.send(JSON.stringify({ type: "prompt", connectorId, text }))
-  return { socket, messages, until, prompt }
+  return Object.assign(c, { socket, messages, until, prompt })
 }
+
+const CATEGORIES = { agent: "mode", model: "model", effort: "thought_level" }
+/** The option of a "session" message for agents, models or effort (by ACP category). */
+const optionOf = (session, kind) => session.options.find((o) => o.category === CATEGORIES[kind])
+/** Its values; [] when the session does not offer it. */
+const list = (session, kind) => optionOf(session, kind)?.choices ?? []
+/** Its current value; null when the session does not offer it. */
+const cur = (session, kind) => optionOf(session, kind)?.currentId ?? null
+/** Sends set_option for the agent, model or effort option of the last "session" message. */
+const setOption = (c, kind, value) =>
+  c.socket.send(
+    JSON.stringify({ type: "set_option", optionId: optionOf(c.lastSession, kind).id, value })
+  )
 
 const textOf = (messages) =>
   messages.filter((m) => m.type === "agent_text").map((m) => m.text).join("")
@@ -290,27 +306,45 @@ describe("agent socket", () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "fake" })
     const session = await c.until((m) => m.type === "session")
+    // Kiro V2 style: modes, models and Kiro's effort metadata, shown as three options.
     assert.deepEqual(session, {
       type: "session",
       connectorId: "fake",
       sessionId: "s1",
-      agents: [
-        { id: "default", name: "Default", description: "The default agent" },
-        { id: "fast", name: "Fast" },
-        { id: "deep", name: "Deep" },
+      options: [
+        {
+          id: "mode",
+          name: "Agent",
+          category: "mode",
+          choices: [
+            { id: "default", name: "Default", description: "The default agent" },
+            { id: "fast", name: "Fast" },
+            { id: "deep", name: "Deep" },
+          ],
+          currentId: "default",
+        },
+        {
+          id: "model",
+          name: "Model",
+          category: "model",
+          choices: [
+            { id: "big", name: "Big model" },
+            { id: "small", name: "Small model", description: "Cheaper" },
+          ],
+          currentId: "big",
+        },
+        {
+          id: "effort",
+          name: "Effort",
+          category: "thought_level",
+          choices: [
+            { id: "low", name: "low" },
+            { id: "medium", name: "medium" },
+            { id: "high", name: "high" },
+          ],
+          currentId: "medium",
+        },
       ],
-      currentAgentId: "default",
-      models: [
-        { id: "big", name: "Big model" },
-        { id: "small", name: "Small model", description: "Cheaper" },
-      ],
-      currentModelId: "big",
-      efforts: [
-        { id: "low", name: "low" },
-        { id: "medium", name: "medium" },
-        { id: "high", name: "high" },
-      ],
-      currentEffortId: "medium",
     })
 
     // A prompt right after start reuses that session (no second process).
@@ -321,28 +355,28 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
-  test("set_model and set_agent change what the agent uses", async () => {
+  test("set_option changes the model and the agent", async () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "fake" })
     await c.until((m) => m.type === "session")
 
     c.messages.length = 0
-    send(c, { type: "set_model", modelId: "small" })
+    setOption(c, "model", "small")
     const afterModel = await c.until((m) => m.type === "session")
-    assert.equal(afterModel.currentModelId, "small")
+    assert.equal(cur(afterModel, "model"), "small")
     c.prompt("hi")
     await c.until((m) => m.type === "turn_end")
     assert.match(textOf(c.messages), /agent default, model small, effort none\)$/)
 
     c.messages.length = 0
-    send(c, { type: "set_model", modelId: "big" })
+    setOption(c, "model", "big")
     await c.until((m) => m.type === "session")
     c.messages.length = 0
     // Agent "fast" brings its own model; the UI is told about both changes.
-    send(c, { type: "set_agent", agentId: "fast" })
-    await c.until((m) => m.type === "session" && m.currentAgentId === "fast")
+    setOption(c, "agent", "fast")
+    await c.until((m) => m.type === "session" && cur(m, "agent") === "fast")
     const last = () => c.messages.filter((m) => m.type === "session").at(-1)
-    assert.equal(last().currentModelId, "small")
+    assert.equal(cur(last(), "model"), "small")
     c.prompt("hi")
     await c.until((m) => m.type === "turn_end")
     assert.match(textOf(c.messages), /agent fast, model small, effort none\)$/)
@@ -353,34 +387,35 @@ describe("agent socket", () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "fake" })
     await c.until((m) => m.type === "session")
-    send(c, { type: "set_model", modelId: "nope" })
-    await c.until((m) => m.type === "error" && /Unknown model "nope"/.test(m.message))
-    send(c, { type: "set_agent", agentId: "nope" })
-    await c.until((m) => m.type === "error" && /Unknown agent "nope"/.test(m.message))
+    setOption(c, "model", "nope")
+    await c.until((m) => m.type === "error" && /"nope" is not available for (M|m)odel/.test(m.message))
+    setOption(c, "agent", "nope")
+    await c.until((m) => m.type === "error" && /"nope" is not available for Agent/.test(m.message))
     c.prompt("hi")
     await c.until((m) => m.type === "turn_end")
     assert.match(textOf(c.messages), /session s1,/)
     c.socket.close()
   })
 
-  test("set_effort changes the effort; the levels follow the model", async () => {
+  test("set_option changes the effort; the levels follow the model", async () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "fake" })
     await c.until((m) => m.type === "session")
-    send(c, { type: "set_effort", effortId: "high" })
-    const high = await c.until((m) => m.type === "session" && m.currentEffortId === "high")
-    assert.equal(high.efforts.length, 3)
+    setOption(c, "effort", "high")
+    const high = await c.until((m) => m.type === "session" && cur(m, "effort") === "high")
+    assert.equal(list(high, "effort").length, 3)
     c.prompt("hi")
     await c.until((m) => m.type === "turn_end")
     assert.match(textOf(c.messages), /model big, effort high\)$/)
 
     // "small" has no effort levels: the list empties with the model change.
     c.messages.length = 0
-    send(c, { type: "set_model", modelId: "small" })
-    const small = await c.until((m) => m.type === "session" && m.currentModelId === "small")
-    assert.deepEqual([small.efforts, small.currentEffortId], [[], null])
-    send(c, { type: "set_effort", effortId: "high" })
-    await c.until((m) => m.type === "error" && /not available for this model/.test(m.message))
+    setOption(c, "model", "small")
+    const small = await c.until((m) => m.type === "session" && cur(m, "model") === "small")
+    assert.deepEqual([list(small, "effort"), cur(small, "effort")], [[], null])
+    // The UI has no effort picker then; a stale request is rejected.
+    send(c, { type: "set_option", optionId: "effort", value: "high" })
+    await c.until((m) => m.type === "error" && /Unknown setting "effort"/.test(m.message))
     c.socket.close()
   })
 
@@ -388,27 +423,31 @@ describe("agent socket", () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "fake" })
     await c.until((m) => m.type === "session")
-    send(c, { type: "set_model", modelId: "small" })
-    await c.until((m) => m.type === "session" && m.currentModelId === "small")
+    setOption(c, "model", "small")
+    await c.until((m) => m.type === "session" && cur(m, "model") === "small")
     c.messages.length = 0
-    send(c, { type: "set_agent", agentId: "deep" }) // brings model "big"
-    const switched = await c.until((m) => m.type === "session" && m.currentModelId === "big")
-    assert.deepEqual([switched.efforts, switched.currentEffortId], [[], null])
+    setOption(c, "agent", "deep") // brings model "big"
+    const switched = await c.until((m) => m.type === "session" && cur(m, "model") === "big")
+    assert.deepEqual([list(switched, "effort"), cur(switched, "effort")], [[], null])
 
     // The metadata that comes with the next prompt fills them in.
     c.prompt("hi")
-    const known = await c.until((m) => m.type === "session" && m.efforts.length === 3)
-    assert.equal(known.currentEffortId, "medium")
+    const known = await c.until((m) => m.type === "session" && list(m, "effort").length === 3)
+    assert.equal(cur(known, "effort"), "medium")
     await c.until((m) => m.type === "turn_end")
     c.socket.close()
   })
 
-  test("set_effort rejects unknown levels and keeps the session", async () => {
+  test("set_option rejects unknown values and keeps the session", async () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "fake" })
     await c.until((m) => m.type === "session")
-    send(c, { type: "set_effort", effortId: "ultra" })
+    c.messages.length = 0
+    setOption(c, "effort", "ultra")
     await c.until((m) => m.type === "error" && /"ultra" is not available/.test(m.message))
+    // The real state follows, so the UI (which already shows "ultra") goes back.
+    const after = await c.until((m) => m.type === "session")
+    assert.equal(cur(after, "effort"), "medium")
     c.prompt("hi")
     await c.until((m) => m.type === "turn_end")
     assert.match(textOf(c.messages), /session s1,.*effort medium\)$/)
@@ -460,20 +499,48 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
-  test("V3 config options: agents, models and effort come from configOptions", async () => {
+  test("V3 config options: every select option is reported", async () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "v3" })
     const session = await c.until((m) => m.type === "session")
     assert.deepEqual(
-      [session.agents.map((a) => a.id), session.currentAgentId],
+      [list(session, "agent").map((a) => a.id), cur(session, "agent")],
       [["default", "fast", "deep"], "default"]
     )
-    assert.deepEqual([session.models.map((m) => m.id), session.currentModelId], [["big", "small"], "big"])
+    assert.deepEqual([list(session, "model").map((m) => m.id), cur(session, "model")], [["big", "small"], "big"])
     assert.deepEqual(
-      [session.efforts.map((e) => e.id), session.currentEffortId],
+      [list(session, "effort").map((e) => e.id), cur(session, "effort")],
       [["low", "medium", "high"], "medium"]
     )
-    assert.equal(session.models[0].name, "BIG") // names from the options
+    assert.equal(list(session, "model")[0].name, "BIG") // names from the options
+    // Every select option, in the agent's order, labelled by the agent; also ones without a
+    // category (Kiro's autopilot, Claude Code's agent).
+    assert.deepEqual(
+      session.options.map((o) => [o.id, o.name, o.category]),
+      [
+        ["mode", "mode", "mode"],
+        ["model", "model", "model"],
+        ["effortLevel", "effortLevel", "thought_level"],
+        ["autopilot", "autopilot", null],
+      ]
+    )
+    c.socket.close()
+  })
+
+  test("V3 config options: an option without a category is changed and kept for a new session", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "v3" })
+    const first = await c.until((m) => m.type === "session")
+    const autopilot = (m) => m.options.find((o) => o.id === "autopilot")?.currentId
+    assert.equal(autopilot(first), "on")
+    send(c, { type: "set_option", optionId: "autopilot", value: "off" })
+    await c.until((m) => m.type === "session" && autopilot(m) === "off")
+    send(c, { type: "new_session", connectorId: "v3" })
+    await c.until(
+      (m) => m.type === "session" && m.sessionId !== first.sessionId && autopilot(m) === "off"
+    )
+    send(c, { type: "set_option", optionId: "autopilot", value: "on" })
+    await c.until((m) => m.type === "session" && autopilot(m) === "on")
     c.socket.close()
   })
 
@@ -483,22 +550,22 @@ describe("agent socket", () => {
     await c.until((m) => m.type === "session")
     const last = () => c.messages.filter((m) => m.type === "session").at(-1)
 
-    send(c, { type: "set_effort", effortId: "high" })
-    await c.until((m) => m.type === "session" && m.currentEffortId === "high")
-    send(c, { type: "set_model", modelId: "small" }) // no effort levels
-    await c.until((m) => m.type === "session" && m.currentModelId === "small")
-    assert.deepEqual([last().efforts, last().currentEffortId], [[], null])
+    setOption(c, "effort", "high")
+    await c.until((m) => m.type === "session" && cur(m, "effort") === "high")
+    setOption(c, "model", "small") // no effort levels
+    await c.until((m) => m.type === "session" && cur(m, "model") === "small")
+    assert.deepEqual([list(last(), "effort"), cur(last(), "effort")], [[], null])
 
-    send(c, { type: "set_agent", agentId: "deep" }) // brings model "big" back
-    await c.until((m) => m.type === "session" && m.currentAgentId === "deep" && m.currentModelId === "big")
-    assert.equal(last().efforts.length, 3)
+    setOption(c, "agent", "deep") // brings model "big" back
+    await c.until((m) => m.type === "session" && cur(m, "agent") === "deep" && cur(m, "model") === "big")
+    assert.equal(list(last(), "effort").length, 3)
 
     c.messages.length = 0
     c.prompt("hi", "v3")
     await c.until((m) => m.type === "turn_end")
     assert.match(textOf(c.messages), /agent deep, model big, effort high\)$/)
-    send(c, { type: "set_model", modelId: "nope" })
-    await c.until((m) => m.type === "error" && /Unknown model "nope"/.test(m.message))
+    setOption(c, "model", "nope")
+    await c.until((m) => m.type === "error" && /"nope" is not available for (M|m)odel/.test(m.message))
     c.socket.close()
   })
 
@@ -522,14 +589,14 @@ describe("agent socket", () => {
     assert.equal(here(list)[0].id, first.sessionId)
     assert.match(here(list)[0].updatedAt, /^\d{4}-\d\d-\d\dT/)
 
-    send(c, { type: "set_effort", effortId: "high" })
-    await c.until((m) => m.type === "session" && m.currentEffortId === "high")
+    setOption(c, "effort", "high")
+    await c.until((m) => m.type === "session" && cur(m, "effort") === "high")
     c.messages.length = 0
     send(c, { type: "new_session", connectorId: "v3" })
     assert.equal((await c.until((m) => m.type === "conversation")).sessionId, null)
     // New session, same effort.
     const second = await c.until(
-      (m) => m.type === "session" && m.sessionId !== first.sessionId && m.currentEffortId === "high"
+      (m) => m.type === "session" && m.sessionId !== first.sessionId && cur(m, "effort") === "high"
     )
     list = await c.until((m) => m.type === "sessions")
     assert.deepEqual(here(list).map((s) => s.id).sort(), [first.sessionId, second.sessionId].sort())
@@ -566,14 +633,14 @@ describe("agent socket", () => {
     c.prompt("in one", "v3")
     await c.until((m) => m.type === "turn_end")
     assert.doesNotMatch(textOf(c.messages), /my-code-context/) // not moved: no note
-    send(c, { type: "set_effort", effortId: "high" })
-    await c.until((m) => m.type === "session" && m.currentEffortId === "high")
+    setOption(c, "effort", "high")
+    await c.until((m) => m.type === "session" && cur(m, "effort") === "high")
 
     c.messages.length = 0
     send(c, { type: "set_cwd", path: two })
     assert.equal((await c.until((m) => m.type === "cwd")).path, two)
     // Same session (same effort), its history not sent again, no new conversation.
-    await c.until((m) => m.type === "session" && m.sessionId === sessionId && m.currentEffortId === "high")
+    await c.until((m) => m.type === "session" && m.sessionId === sessionId && cur(m, "effort") === "high")
     const list = await c.until((m) => m.type === "sessions")
     assert.equal(list.sessions.find((s) => s.id === sessionId)?.cwd, two)
     assert.deepEqual(
@@ -680,25 +747,18 @@ describe("agent socket", () => {
     await rm(repo, { recursive: true, force: true })
   })
 
-  test("set_agent before any session is an error", async () => {
+  test("set_option before any session is an error", async () => {
     const c = await open(server)
-    send(c, { type: "set_agent", agentId: "fast" })
+    send(c, { type: "set_option", optionId: "mode", value: "fast" })
     await c.until((m) => m.type === "error" && /pick a connector first/.test(m.message))
     c.socket.close()
   })
 
-  test("a connector without agents or models reports empty lists", async () => {
+  test("a connector without agents or models reports no options", async () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "plain" })
     const session = await c.until((m) => m.type === "session")
-    assert.deepEqual(
-      [session.agents, session.currentAgentId, session.models, session.currentModelId],
-      [[], null, [], null]
-    )
-    assert.deepEqual(
-      [session.efforts, session.currentEffortId],
-      [[], null]
-    )
+    assert.deepEqual(session.options, [])
     c.socket.close()
   })
 
@@ -706,21 +766,22 @@ describe("agent socket", () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "fake" })
     await c.until((m) => m.type === "session")
-    send(c, { type: "set_agent", agentId: "fast" }) // also switches the model to "small"
-    await c.until((m) => m.type === "session" && m.currentAgentId === "fast")
-    send(c, { type: "set_model", modelId: "big" })
-    await c.until((m) => m.type === "session" && m.currentModelId === "big")
-    send(c, { type: "set_effort", effortId: "high" })
-    await c.until((m) => m.type === "session" && m.currentEffortId === "high")
+    setOption(c, "agent", "fast") // also switches the model to "small"
+    await c.until((m) => m.type === "session" && cur(m, "agent") === "fast")
+    c.messages.length = 0 // the first "session" message also had model "big"
+    setOption(c, "model", "big")
+    await c.until((m) => m.type === "session" && cur(m, "model") === "big")
+    setOption(c, "effort", "high")
+    await c.until((m) => m.type === "session" && cur(m, "effort") === "high")
     c.messages.length = 0
     send(c, { type: "set_cwd", path: path.join(cwd, "b") })
     await c.until((m) => m.type === "cwd")
     const session = await c.until(
       (m) =>
         m.type === "session" &&
-        m.currentAgentId === "fast" &&
-        m.currentModelId === "big" &&
-        m.currentEffortId === "high"
+        cur(m, "agent") === "fast" &&
+        cur(m, "model") === "big" &&
+        cur(m, "effort") === "high"
     )
     assert.equal(session.connectorId, "fake")
     c.prompt("hi")
