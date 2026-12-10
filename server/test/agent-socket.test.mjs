@@ -71,6 +71,13 @@ describe("agent socket", () => {
           command: process.execPath,
           args: [fakeAgent, "--v3", `--store=${path.join(state, "sessions.json")}`],
         },
+        {
+          id: "env",
+          name: "Env",
+          command: process.execPath,
+          args: [fakeAgent],
+          env: { FAKE_AGENT_ENV: "from connector" },
+        },
       ],
     })
   })
@@ -89,7 +96,16 @@ describe("agent socket", () => {
       { id: "missing", name: "Missing" },
       { id: "plain", name: "Plain" },
       { id: "v3", name: "V3" },
+      { id: "env", name: "Env" },
     ])
+    c.socket.close()
+  })
+
+  test("a connector's env is added to the agent's environment", async () => {
+    const c = await open(server)
+    c.prompt("env", "env")
+    await c.until((m) => m.type === "turn_end")
+    assert.equal(textOf(c.messages), "FAKE_AGENT_ENV=from connector")
     c.socket.close()
   })
 

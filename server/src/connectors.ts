@@ -1,3 +1,6 @@
+import { createRequire } from "node:module"
+import path from "node:path"
+
 /**
  * A connector is an ACP agent we can start as a child process. Connectors differ only in the
  * command that is run; everything else is the same ACP client (see acp-session.ts).
@@ -9,10 +12,30 @@ export interface Connector {
   name: string
   command: string
   args: string[]
+  /** Extra environment variables for the process (added to the server's own). */
+  env?: Record<string, string>
 }
+
+// Claude Code has no ACP mode of its own: the official adapter (a dependency of this package)
+// runs it through the Claude Agent SDK, with the Claude CLI that the SDK installs. It is run
+// with the Node that runs this server; in Electron that binary is Electron itself, which
+// ELECTRON_RUN_AS_NODE turns into plain Node (ignored by Node).
+const claudeAgentAcp = path.join(
+  path.dirname(
+    createRequire(import.meta.url).resolve("@agentclientprotocol/claude-agent-acp/package.json")
+  ),
+  "dist/index.js"
+)
 
 export const DEFAULT_CONNECTORS: Connector[] = [
   { id: "kiro", name: "Kiro CLI", command: "kiro-cli", args: ["acp"] },
+  {
+    id: "claude",
+    name: "Claude Code",
+    command: process.execPath,
+    args: [claudeAgentAcp],
+    env: { ELECTRON_RUN_AS_NODE: "1" },
+  },
 ]
 
 /** What the UI is allowed to see about a connector (not the command line). */

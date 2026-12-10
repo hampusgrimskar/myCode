@@ -203,6 +203,10 @@ const app = acp
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } },
       })
 
+    if (text === "env") {
+      await say(`FAKE_AGENT_ENV=${process.env.FAKE_AGENT_ENV ?? "(unset)"}`)
+      return { stopReason: "end_turn" }
+    }
     if (text === "tools") {
       const update = (u) =>
         client.notify(acp.methods.client.session.update, { sessionId: params.sessionId, update: u })

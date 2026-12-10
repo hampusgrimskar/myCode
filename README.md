@@ -13,6 +13,13 @@ desktop/  Electron shell; starts the server in-process and opens the UI
 
 Node 24 (`nvm use 24`).
 
+Agents (pick one in the prompt bar):
+
+- **Kiro CLI**: `kiro-cli` on the PATH, logged in.
+- **Claude Code**: nothing to install; `npm install` brings the ACP adapter
+  (`@agentclientprotocol/claude-agent-acp`) and the Claude CLI it runs. It uses your Claude
+  Code login (`claude` → `/login`) or `ANTHROPIC_API_KEY`.
+
 ## Commands
 
 Run from the repo root:

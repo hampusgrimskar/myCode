@@ -13,7 +13,7 @@ things a browser cannot: starting agent processes, file access, streaming output
 
 ## Current state
 
-The UI can chat with Kiro CLI over ACP, in a working directory picked at the top, with
+The UI can chat with Kiro CLI or Claude Code over ACP, in a working directory picked at the top, with
 connector, agent, model and effort pickers in the prompt bar. Tool permission requests are
 answered inside the tool call entries that show each tool with its status and output, and a
 running reply can be stopped. Replies render as Markdown, with ```mermaid diagrams and ```html in a sandboxed frame. A left sidebar lists the agent's saved
@@ -24,10 +24,10 @@ prompt box and can be switched there.
 | Area | State |
 |---|---|
 | `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: full-width header with sidebar toggle and the MyCode logo (`components/logo.tsx`, follows the theme) on the left and the working-directory picker (`components/directory-picker.tsx`) on the right; a sliding session sidebar (`components/session-sidebar.tsx`); a scroll area up to the window's right edge with a centred `max-w-3xl` column for the conversation with Markdown replies (`components/markdown.tsx`; Mermaid and sandboxed HTML blocks in `components/rich-blocks.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), prompt box with connector, agent, model and effort selects and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
-| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened from the agent's saved sessions with `session/list` + `session/load`): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`, only `kiro-cli acp`) in the working directory as soon as it is selected, and reports its agents, models and effort levels (standard ACP config options, e.g. Kiro CLI V3; or V2 modes / models / Kiro metadata); protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
+| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened from the agent's saved sessions with `session/list` + `session/load`): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected, and reports its agents, models and effort levels (standard ACP config options, e.g. Kiro CLI V3; or V2 modes / models / Kiro metadata); protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 51 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 59 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -38,49 +38,53 @@ _Nothing in progress._
 Ordered by priority. Pick from the top unless the user says otherwise.
 
 1. **Installable web app (PWA) for Linux** instead of Electron there (user's idea; Electron does not
-   start on Ubuntu 24.04 without sudo, see 9). Manifest with the 192/512 icons and
+   start on Ubuntu 24.04 without sudo, see "Electron install step"). Manifest with the 192/512 icons and
    `display: standalone`, its own fixed port (3001 clashes with dev), optionally a systemd user
    service so the backend runs at login, "Install on Linux" in the README. Chrome/Chromium/Edge only.
 2. **Plans** from `session/update` `plan`.
 3. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
 4. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
    above the reply. Kiro sends it for some models (seen with `claude-opus-4.6` at max effort).
-5. **Claude Code and Codex connectors** via `@agentclientprotocol/claude-agent-acp` and
-   `@agentclientprotocol/codex-acp` (verify the Codex package exists on npm first).
-6. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-7. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-8. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+5. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+   first), like the Claude Code one.
+6. **Claude Code: show "Agent" as "Mode"** (or similar): for Claude Code the agent picker lists
+   permission modes (Manual, Accept edits, Plan, Auto, Bypass permissions), not agents.
+   Also: a connector error ("Could not start kiro-cli") stays in the conversation after switching
+   to another connector that works.
+7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+9. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
    500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-9. **Electron install step.** The Electron binary did not download during `npm install` on the
+10. **Electron install step.** The Electron binary did not download during `npm install` on the
    first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
    On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
    `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
    for `node_modules/electron/dist/electron`. Both need sudo.
-10. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
+11. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
    launches get a minimal PATH), and optionally the native folder picker for the working directory.
-11. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+12. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-12. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-13. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+13. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+14. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-14. **Background sessions**: keep a session running (and its permission prompts) while another
+15. **Background sessions**: keep a session running (and its permission prompts) while another
     is open; today switching is locked while a reply runs and only one agent process runs.
-15. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
-16. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+16. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
+17. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-17. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
+18. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
     no longer exists (opening them is an error).
-18. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+19. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
-19. **More integrated git features** (user; scope to decide together). Ideas: create a branch,
+20. **More integrated git features** (user; scope to decide together). Ideas: create a branch,
     remote branches, search in the branch list, changed-file count / status next to the branch,
     a diff view of the agent's changes, commit, pull/push. Keep using plain `git` via
     `server/src/git.ts` and never force anything without asking.
-20. **Show a lost connection**: since the "Backend: connected" text is gone, nothing shows when
+21. **Show a lost connection**: since the "Backend: connected" text is gone, nothing shows when
     the WebSocket closes; e.g. a small "Disconnected" note only then.
-21. Later: offer agents from the ACP Registry
+22. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -109,6 +113,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: Git branch above the prompt box (short hash when detached, hidden outside a repo), updated after each turn and folder change; click it to `git switch` to a local branch (git's refusal shown). 58 tests; verified in the browser with real `kiro-cli`. PR #22.
 - 2026-12-10: Header: "Backend: connected" removed, working-directory picker moved to the top right (long paths cut off, no overlap with the title). Checked at 1400 / 600 / 400 px. PR #23.
 - 2026-12-10: MyCode logo (user's design): header logo and tab icon follow light/dark, Electron window/dock icon by OS theme, title "MyCode". Verified in the browser (both themes, favicon in both colour schemes); Electron icon not checked (Electron does not start on this Ubuntu 24.04 machine without sudo). PR #24.
+- 2026-12-10: Claude Code connector via `@agentclientprotocol/claude-agent-acp` 0.117.0 (pinned server dependency, bundles the Claude CLI); connectors can set `env`. 59 tests; verified in the browser with the real adapter: modes/models/effort pickers, saved sessions listed and reopened, shell tool call, write with permission ("Yes"), Stop then next prompt. PR #25.
 
 ## Decisions
 
@@ -200,3 +205,8 @@ Record decisions here so they are not re-discussed. Include the reason.
   theme / `prefers-color-scheme`. Source files stay in `~/logos/mycode/final` (user's).
 - **Name "MyCode" in the UI** (title, header, window, README heading); package names, folders,
   `~/.my-code` and storage keys stay `my-code`.
+- **Claude Code through the official ACP adapter as a pinned npm dependency**, not `npx` (no
+  download at run time, fixed version) and not the user's own `claude` (the adapter bundles a
+  Claude CLI it is tested with, ~290 MB in `node_modules`; `CLAUDE_CODE_EXECUTABLE` could point it
+  at another one). It runs with `process.execPath` + `ELECTRON_RUN_AS_NODE=1`, so it needs no
+  `node` on the PATH, also in Electron. The adapter needs Node >= 22.
