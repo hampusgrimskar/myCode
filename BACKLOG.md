@@ -67,7 +67,10 @@ Ordered by priority. Pick from the top unless the user says otherwise.
     session only on the first prompt, or reuse the empty one.
 17. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
     no longer exists (opening them is an error).
-18. Later: offer agents from the ACP Registry
+18. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+    `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
+    `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
+19. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -92,6 +95,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: Render ```mermaid (lazy-loaded Mermaid 12.4.1, strict) and ```html (sandboxed iframe, no network) blocks in replies, with Show code. Verified with real `kiro-cli`: diagram light/dark, HTML script cannot reach the app, storage or backend. PR #18.
 - 2026-12-10: The chat scrolls with the mouse anywhere right of the sidebar; its scroll area reaches the window's right edge, the conversation and prompt stay a centred column. Measured in the browser with real `kiro-cli`. PR #19.
 - 2026-12-10: A folder change keeps the open session (reopened there, folder remembered in `~/.my-code/session-folders.json`); the sidebar lists sessions of all folders grouped by folder; opening one switches to its folder. 52 tests; verified with real `kiro-cli`. PR #20.
+- 2026-12-10: After a folder change the first prompt tells the agent the new workspace root (hidden note, stripped from replays); Kiro then names the new folder. Verified with real `kiro-cli`. PR #21.
 
 ## Decisions
 
@@ -164,6 +168,11 @@ Record decisions here so they are not re-discussed. Include the reason.
   time. Kiro's empty sessions (title "New Session") are hidden except the open one. **A folder
   change keeps the open session** (reopened there with `session/load`); since Kiro keeps the
   original folder, my-code remembers moved sessions in `~/.my-code/session-folders.json`.
+- **Moved sessions get a note, not a rewrite** (user's choice): Kiro keeps "The workspace root is:
+  <old>" in the saved session context and offers no way to change it (`session/fork` never
+  answers in 3.10.1; `/workspace` is not an ACP command). So the first prompt after a move starts
+  with a `<my-code-context>` note naming the new folder; the UI hides it in replays. Rewriting
+  Kiro's private files (`session.json` + `messages.jsonl`) was considered and left for later.
   The sidebar starts open from 1024 px and slides (200 ms, none with reduced motion).
 - **Clickable elements get the pointer cursor** (user's preference; Tailwind 4 defaults buttons to
   the arrow): one base rule in `index.css` for `button`, `[role=button|combobox|option]` and

@@ -97,6 +97,12 @@ export type ChatEntry =
 
 export type Status = "connecting" | "connected" | "offline" | "no token"
 
+/**
+ * The note the server puts before the first prompt after a session moved to another folder
+ * (folderNote in server/src/agent-socket.ts); hidden when the history is replayed.
+ */
+const FOLDER_NOTE = /^<my-code-context>[\s\S]*?<\/my-code-context>\s*/
+
 /** Sets the answer of an unanswered permission request, wherever it is shown. */
 function setPermissionAnswer(
   entries: ChatEntry[],
@@ -219,9 +225,11 @@ export function useAgent() {
           setEntries((prev) => {
             const last = prev.at(-1)
             if (last?.role === "user") {
-              return [...prev.slice(0, -1), { ...last, text: last.text + message.text }]
+              const text = (last.text + message.text).replace(FOLDER_NOTE, "")
+              return [...prev.slice(0, -1), { ...last, text }]
             }
-            return [...prev, { role: "user", text: message.text, target: "" }]
+            const text = message.text.replace(FOLDER_NOTE, "")
+            return [...prev, { role: "user", text, target: "" }]
           })
           break
         case "agent_text":

@@ -548,6 +548,7 @@ describe("agent socket", () => {
     const { sessionId } = await c.until((m) => m.type === "session")
     c.prompt("in one", "v3")
     await c.until((m) => m.type === "turn_end")
+    assert.doesNotMatch(textOf(c.messages), /my-code-context/) // not moved: no note
     send(c, { type: "set_effort", effortId: "high" })
     await c.until((m) => m.type === "session" && m.currentEffortId === "high")
 
@@ -564,7 +565,14 @@ describe("agent socket", () => {
     )
     c.prompt("in two", "v3")
     await c.until((m) => m.type === "turn_end")
-    assert.match(textOf(c.messages), new RegExp(`session ${sessionId}, cwd ${two},`))
+    // The first prompt after the move tells the agent the new folder; later ones do not.
+    const note = `<my-code-context>The working directory is now ${two}. Use it as the workspace root;`
+    assert.ok(textOf(c.messages).startsWith(`echo: ${note}`), textOf(c.messages))
+    assert.match(textOf(c.messages), new RegExp(`in two \\(session ${sessionId}, cwd ${two},`))
+    c.messages.length = 0
+    c.prompt("plain", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /^echo: plain \(/)
     c.socket.close()
 
     // A new connection (e.g. after a restart) lists it in two and opens it there.
@@ -576,12 +584,16 @@ describe("agent socket", () => {
     send(d, { type: "open_session", connectorId: "v3", sessionId })
     assert.equal((await d.until((m) => m.type === "cwd")).path, two)
     await d.until((m) => m.type === "session" && m.sessionId === sessionId)
+    // Replayed as sent, note included (the UI hides it).
     assert.deepEqual(
-      d.messages.filter((m) => m.type === "user_text").map((m) => m.text),
-      ["in one", "in two"]
+      d.messages.filter((m) => m.type === "user_text").map((m) => m.text.replace(/^<my-code-context>[\s\S]*?<\/my-code-context>\s*/, "")),
+      ["in one", "in two", "plain"]
     )
+    d.messages.length = 0
     d.prompt("again", "v3")
     await d.until((m) => m.type === "turn_end")
+    // Opened in the folder it was moved to: told again (its context still names the first one).
+    assert.ok(textOf(d.messages).startsWith(`echo: ${note}`), textOf(d.messages))
     assert.match(textOf(d.messages), new RegExp(`cwd ${two},`))
     assert.equal(d.messages.filter((m) => m.type === "error").length, 0)
     d.socket.close()
