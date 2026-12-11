@@ -24,7 +24,7 @@ picker then moves to the top right. A left sidebar lists the sessions started in
 MyCode, of all agents and folders, from `~/.my-code/sessions.json`, each with its agent's name; one
 can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. The git branch of the folder is shown above the
 prompt box and can be switched there, or a new one created; pull and push buttons with ahead/behind counts sit at the right end of that row. A Changes panel on the right lists the files that differ from
-the last commit, live while the agent works, with their diffs; a History tab next to it shows the commit graph (all branches or the current one, with labels) and the files and diffs of a commit, and a Stash tab the stashes (apply / pop / drop); the commit box has a Stash button. A file edit that asks permission shows
+the last commit, live while the agent works, with their diffs; a History tab next to it shows the commit graph (all branches or the current one, with labels) and the files and diffs of a commit, and a Stash tab the stashes (apply / pop / drop); the commit box has a Stash button. A bar at the right edge opens the Git panel or a Terminal (a real shell, always dark) in the same place. A file edit that asks permission shows
 its change in context above Allow/Deny. The Changes panel also has a commit box (tick files, message, Commit; "Write message" asks the agent in the chat).
 
 | Area | State |
@@ -33,7 +33,7 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 108 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 112 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -146,6 +146,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: Fetch button (manual), remote branches in the branch list (switching creates the tracking branch) and a search field: the branch picker is a combobox. 98 tests; verified in the browser with a bare remote. PR #39.
 - 2026-12-11: Stash: Stash button next to Commit (ticked files, new ones too), Stash tab with list, files and diffs, Apply / Pop / Drop (confirm); shared `commit-view.tsx` with History. 102 tests; verified in the browser. PR #40.
 - 2026-12-11: History as a graph: lanes and merges drawn per commit, branch / tag / HEAD labels, "All branches and tags" toggle. 108 tests; verified in the browser. PR #41.
+- 2026-12-11: Right bar with Git and Terminal buttons; the terminal runs the user's login shell in a PTY (`node-pty` 1.1.0, xterm.js 6.0.0), always dark, shell kept while Git is shown; `/term` WebSocket with the same protection as `/ws`; Vite proxy for `/term`. 112 tests; verified in the browser, also through Vite. PR #42.
 
 ## Decisions
 
@@ -288,3 +289,4 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **Panel commits are told to the agent** via a hidden `<my-code-context>` note in its next prompt, once, only for the session open at the commit.
 - **Pull / push icons are plain arrows (↓ behind, ↑ ahead, with the counts)**: the same as VS Code and JetBrains show. Tried and rejected by the user: Lucide arrow-with-dot, Codicons `repo-pull`/`repo-push` (arrows of different length and height look misaligned) and Octicons `repo-pull`/`repo-push` (arrows point in different directions).
 - **Fetch is manual** (user): only the fetch button and pull look at the remote; no background fetch, since it touches the network and can hang or fail on credentials. Remote branches shown are those from the last fetch.
+- **Terminal = real PTY via `node-pty`** (user: yes to the native module): full terminal behaviour (vim, `git rebase -i`, password prompts). It is N-API with prebuilds, so it loads in Electron without a rebuild. The shell is the user's `$SHELL` as a login shell; `/term` has the same local-origin + token protection as `/ws`, no extra folder restrictions (the app runs locally only).

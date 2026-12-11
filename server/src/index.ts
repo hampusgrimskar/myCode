@@ -11,6 +11,7 @@ import path from "node:path"
 import { WebSocketServer } from "ws"
 import { handleAgentSocket } from "./agent-socket.js"
 import { SessionStore } from "./session-store.js"
+import { handleTerminalSocket } from "./terminal.js"
 import { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
 import { DirectoryError, listDirectories } from "./dirs.js"
 
@@ -162,20 +163,35 @@ export async function startServer(
     sendJson(res, 404, { error: "Not found" })
   })
 
-  const wss = new WebSocketServer({
-    server,
-    path: "/ws",
-    verifyClient: ({ origin, req }: { origin: string | undefined; req: IncomingMessage }) =>
-      isLocalOrigin(origin) &&
-      tokenMatches(
-        expectedToken,
-        new URL(req.url ?? "/", "http://localhost").searchParams.get("token")
-      ),
+  // Two WebSocket endpoints on the one server: /ws (the agents) and /term (a shell). Both need a
+  // local origin and the token, checked before the upgrade.
+  const allowed = (req: IncomingMessage) =>
+    isLocalOrigin(req.headers.origin) &&
+    tokenMatches(expectedToken, new URL(req.url ?? "/", "http://localhost").searchParams.get("token"))
+  const wss = new WebSocketServer({ noServer: true })
+  const termWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 })
+  server.on("upgrade", (req, socket, head) => {
+    const { pathname } = new URL(req.url ?? "/", "http://localhost")
+    const target = pathname === "/ws" ? wss : pathname === "/term" ? termWss : null
+    if (!target) {
+      socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
+      socket.destroy()
+      return
+    }
+    if (!allowed(req)) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n")
+      socket.destroy()
+      return
+    }
+    target.handleUpgrade(req, socket, head, (client) => target.emit("connection", client, req))
   })
 
   const sessionStore = new SessionStore(options.sessionsFile)
   wss.on("connection", (socket) => {
     handleAgentSocket(socket, { connectors, cwd, sessionStore })
+  })
+  termWss.on("connection", (socket) => {
+    handleTerminalSocket(socket, { cwd })
   })
 
   await new Promise<void>((resolve, reject) => {
@@ -190,8 +206,9 @@ export async function startServer(
     url: `http://${host}:${actualPort}`,
     close: () =>
       new Promise((resolve) => {
-        for (const client of wss.clients) client.terminate()
+        for (const client of [...wss.clients, ...termWss.clients]) client.terminate()
         wss.close()
+        termWss.close()
         server.close(() => resolve())
       }),
   }
