@@ -91,13 +91,24 @@ export function App() {
   }, [entries, running])
 
   return (
-    <div className="flex h-svh flex-col gap-4 p-6 text-sm">
+    <div className="relative isolate flex h-svh flex-col gap-4 p-6 text-sm">
+      {/* The shade behind the sessions panel, the full height of the window (the logo and the
+          panel button sit on it). It is as wide as the panel plus the page padding on both sides
+          and slides out with it. */}
+      <div
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-y-0 left-0 -z-10 w-72 border-r border-sidebar-border bg-sidebar transition-transform duration-200 ease-out motion-reduce:transition-none",
+          !sidebarOpen && "-translate-x-full"
+        )}
+      />
       {/* The header spans the window; the conversation stays a readable column. */}
       <header className="flex items-center justify-between gap-4">
         <div className="flex shrink-0 items-center gap-2">
           <Button
             variant="ghost"
             size="icon-sm"
+            className="hover:bg-sidebar-accent"
             aria-label={sidebarOpen ? "Hide sessions" : "Show sessions"}
             aria-expanded={sidebarOpen}
             onClick={() => setSidebarOpen((open) => !open)}
