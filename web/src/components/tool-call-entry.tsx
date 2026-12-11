@@ -1,6 +1,7 @@
 import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react"
 
 import { PermissionButtons } from "@/components/permission-card"
+import { ProposalPreview } from "@/components/proposal-preview"
 import { Spinner } from "@/components/ui/spinner"
 import type { PermissionInfo, ToolCallInfo } from "@/lib/agent"
 import { ToolIcon } from "@/lib/tool-kinds"
@@ -156,8 +157,15 @@ export function ToolCallEntry({
         </div>
       )}
 
+      {/* What an edit would change, before the user answers. */}
+      {awaitingAnswer && permission.request.proposal && (
+        <div className="border-t px-3 py-2">
+          <ProposalPreview proposal={permission.request.proposal} />
+        </div>
+      )}
+
       {permission && (
-        <div className="px-3 pb-3">
+        <div className="px-3 pt-2 pb-3">
           <PermissionButtons
             request={permission.request}
             answer={permission.answer}

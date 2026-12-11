@@ -76,6 +76,24 @@ export interface ToolCallInfo {
   truncated: boolean
 }
 
+/** The change a file edit would make, as a diff against the file now (server/src/proposal.ts). */
+export interface ProposalInfo {
+  path: string
+  /** Relative to the working directory when the file is inside it. */
+  displayPath: string
+  /** The file does not exist yet. */
+  isNew: boolean
+  /** Unified diff from the first hunk on, with the whole file as context. */
+  text: string
+  partial: boolean
+  added: number
+  removed: number
+  /** Something to know, e.g. that the text to replace occurs more than once. */
+  note: string | null
+  /** Why no diff could be made. */
+  error: string | null
+}
+
 /** A tool call the agent wants to run (from the server's permission_request). */
 export interface PermissionInfo {
   id: string
@@ -83,6 +101,8 @@ export interface PermissionInfo {
   title: string
   kind: string | null
   command: string | null
+  /** For a file edit: the change it would make; shown while the agent waits for the answer. */
+  proposal: ProposalInfo | null
   options: Array<{ id: string; name: string; kind: string }>
 }
 
@@ -397,8 +417,8 @@ export function useAgent() {
           break
         }
         case "permission_request": {
-          const { id, toolCallId, title, kind, command, options } = message
-          const request = { id, toolCallId, title, kind, command, options }
+          const { id, toolCallId, title, kind, command, proposal, options } = message
+          const request = { id, toolCallId, title, kind, command, proposal, options }
           setEntries((prev) => {
             // Shown inside the tool call it is about; on its own if that is unknown.
             const index = prev.findIndex((e) => e.role === "tool" && e.call.id === toolCallId)

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { XIcon } from "lucide-react"
 
+import { DiffView, parseDiff } from "@/components/diff-view"
 import { Button } from "@/components/ui/button"
 import type { ChangedFile, ChangesInfo, FileDiffInfo } from "@/lib/agent"
 import { cn } from "@/lib/utils"
@@ -34,94 +35,6 @@ const STATUS: Record<
     label: "Conflict",
     className: "text-red-600 dark:text-red-400",
   },
-}
-
-interface DiffLine {
-  kind: "add" | "del" | "ctx" | "gap" | "note"
-  text: string
-  /** Line number in the new file (also for unchanged lines). */
-  no: number | null
-  /** The first line of a block of changes. */
-  start?: boolean
-}
-
-/** Parses the unified diff the server sends (from the first hunk on). */
-function parseDiff(text: string): DiffLine[] {
-  const lines: DiffLine[] = []
-  let no = 0
-  let hunks = 0
-  for (const line of text.split("\n")) {
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
-    if (hunk) {
-      no = Number(hunk[1])
-      // Several hunks: the file is shown in parts (a large file), with a gap between them.
-      if (hunks++ > 0) lines.push({ kind: "gap", text: "", no: null })
-    } else if (line.startsWith("+"))
-      lines.push({ kind: "add", text: line.slice(1), no: no++ })
-    else if (line.startsWith("-"))
-      lines.push({ kind: "del", text: line.slice(1), no: null })
-    else if (line.startsWith(" "))
-      lines.push({ kind: "ctx", text: line.slice(1), no: no++ })
-    else if (line.startsWith("\\"))
-      lines.push({ kind: "note", text: line.slice(2), no: null })
-  }
-  // Where each block of added or removed lines starts.
-  let inBlock = false
-  for (const line of lines) {
-    const changed = line.kind === "add" || line.kind === "del"
-    if (changed && !inBlock) line.start = true
-    inBlock = changed
-  }
-  return lines
-}
-
-const ROW: Record<DiffLine["kind"], string> = {
-  add: "bg-green-500/15",
-  del: "bg-red-500/15",
-  ctx: "",
-  gap: "bg-muted/60",
-  note: "text-muted-foreground italic",
-}
-const MARK: Record<DiffLine["kind"], string> = {
-  add: "+",
-  del: "−",
-  ctx: " ",
-  gap: "",
-  note: "",
-}
-
-function DiffView({ lines }: { lines: DiffLine[] }) {
-  return (
-    <div className="min-w-max py-1 font-mono text-xs leading-5">
-      {lines.map((line, index) => {
-        if (line.kind === "gap") {
-          return (
-            <div
-              key={index}
-              className={cn("px-3 text-center text-muted-foreground", ROW.gap)}
-            >
-              ⋯
-            </div>
-          )
-        }
-        return (
-          <div
-            key={index}
-            data-change={line.start ? "" : undefined}
-            className={cn("flex", ROW[line.kind])}
-          >
-            <span className="w-12 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">
-              {line.no ?? ""}
-            </span>
-            <span className="w-4 shrink-0 text-muted-foreground select-none">
-              {MARK[line.kind]}
-            </span>
-            <span className="pr-4 whitespace-pre">{line.text || " "}</span>
-          </div>
-        )
-      })}
-    </div>
-  )
 }
 
 function FileRow({

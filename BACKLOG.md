@@ -36,19 +36,42 @@ the last commit, live while the agent works, with their diffs.
 
 ## In progress
 
-_Nothing in progress._
+### Review before accepting: the change in the permission request (branch `feat/review-before-accept`)
+- Why (user): approve edits knowing the change in context, not a snippet. Checked what the
+  agents send before the user answers: Kiro V3's permission request has an empty diff
+  (`content: []`; the diff only comes after the answer) but the tool call before it has the
+  parameters (`path` + `oldStr`/`newStr`/`replace_all`, or `path` + `text`); Claude Code in
+  Manual mode sends only the changed lines as diff, plus `file_path` + `old_string`/`new_string`/
+  `replace_all` or `file_path` + `content`. In Claude's Auto (the default here) and Accept edits
+  modes it does not ask for edits at all.
+- Done so far: `server/src/proposal.ts` `proposeChange()`: applies those parameters to the file
+  as it is on disk and diffs the result (`gitDiffTexts` in `git.ts`, whole file as context) into a
+  `proposal` on the `permission_request` message (`displayPath`, `isNew`, `text`, +/- counts, a
+  `note` when the text occurs more than once, an `error` when it is not in the file, binary or
+  too large). Web: `components/diff-view.tsx` (moved out of the Changes panel, plus
+  `withContext`), `components/proposal-preview.tsx` (3 lines of context, "Show whole file"),
+  shown in the tool call entry above Allow/Deny while it waits. 10 new tests, `npm test` 77/77
+  (3 runs). Build, lint, typecheck clean.
+- Verified with real `kiro-cli` in a temp repo (browser): "Replace in File" showed "Change to
+  a.txt +1 −1" with lines 12-18 and "11 / 12 unchanged lines"; whole file = 31 rows scrolled to the
+  change; the file stayed unchanged until Allow, then the preview was gone and the edit was made;
+  "Write File" showed "New file notes.md +3 −0"; console 0 errors. Claude Code, checked over the
+  real `/ws` with its mode set to Manual: the permission request carried the proposal
+  (`displayPath` "a.txt" although Claude names the file `/private/tmp/...`, +1 −1, whole file),
+  and after "No" the file on disk was unchanged. Test sessions and Claude's test folder deleted.
+- Next step: commit and open a PR.
 
 ## Next up
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
 1. **More integrated git features, the rest** (user). The Changes panel (live changed files and
-   diffs) is done. Next, in this order: (a) **review before accepting**: show the proposed change in
-   context in the permission card of an edit (Kiro's edit request carries the whole new file;
-   verify), (b) commit (message field, all changes or ticked files), (c) new branch from the branch
-   picker, (d) pull/push, (e) remote branches and a search field in the branch list. Ideas: next /
-   previous change buttons and a side-by-side view in the diff. Keep using plain `git` via
-   `server/src/git.ts` and never force anything without asking.
+   diffs) and the preview of an edit in the permission request are done. Next, in this order: (a)
+   commit (message field, all changes or ticked files), (b) new branch from the branch picker,
+   (c) pull/push, (d) remote branches and a search field in the branch list. Ideas: next /
+   previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's
+   file tools (only replace and write are known), and `MultiEdit` of Claude Code. Keep using plain
+   `git` via `server/src/git.ts` and never force anything without asking.
 2. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
 3. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
    above the reply. Kiro sends it for some models (seen with `claude-opus-4.6` at max effort).

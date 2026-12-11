@@ -248,6 +248,33 @@ const app = acp
       return { stopReason: "end_turn" }
     }
 
+    // Like Kiro: a file edit whose permission request has no diff, only the tool's parameters
+    // (in the tool call before it).
+    if (text === "propose") {
+      const file = path.join(process.cwd(), "propose.txt")
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "e1",
+          title: "Replace in File",
+          kind: "edit",
+          status: "pending",
+          rawInput: { path: file, oldStr: "two", newStr: "TWO" },
+        },
+      })
+      const response = await client.request(acp.methods.client.session.requestPermission, {
+        sessionId: params.sessionId,
+        toolCall: { toolCallId: "e1", title: "Replace in File" },
+        options: [
+          { optionId: "allow_once", name: "Yes", kind: "allow_once" },
+          { optionId: "reject_once", name: "No", kind: "reject_once" },
+        ],
+      })
+      await say(`outcome: ${response.outcome.outcome === "selected" ? response.outcome.optionId : "cancelled"}`)
+      return { stopReason: "end_turn" }
+    }
+
     // Like an agent that writes a file and keeps working for a moment afterwards.
     if (text === "write") {
       const update = (u) =>
