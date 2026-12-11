@@ -769,6 +769,46 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
+  test("changes: live while a reply runs, and get_diff works at the same time", async () => {
+    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-live-")))
+    execFileSync("git", ["-C", repo, "init", "--quiet", "--initial-branch=main"])
+    execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "first"])
+    const c = await open(server)
+    // A folder that is not a repository: no files.
+    assert.equal((await c.until((m) => m.type === "changes")).files, null)
+    c.messages.length = 0
+    send(c, { type: "set_cwd", path: repo })
+    assert.deepEqual((await c.until((m) => m.type === "changes")).files, [])
+
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+    c.messages.length = 0
+    c.prompt("write")
+    // The agent writes a file and then works on for a second: the file is reported meanwhile.
+    const changes = await c.until((m) => m.type === "changes" && m.files?.length === 1)
+    assert.deepEqual(
+      [changes.files[0].path, changes.files[0].status, changes.files[0].added, changes.files[0].removed],
+      ["agent-written.txt", "?", 2, 0]
+    )
+    assert.equal(c.messages.some((m) => m.type === "turn_end"), false, "the reply is still running")
+    // The diff is available during the reply; a failure is an answer, not an error message.
+    send(c, { type: "get_diff", path: "agent-written.txt" })
+    const diff = await c.until((m) => m.type === "diff" && m.path === "agent-written.txt")
+    assert.match(diff.text, /^\+one$/m)
+    assert.equal(c.messages.some((m) => m.type === "turn_end"), false, "the reply is still running")
+    send(c, { type: "get_diff", path: "nope.txt" })
+    assert.match((await c.until((m) => m.type === "diff" && m.path === "nope.txt")).error, /No changes in nope.txt/)
+    await c.until((m) => m.type === "turn_end")
+    assert.equal(c.messages.filter((m) => m.type === "error").length, 0)
+
+    // Nothing is repeated when nothing changed; refresh_changes sends the state again.
+    c.messages.length = 0
+    send(c, { type: "refresh_changes" })
+    assert.equal((await c.until((m) => m.type === "changes")).files.length, 1)
+    c.socket.close()
+    await rm(repo, { recursive: true, force: true })
+  })
+
   test("set_option before any session is an error", async () => {
     const c = await open(server)
     send(c, { type: "set_option", optionId: "mode", value: "fast" })

@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process"
+import { readFile, stat } from "node:fs/promises"
+import path from "node:path"
 
 /** Give up on git after this long (e.g. a slow network file system). */
 const GIT_TIMEOUT_MS = 2000
@@ -46,4 +48,228 @@ export async function gitSwitch(cwd: string, branch: string) {
   if (!(await gitBranches(cwd)).includes(branch)) throw new GitError(`No local branch "${branch}"`)
   const { ok, output } = await run(cwd, ["switch", "--quiet", branch])
   if (!ok) throw new GitError(output || `Could not switch to "${branch}"`)
+}
+
+// --- Changed files (git status) and their diffs, for the Changes panel ----------------------
+
+/** git status and diff may take longer than a branch lookup in big repositories. */
+const STATUS_TIMEOUT_MS = 5000
+/** The panel lists at most this many files (the rest is reported as truncated). */
+const MAX_FILES = 300
+/** Largest diff read in full; bigger ones are shown with a few lines of context only. */
+const MAX_DIFF_BYTES = 6 * 1024 * 1024
+/** New (untracked) files up to this size get a line count. */
+const MAX_COUNT_BYTES = 1024 * 1024
+/** "Unlimited" context lines: the diff then shows the whole file with the changes marked. */
+const FULL_CONTEXT = 1_000_000
+
+interface RawResult {
+  ok: boolean
+  stdout: string
+  stderr: string
+  /** The output was larger than the buffer. */
+  overflow: boolean
+}
+
+/** Like run(), but with untrimmed output and the exit codes besides 0 that are not errors. */
+function runRaw(
+  cwd: string,
+  args: string[],
+  { okCodes = [0], maxBuffer = 16 * 1024 * 1024 }: { okCodes?: number[]; maxBuffer?: number } = {}
+) {
+  return new Promise<RawResult>((resolve) => {
+    execFile(
+      "git",
+      ["-C", cwd, ...args],
+      { timeout: STATUS_TIMEOUT_MS, maxBuffer, encoding: "utf8" },
+      (error, stdout, stderr) => {
+        const code = (error as { code?: unknown } | null)?.code
+        resolve({
+          ok: !error || (typeof code === "number" && okCodes.includes(code)),
+          stdout: stdout ?? "",
+          stderr: stderr ?? "",
+          overflow: code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+        })
+      }
+    )
+  })
+}
+
+/** M modified, A added, D deleted, ? new (untracked), U unmerged (conflict). */
+export type ChangeStatus = "M" | "A" | "D" | "?" | "U"
+
+export interface ChangedFile {
+  /** Relative to the repository root. */
+  path: string
+  status: ChangeStatus
+  /** Lines added and removed against HEAD; null for binary or very large new files. */
+  added: number | null
+  removed: number | null
+  /** Last modification time (ms), to tell when the agent changed a file again; null if deleted. */
+  mtime: number | null
+}
+
+export interface Changes {
+  files: ChangedFile[]
+  /** There were more changed files than are listed. */
+  truncated: boolean
+}
+
+interface RepoStatus extends Changes {
+  root: string
+  hasHead: boolean
+}
+
+function statusFromXY(xy: string): ChangeStatus {
+  if (xy.includes("D")) return "D"
+  if (xy.includes("A")) return "A"
+  return "M"
+}
+
+/** Parses `git status --porcelain=v2 -z --no-renames` (no rename entries, so no extra paths). */
+function parseStatus(output: string) {
+  const entries: Array<{ path: string; status: ChangeStatus }> = []
+  for (const token of output.split("\0")) {
+    if (!token) continue
+    if (token[0] === "?") entries.push({ path: token.slice(2), status: "?" })
+    else if (token[0] === "1" || token[0] === "u") {
+      // "1 XY sub mH mI mW hH hI path" / "u XY sub m1 m2 m3 mW h1 h2 h3 path"; the path may
+      // contain spaces, so it is everything after the fixed fields.
+      const fields = token.split(" ")
+      const file = fields.slice(token[0] === "1" ? 8 : 10).join(" ")
+      entries.push({ path: file, status: token[0] === "u" ? "U" : statusFromXY(fields[1] ?? "") })
+    }
+  }
+  return entries
+}
+
+async function countLines(file: string): Promise<number | null> {
+  try {
+    const info = await stat(file)
+    if (!info.isFile() || info.size > MAX_COUNT_BYTES) return null
+    const buffer = await readFile(file)
+    if (buffer.subarray(0, 8000).includes(0)) return null // binary
+    let lines = 0
+    for (const byte of buffer) if (byte === 10) lines++
+    if (buffer.length > 0 && buffer[buffer.length - 1] !== 10) lines++
+    return lines
+  } catch {
+    return null
+  }
+}
+
+async function repoStatus(cwd: string): Promise<RepoStatus | null> {
+  const top = await runRaw(cwd, ["rev-parse", "--show-toplevel"])
+  const root = top.ok ? top.stdout.trim() : ""
+  if (!root) return null
+  const hasHead = (await runRaw(root, ["rev-parse", "--verify", "--quiet", "HEAD"])).ok
+  // Paths of the porcelain formats are always relative to the repository root.
+  const status = await runRaw(root, [
+    "status",
+    "--porcelain=v2",
+    "-z",
+    "--untracked-files=all",
+    "--no-renames",
+  ])
+  if (!status.ok) return null
+  const all = parseStatus(status.stdout).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  const entries = all.slice(0, MAX_FILES)
+
+  // Line counts of tracked files; "-" (binary) becomes null. Without a first commit there is
+  // no HEAD to compare with: staged and unstaged changes are summed.
+  const counts = new Map<string, { added: number | null; removed: number | null }>()
+  const numstat = async (args: string[]) => {
+    const result = await runRaw(root, [...args, "--numstat", "-z", "--no-renames"])
+    for (const record of result.stdout.split("\0")) {
+      const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(record)
+      if (!match) continue
+      const number = (value: string) => (value === "-" ? null : Number(value))
+      const previous = counts.get(match[3])
+      const sum = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b)
+      const added = number(match[1])
+      const removed = number(match[2])
+      counts.set(
+        match[3],
+        previous
+          ? { added: sum(previous.added, added), removed: sum(previous.removed, removed) }
+          : { added, removed }
+      )
+    }
+  }
+  if (hasHead) await numstat(["diff", "HEAD"])
+  else {
+    await numstat(["diff", "--cached"])
+    await numstat(["diff"])
+  }
+
+  const files = await Promise.all(
+    entries.map(async (entry): Promise<ChangedFile> => {
+      const absolute = path.join(root, entry.path)
+      const count =
+        entry.status === "?"
+          ? { added: await countLines(absolute), removed: 0 }
+          : (counts.get(entry.path) ?? { added: 0, removed: 0 }) // e.g. only the mode changed
+      const mtime =
+        entry.status === "D"
+          ? null
+          : await stat(absolute).then(
+              (info) => Math.round(info.mtimeMs),
+              () => null
+            )
+      return { path: entry.path, status: entry.status, ...count, mtime }
+    })
+  )
+  return { root, hasHead, files, truncated: all.length > entries.length }
+}
+
+/**
+ * Everything that differs from the last commit in the repository `cwd` is in: staged, unstaged
+ * and new files. null outside a repository.
+ */
+export async function gitStatus(cwd: string): Promise<Changes | null> {
+  const status = await repoStatus(cwd)
+  return status && { files: status.files, truncated: status.truncated }
+}
+
+export interface FileDiff {
+  /** Unified diff from the first hunk on; empty for binary files and changes without lines. */
+  text: string
+  binary: boolean
+  /** Too large to show the whole file: only a few lines around each change. */
+  partial: boolean
+}
+
+/**
+ * The diff of one changed file against the last commit, with the whole file as context. Only
+ * files that are listed as changed are accepted (the path comes from the UI).
+ */
+export async function gitDiff(cwd: string, file: string): Promise<FileDiff> {
+  const repo = await repoStatus(cwd)
+  if (!repo) throw new GitError("Not a git repository")
+  const entry = repo.files.find((candidate) => candidate.path === file)
+  if (!entry) throw new GitError(`No changes in ${file}`)
+
+  const diff = (args: string[]) =>
+    runRaw(repo.root, ["diff", "--no-renames", ...args], { okCodes: [0, 1], maxBuffer: MAX_DIFF_BYTES })
+  const load = async (context: number): Promise<RawResult> => {
+    const unified = `--unified=${context}`
+    // New files are not known to git yet: compare with nothing (exit code 1 = differences).
+    if (entry.status === "?") return diff(["--no-index", unified, "--", "/dev/null", file])
+    if (repo.hasHead) return diff(["HEAD", unified, "--", file])
+    const staged = await diff(["--cached", unified, "--", file]) // no commit yet
+    return staged.ok && staged.stdout ? staged : diff([unified, "--", file])
+  }
+
+  let result = await load(FULL_CONTEXT)
+  let partial = false
+  if (result.overflow) {
+    result = await load(5)
+    partial = true
+  }
+  if (!result.ok) throw new GitError(result.stderr.trim() || `Could not diff ${file}`)
+  const start = result.stdout.indexOf("\n@@")
+  if (start < 0) {
+    return { text: "", binary: /^Binary files |^GIT binary patch/m.test(result.stdout), partial }
+  }
+  return { text: result.stdout.slice(start + 1), binary: false, partial }
 }

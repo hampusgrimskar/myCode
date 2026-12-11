@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, unlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { after, before, describe, test } from "node:test"
-import { gitBranch, gitBranches, gitSwitch } from "../dist/git.js"
+import { gitBranch, gitBranches, gitDiff, gitStatus, gitSwitch } from "../dist/git.js"
 
 const git = (cwd, ...args) =>
   execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()
@@ -59,5 +59,99 @@ describe("gitBranch", () => {
     await writeFile(path.join(repo, "f.txt"), "local change\n") // would be overwritten
     await assert.rejects(gitSwitch(repo, "other"), /local changes|overwritten/)
     assert.equal(await gitBranch(repo), "main")
+  })
+})
+
+describe("gitStatus and gitDiff", () => {
+  let dir
+  before(async () => {
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-changes-")))
+  })
+  after(() => rm(dir, { recursive: true, force: true }))
+
+  const byPath = (changes) => Object.fromEntries(changes.files.map((f) => [f.path, f]))
+  const lines = (n, mark) => Array.from({ length: n }, (_, i) => (i === 4 && mark ? mark : `line ${i + 1}`)).join("\n") + "\n"
+
+  test("null outside a repository", async () => {
+    assert.equal(await gitStatus(dir), null)
+    await assert.rejects(gitDiff(dir, "a.txt"), /Not a git repository/)
+  })
+
+  test("modified, added, deleted and new files with their line counts, from a subfolder too", async () => {
+    const repo = path.join(dir, "repo")
+    await mkdir(path.join(repo, "sub"), { recursive: true })
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    await writeFile(path.join(repo, "a.txt"), lines(10))
+    await writeFile(path.join(repo, "gone.txt"), "bye\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "--quiet", "-m", "first")
+    assert.deepEqual((await gitStatus(repo)).files, []) // clean
+
+    await writeFile(path.join(repo, "a.txt"), lines(10, "changed line")) // 1 line replaced
+    await writeFile(path.join(repo, "b.txt"), "x\ny\n")
+    git(repo, "add", "b.txt") // staged new file
+    await unlink(path.join(repo, "gone.txt"))
+    await mkdir(path.join(repo, "new dir"))
+    await writeFile(path.join(repo, "new dir", "with space.txt"), "1\n2\n3") // no final newline
+    await writeFile(path.join(repo, "bin.dat"), Buffer.from([1, 2, 0, 3]))
+
+    for (const cwd of [repo, path.join(repo, "sub")]) {
+      const changes = await gitStatus(cwd)
+      assert.equal(changes.truncated, false)
+      assert.deepEqual(changes.files.map((f) => f.path), ["a.txt", "b.txt", "bin.dat", "gone.txt", "new dir/with space.txt"])
+      const files = byPath(changes)
+      assert.deepEqual([files["a.txt"].status, files["a.txt"].added, files["a.txt"].removed], ["M", 1, 1])
+      assert.deepEqual([files["b.txt"].status, files["b.txt"].added, files["b.txt"].removed], ["A", 2, 0])
+      assert.deepEqual([files["gone.txt"].status, files["gone.txt"].added, files["gone.txt"].removed, files["gone.txt"].mtime], ["D", 0, 1, null])
+      assert.deepEqual([files["new dir/with space.txt"].status, files["new dir/with space.txt"].added], ["?", 3])
+      assert.deepEqual([files["bin.dat"].status, files["bin.dat"].added], ["?", null]) // binary
+      assert.ok(files["a.txt"].mtime > 0)
+    }
+  })
+
+  test("gitDiff shows the whole file as context, new and deleted files, and refuses other paths", async () => {
+    const repo = path.join(dir, "repo")
+    const modified = await gitDiff(repo, "a.txt")
+    assert.equal(modified.binary, false)
+    assert.equal(modified.partial, false)
+    assert.ok(modified.text.startsWith("@@ "), modified.text.slice(0, 40))
+    const body = modified.text.split("\n").filter((l) => l !== "")
+    assert.equal(body.length, 1 + 10 + 1) // hunk header, all 10 lines, the replaced one twice
+    assert.ok(body.includes("-line 5") && body.includes("+changed line") && body.includes(" line 10"))
+
+    const added = (await gitDiff(repo, "new dir/with space.txt")).text
+    assert.match(added, /\n\+3\n\\ No newline at end of file/)
+    assert.equal((added.match(/^\+\d$/gm) ?? []).length, 3)
+    assert.match((await gitDiff(repo, "gone.txt")).text, /^-bye$/m)
+    assert.match((await gitDiff(repo, "b.txt")).text, /^\+x$/m) // staged, new
+    assert.deepEqual(await gitDiff(repo, "bin.dat"), { text: "", binary: true, partial: false })
+
+    await assert.rejects(gitDiff(repo, "nope.txt"), /No changes in nope.txt/)
+    await assert.rejects(gitDiff(repo, "../outside.txt"), /No changes in/)
+    await assert.rejects(gitDiff(repo, "--output=x"), /No changes in/)
+  })
+
+  test("a repository without a first commit", async () => {
+    const repo = path.join(dir, "unborn")
+    await mkdir(repo)
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    await writeFile(path.join(repo, "s.txt"), "staged\n")
+    git(repo, "add", "s.txt")
+    await writeFile(path.join(repo, "u.txt"), "untracked\n")
+    const files = byPath(await gitStatus(repo))
+    assert.deepEqual([files["s.txt"].status, files["s.txt"].added], ["A", 1])
+    assert.deepEqual([files["u.txt"].status, files["u.txt"].added], ["?", 1])
+    assert.match((await gitDiff(repo, "s.txt")).text, /^\+staged$/m)
+    assert.match((await gitDiff(repo, "u.txt")).text, /^\+untracked$/m)
+  })
+
+  test("a long list is cut off", async () => {
+    const repo = path.join(dir, "many")
+    await mkdir(repo)
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    await Promise.all(Array.from({ length: 310 }, (_, i) => writeFile(path.join(repo, `f${i}.txt`), "x\n")))
+    const changes = await gitStatus(repo)
+    assert.equal(changes.files.length, 300)
+    assert.equal(changes.truncated, true)
   })
 })

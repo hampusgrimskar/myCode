@@ -1,19 +1,31 @@
 import { useEffect, useRef, useState } from "react"
-import { PanelLeftIcon } from "lucide-react"
+import { FileDiffIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
 import { BranchPicker } from "@/components/branch-picker"
+import { ChangesPanel } from "@/components/changes-panel"
 import { DirectoryPicker } from "@/components/directory-picker"
 import { Logo } from "@/components/logo"
 import { Markdown } from "@/components/markdown"
 import { PermissionCard } from "@/components/permission-card"
 import { PromptInput } from "@/components/prompt-input"
+import { ResizeHandle } from "@/components/resize-handle"
 import { SessionSidebar } from "@/components/session-sidebar"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
 import { ToolCallEntry } from "@/components/tool-call-entry"
 import { Button } from "@/components/ui/button"
 import { isWaitingForAnswer, useAgent, type ChatEntry } from "@/lib/agent"
 import { cn } from "@/lib/utils"
+
+/** Where the width of the Changes panel is remembered. */
+const CHANGES_WIDTH_KEY = "my-code.changesWidth"
+const CHANGES_MIN_WIDTH = 320
+/** The chat keeps at least this much room when the Changes panel is made wide. */
+const CHAT_MIN_WIDTH = 320
+/** Page padding on both sides plus the gap between the chat and the panel. */
+const PAGE_SPACING = 72
+/** The sessions panel (240 px) and the gap after it. */
+const SESSIONS_SPACE = 288
 
 interface EntryProps {
   entry: ChatEntry
@@ -77,6 +89,28 @@ export function App() {
   )
   // Open by default on wide windows only.
   const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia("(min-width: 1024px)").matches)
+  // The Changes panel opens by itself when the agent first changes files in a conversation (on
+  // wide windows); once the user opens or closes it, that stays for the conversation.
+  const [changesChoice, setChangesChoice] = useState<{ conversation: number; open: boolean } | null>(null)
+  const userChoice = changesChoice?.conversation === agent.conversation ? changesChoice.open : null
+  const wideWindow = window.matchMedia("(min-width: 1280px)").matches
+  const changesOpen = Boolean(agent.changes) && (userChoice ?? (agent.changesSeen && wideWindow))
+  const toggleChanges = () => {
+    if (!changesOpen) agent.refreshChanges()
+    setChangesChoice({ conversation: agent.conversation, open: !changesOpen })
+  }
+  // The width of the Changes panel: wide enough to read code (about 45% of the window the first
+  // time), then what the user dragged it to.
+  const [changesWidth, setChangesWidth] = useState(() => {
+    const saved = Number(localStorage.getItem(CHANGES_WIDTH_KEY))
+    return saved > 0 ? saved : Math.round(Math.min(960, Math.max(440, window.innerWidth * 0.45)))
+  })
+  const [resizingChanges, setResizingChanges] = useState(false)
+  const changesReserved = CHAT_MIN_WIDTH + PAGE_SPACING + (sidebarOpen ? SESSIONS_SPACE : 0)
+  const maxChangesWidth = () => Math.max(CHANGES_MIN_WIDTH, window.innerWidth - changesReserved)
+  const clampChangesWidth = (width: number) =>
+    Math.round(Math.min(maxChangesWidth(), Math.max(CHANGES_MIN_WIDTH, width)))
+  const saveChangesWidth = (width: number) => localStorage.setItem(CHANGES_WIDTH_KEY, String(width))
   // A running tool shows its own spinner, so no "Thinking…" below it.
   const last = entries.at(-1)
   const toolRunning =
@@ -155,9 +189,17 @@ export function App() {
             conversation scrolls anywhere right of the sidebar, with the scrollbar at the edge.
             Its content and the prompt stay a centred column (pr-6 keeps them where they were).
             min-w-0: may shrink below its widest line (code, paths) when the sidebar opens. */}
-        <div className="-mr-6 flex min-h-0 min-w-0 flex-1 flex-col gap-4">
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col gap-4 transition-[margin,padding] duration-200 ease-out motion-reduce:transition-none",
+            !changesOpen && "-mr-6",
+            // The shade of the sessions panel ends where the chat starts: leave a gap, like the one
+            // before the Changes panel.
+            sidebarOpen && "pl-6"
+          )}
+        >
           {status === "no token" && (
-            <p className="mx-auto w-full max-w-3xl pr-6 text-muted-foreground">
+            <p className={cn("mx-auto w-full max-w-3xl text-muted-foreground", !changesOpen && "pr-6")}>
               Open the link with <span className="font-mono">#token=</span> that the server prints
               on startup.
             </p>
@@ -170,7 +212,10 @@ export function App() {
               atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
             }}
             aria-label="Conversation"
-            className="min-h-0 flex-1 overflow-y-auto pr-6"
+            className={cn(
+              "min-h-0 flex-1 overflow-y-auto transition-[padding] duration-200 motion-reduce:transition-none",
+              !changesOpen && "pr-6"
+            )}
           >
             {/* A new, empty conversation: choose its agent (fixed from the first prompt on). */}
             {isNew && (
@@ -197,16 +242,36 @@ export function App() {
             </div>
           </main>
 
-          <div className="pr-6">
+          <div
+            className={cn(
+              "transition-[padding] duration-200 motion-reduce:transition-none",
+              !changesOpen && "pr-6"
+            )}
+          >
             <div className="mx-auto w-full max-w-3xl">
               {agent.gitBranch && (
-                <div className="flex min-w-0 pb-1">
+                <div className="flex min-w-0 items-center gap-1 pb-1">
                   <BranchPicker
                     branch={agent.gitBranch}
                     branches={agent.gitBranches}
                     disabled={!connected || running || pending}
                     onSwitch={agent.switchBranch}
                   />
+                  {agent.changes && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      aria-expanded={changesOpen}
+                      title="Show the files that differ from the last commit"
+                      onClick={toggleChanges}
+                      className="shrink-0 font-mono text-muted-foreground hover:text-foreground"
+                    >
+                      <FileDiffIcon />
+                      {agent.changes.files.length === 0
+                        ? "No changes"
+                        : `${agent.changes.files.length}${agent.changes.truncated ? "+" : ""} changed`}
+                    </Button>
+                  )}
                 </div>
               )}
               <PromptInput
@@ -223,6 +288,61 @@ export function App() {
                 onSubmit={agent.send}
               />
             </div>
+          </div>
+        </div>
+        {/* The changed files and their diffs; slides in from the right like the sessions panel
+            from the left. The gap before it is taken back while it is closed. */}
+        <div
+          inert={!changesOpen}
+          style={
+            {
+              "--changes-w": `min(${changesWidth}px, calc(100vw - ${changesReserved}px))`,
+            } as React.CSSProperties
+          }
+          className={cn(
+            "relative shrink-0 overflow-hidden",
+            !resizingChanges &&
+              "transition-[width,margin-left,opacity] duration-200 ease-out motion-reduce:transition-none",
+            changesOpen ? "w-[var(--changes-w)] opacity-100" : "-ml-6 w-0 opacity-0"
+          )}
+        >
+          {changesOpen && (
+            <ResizeHandle
+              label="Resize the changes panel"
+              value={Math.min(changesWidth, maxChangesWidth())}
+              min={CHANGES_MIN_WIDTH}
+              max={maxChangesWidth()}
+              onDragStart={() => setResizingChanges(true)}
+              // The panel ends 24 px (the page padding) from the right edge of the window.
+              onDrag={(x) => setChangesWidth(clampChangesWidth(window.innerWidth - 24 - x))}
+              onDragEnd={() => {
+                setResizingChanges(false)
+                saveChangesWidth(changesWidth)
+              }}
+              onStep={(delta) => {
+                const width = clampChangesWidth(Math.min(changesWidth, maxChangesWidth()) + delta)
+                setChangesWidth(width)
+                saveChangesWidth(width)
+              }}
+            />
+          )}
+          <div
+            className={cn(
+              "h-full w-[var(--changes-w)]",
+              !resizingChanges &&
+                "transition-transform duration-200 ease-out motion-reduce:transition-none",
+              !changesOpen && "translate-x-full"
+            )}
+          >
+            {agent.changes && (
+              <ChangesPanel
+                changes={agent.changes}
+                touched={agent.touched}
+                diff={agent.diff}
+                onRequestDiff={agent.requestDiff}
+                onClose={toggleChanges}
+              />
+            )}
           </div>
         </div>
       </div>

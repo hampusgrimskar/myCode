@@ -23,7 +23,8 @@ card) with the folder picker below it; the agent is fixed from the first prompt 
 picker then moves to the top right. A left sidebar lists the sessions started in
 MyCode, of all agents and folders, from `~/.my-code/sessions.json`, each with its agent's name; one
 can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. The git branch of the folder is shown above the
-prompt box and can be switched there.
+prompt box and can be switched there. A Changes panel on the right lists the files that differ from
+the last commit, live while the agent works, with their diffs.
 
 | Area | State |
 |---|---|
@@ -31,7 +32,7 @@ prompt box and can be switched there.
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 60 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 67 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -41,9 +42,12 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **More integrated git features** (user; scope to decide together). Ideas: create a branch,
-   remote branches, search in the branch list, changed-file count / status next to the branch,
-   a diff view of the agent's changes, commit, pull/push. Keep using plain `git` via
+1. **More integrated git features, the rest** (user). The Changes panel (live changed files and
+   diffs) is done. Next, in this order: (a) **review before accepting**: show the proposed change in
+   context in the permission card of an edit (Kiro's edit request carries the whole new file;
+   verify), (b) commit (message field, all changes or ticked files), (c) new branch from the branch
+   picker, (d) pull/push, (e) remote branches and a search field in the branch list. Ideas: next /
+   previous change buttons and a side-by-side view in the diff. Keep using plain `git` via
    `server/src/git.ts` and never force anything without asking.
 2. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
 3. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
@@ -128,6 +132,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: Pickers from the agent's own config options: every `select` option, in the agent's order and with its labels; model and effort in the prompt bar, the rest (Mode, Fast mode, Claude Code's Agent for custom agents) behind a cogwheel in a dialog (user's choice; the cogwheel turns 90° on hover and back); a settings change shows at once and no longer locks the page; fix: picking a value in a dropdown or the dialog no longer moves focus to the Connector picker (input-group addon click handler); `/ws` `set_option` replaces `set_agent`/`set_model`/`set_effort`; values carried over by option id. Fix: a folder change while no session runs (connector failed) no longer locks the pickers. 60 tests; verified in the browser with real Claude Code (custom agent answered in character, mode kept across a folder change, light/dark; dialog checked on a production build, since a dev server started before new files were added did not generate their Tailwind classes). PR #26.
 - 2026-12-11: Fix: a new conversation with Kiro skipped the agent cards (Kiro V3's own "Fetching your cloud config" tool call after `session/new` became a chat entry). Tool calls are forwarded only during a prompt or a replay; Kiro's `fetch_cloud_config` is also hidden in replays. 61 tests; verified with real `kiro-cli` and Claude Code. PR #28.
 - 2026-12-11: Theme toggle (one icon button, light/dark) at the bottom of the sessions panel, and the panel has its own shade (full window height, slides with the panel; light shade darkened so it shows). Verified in the browser in both themes. PR #30.
+- 2026-12-11: Changes panel: the files that differ from the last commit, live while the agent works (after each finished tool call, every 1.5 s during a reply), with the diff of the selected file (whole file as context, scrolled to the first change); "N changed" button next to the branch; opens by itself the first time the agent changes files in a conversation; resizable and remembered; 24 px gap between the sessions panel and the chat. 67 tests; verified with real `kiro-cli` (changes appeared mid-reply). PR #32.
 
 ## Decisions
 
@@ -252,3 +257,10 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **Priorities (user, 2026-12-11)**: what makes the product usable, in this order: more integrated
   git features, syntax highlighting, showing the model's reasoning, background sessions, subagents;
   then Plans and the rest of "Next up" in their old order.
+- **Changes panel = all uncommitted changes of the repo** (user's choice, including the user's own),
+  from `git status` against HEAD, refreshed after each finished tool call and every 1.5 s during a
+  reply; the diff shows the whole file as context. It opens by itself the first time the agent
+  changes files in a conversation (windows from 1280 px) and then stays as the user left it. Its
+  width is dragged and remembered (the first time about 45% of the window). `get_diff` and
+  `refresh_changes` bypass the message queue, and a failed diff is part of the answer, not an
+  `error` message (that one stops a running reply in the UI).
