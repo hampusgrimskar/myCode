@@ -24,7 +24,7 @@ picker then moves to the top right. A left sidebar lists the sessions started in
 MyCode, of all agents and folders, from `~/.my-code/sessions.json`, each with its agent's name; one
 can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. The git branch of the folder is shown above the
 prompt box and can be switched there. A Changes panel on the right lists the files that differ from
-the last commit, live while the agent works, with their diffs. A file edit that asks permission shows
+the last commit, live while the agent works, with their diffs; a History tab next to it lists the commits of the branch with their files and diffs. A file edit that asks permission shows
 its change in context above Allow/Deny. The Changes panel also has a commit box (tick files, message, Commit; "Write message" asks the agent in the chat).
 
 | Area | State |
@@ -33,14 +33,11 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 85 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 90 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
-### History tab (branch `feat/history-tab`)
-- Why (user): step (a) of the git work: the commits of the current branch, click one for its files and diffs.
-- Done so far: `git.ts` `gitLog` (latest 100, newest first), `gitCommitFiles`, `gitCommitDiff` (against the first parent, or the empty tree for the first commit; hash checked as hex + existing commit); `/ws` `get_log` / `get_commit` / `get_commit_diff` → `log` / `commit_files` / `commit_diff` (answers, errors inside them). Web: tab bar Changes | History in the panel (`history-tab.tsx`, `change-status.ts` shared), list read again when the branch or the changes change. 90 tests; typecheck, lint, build clean. Verified in the browser (temp repo: modify, delete, first commit; 0 console errors).
-- Next step: user commits; then PR, and a Done entry.
+_Nothing in progress._
 
 ## Next up
 
@@ -48,8 +45,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 1. **More integrated git features, the rest** (user). The Changes panel (live changed files and
    diffs), the preview of an edit in the permission request and the commit box are done. Next, in
-   this order: (a) a **History tab** next to Changes (the tab bar appears with it): the commits of
-   the current branch, click one for its files and diffs, (b) new branch from the branch picker,
+   this order: (a) ~~History tab~~ (done), (b) new branch from the branch picker,
    (c) pull/push (small buttons next to Commit), (d) remote branches and a search field in the
    branch list. Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
    are known), and `MultiEdit` of Claude Code. Keep using plain `git` via `server/src/git.ts` and
@@ -140,6 +136,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: Changes panel: the files that differ from the last commit, live while the agent works (after each finished tool call, every 1.5 s during a reply), with the diff of the selected file (whole file as context, scrolled to the first change); "N changed" button next to the branch; opens by itself the first time the agent changes files in a conversation; resizable and remembered; 24 px gap between the sessions panel and the chat. 67 tests; verified with real `kiro-cli` (changes appeared mid-reply). PR #32.
 - 2026-12-11: Review before accepting: a file edit that asks permission shows its change as a diff (3 lines of context, "Show whole file") above Allow/Deny, computed from the tool's parameters and the file on disk (Kiro V3 and Claude Code in Manual mode; nothing is written). 77 tests; verified with real `kiro-cli` in the browser and Claude Code over `/ws`. PR #33.
 - 2026-12-11: Commit box in the Changes panel: tick files (partial commits, new and deleted files, hooks run and their output is the error), message field, Commit; "Write message" asks the agent in the real session (one-line note in the chat, reply's ```commit block fills the box, box disabled meanwhile); the agent is told of panel commits in its next prompt. 85 tests; verified with real `kiro-cli` and Claude Code. PR #34.
+- 2026-12-11: History tab in the Changes panel (tabs Changes | History): latest 100 commits of the branch, click one for its files and diffs (first commit too). 90 tests; verified in the browser. PR #35.
 
 ## Decisions
 
