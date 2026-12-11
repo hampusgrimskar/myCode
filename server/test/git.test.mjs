@@ -10,6 +10,7 @@ import {
   gitCommit,
   gitCommitDiff,
   gitCommitFiles,
+  gitCreateBranch,
   gitDiff,
   gitLog,
   gitStatus,
@@ -307,5 +308,39 @@ describe("history", () => {
     assert.equal(log.commits.length, 100)
     assert.equal(log.truncated, true)
     assert.equal(log.commits[0].subject, "c100")
+  })
+})
+
+describe("gitCreateBranch", () => {
+  let dir
+  before(async () => {
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-newbranch-")))
+  })
+  after(() => rm(dir, { recursive: true, force: true }))
+
+  test("creates and switches, local changes come along; refuses bad and taken names", async () => {
+    const repo = path.join(dir, "repo")
+    await mkdir(repo)
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    await writeFile(path.join(repo, "f.txt"), "1\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "--quiet", "-m", "first")
+    await writeFile(path.join(repo, "f.txt"), "2\n")
+    assert.equal(await gitCreateBranch(repo, "  feat/x "), "feat/x")
+    assert.equal(await gitBranch(repo), "feat/x")
+    assert.equal(git(repo, "status", "--porcelain"), "M f.txt")
+    await assert.rejects(gitCreateBranch(repo, "feat/x"), /already exists/)
+    await assert.rejects(gitCreateBranch(repo, "bad name"), /not a valid branch name/)
+    await assert.rejects(gitCreateBranch(repo, "-x"), /not a valid branch name/)
+    await assert.rejects(gitCreateBranch(repo, "  "), /Write a branch name/)
+    assert.deepEqual((await gitBranches(repo)).sort(), ["feat/x", "main"])
+  })
+
+  test("before the first commit", async () => {
+    const repo = path.join(dir, "empty")
+    await mkdir(repo)
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    assert.equal(await gitCreateBranch(repo, "dev"), "dev")
+    assert.equal(await gitBranch(repo), "dev")
   })
 })

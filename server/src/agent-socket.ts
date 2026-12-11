@@ -9,6 +9,7 @@ import {
   gitCommit,
   gitCommitDiff,
   gitCommitFiles,
+  gitCreateBranch,
   gitDiff,
   gitLog,
   gitStatus,
@@ -29,6 +30,9 @@ import type { SessionStore } from "./session-store.js"
  *                                              otherwise a new one starts ("conversation")
  *   { type: "new_session", connectorId }       start a new conversation (keeps the option values)
  *   { type: "switch_branch", branch }          git switch to a local branch of the directory
+ *   { type: "create_branch", name }            create a branch at the current commit and switch to
+ *                                              it; the answer is "branch_result", then "git"
+ *                                              and "changes"
  *   { type: "get_diff", path }                 the diff of a changed file (handled at once, also
  *                                              while a reply runs)
  *   { type: "refresh_changes" }                send "changes" again (at once)
@@ -86,6 +90,8 @@ import type { SessionStore } from "./session-store.js"
  *                                              detached, null outside a repo) and its local
  *                                              branches; after hello, each directory change, each
  *                                              turn and switch_branch
+ *   { type: "branch_result", branch }          the branch was created; or { error } (invalid or
+ *                                              taken name, ...): an answer, not an "error" message
  *   { type: "user_text", text }                user message chunk (only in a replay)
  *   { type: "agent_text", text }               streamed reply chunk
  *   { type: "tool_call", id, title, kind, status, command, output, exitCode, diffs, truncated }
@@ -108,6 +114,7 @@ export type ClientMessage =
   | { type: "new_session"; connectorId: string }
   | { type: "open_session"; connectorId: string; sessionId: string }
   | { type: "switch_branch"; branch: string }
+  | { type: "create_branch"; name: string }
   | { type: "get_diff"; path: string }
   | { type: "refresh_changes" }
   | { type: "get_log" }
@@ -538,6 +545,19 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       } catch (error) {
         if (error instanceof GitError) throw new UserError(error.message)
         throw error
+      } finally {
+        await sendGit() // the current state either way
+        await sendChanges()
+      }
+    },
+
+    async create_branch({ name }) {
+      if (typeof name !== "string") throw new UserError("Expected { type: 'create_branch', name }")
+      try {
+        send({ type: "branch_result", branch: await gitCreateBranch(cwd, name) })
+      } catch (error) {
+        if (!(error instanceof GitError)) throw error
+        send({ type: "branch_result", error: error.message })
       } finally {
         await sendGit() // the current state either way
         await sendChanges()

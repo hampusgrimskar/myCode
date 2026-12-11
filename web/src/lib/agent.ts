@@ -167,6 +167,15 @@ export interface CommitDiffInfo extends FileDiffInfo {
   hash: string
 }
 
+/** Where creating a branch (from the branch picker) stands. */
+export interface BranchCreateInfo {
+  status: "idle" | "creating" | "done" | "error"
+  /** Why it failed (invalid or taken name, ...). */
+  error?: string
+  /** Branches created so far, to close the dialog after each. */
+  count: number
+}
+
 /** Where a commit from the Changes panel stands. */
 export interface CommitInfo {
   status: "idle" | "committing" | "done" | "error"
@@ -187,6 +196,7 @@ type ServerMessage =
   | { type: "cwd"; path: string }
   | { type: "git"; branch: string | null; branches: string[] }
   | { type: "changes"; files: ChangedFile[] | null; truncated: boolean }
+  | { type: "branch_result"; branch?: string; error?: string }
   | { type: "commit_result"; hash?: string; subject?: string; error?: string }
   | { type: "log"; commits?: CommitSummary[]; truncated?: boolean; error?: string }
   | { type: "commit_files"; hash: string; files?: ChangedFile[]; truncated?: boolean; error?: string }
@@ -308,6 +318,7 @@ export function useAgent() {
   const [commit, setCommit] = useState<CommitInfo>({ status: "idle", count: 0 })
   /** The diff of the file last asked for. */
   const [diff, setDiff] = useState<FileDiffInfo | null>(null)
+  const [branchCreate, setBranchCreate] = useState<BranchCreateInfo>({ status: "idle", count: 0 })
   /** The History tab: the commit list, the files of the commit last opened and its file diff. */
   const [log, setLog] = useState<LogInfo | null>(null)
   const [commitFilesInfo, setCommitFilesInfo] = useState<CommitFilesInfo | null>(null)
@@ -403,6 +414,13 @@ export function useAgent() {
           setChanges({ files, truncated })
           break
         }
+        case "branch_result":
+          setBranchCreate((prev) =>
+            message.error
+              ? { status: "error", error: message.error, count: prev.count }
+              : { status: "done", count: prev.count + 1 }
+          )
+          break
         case "commit_result":
           setCommit((prev) =>
             message.error
@@ -649,6 +667,16 @@ export function useAgent() {
     post({ type: "switch_branch", branch })
   }, [])
 
+  /** Creates a branch at the current commit and switches to it; the answer arrives as "branch_result". */
+  const createBranch = useCallback((name: string) => {
+    if (post({ type: "create_branch", name })) setBranchCreate((prev) => ({ status: "creating", count: prev.count }))
+  }, [])
+
+  /** Forgets the last branch error (the dialog was closed or edited). */
+  const clearBranchCreate = useCallback(() => {
+    setBranchCreate((prev) => (prev.status === "idle" ? prev : { status: "idle", count: prev.count }))
+  }, [])
+
   /** Asks the server to switch directory; the reply arrives as a "cwd" (or "error") message. */
   const setCwd = useCallback((path: string) => {
     post({ type: "set_cwd", path })
@@ -670,6 +698,9 @@ export function useAgent() {
     gitBranch,
     gitBranches,
     switchBranch,
+    branchCreate,
+    createBranch,
+    clearBranchCreate,
     changes,
     touched,
     diff,

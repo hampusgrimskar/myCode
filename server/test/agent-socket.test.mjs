@@ -768,6 +768,17 @@ describe("agent socket", () => {
     send(c, { type: "switch_branch", branch: "nope" })
     await c.until((m) => m.type === "error" && /No local branch "nope"/.test(m.message))
     assert.equal((await c.until((m) => m.type === "git")).branch, "main")
+
+    // Creating a branch: the answer is a branch_result (refusals included), then the new state.
+    c.messages.length = 0
+    send(c, { type: "create_branch", name: "feat/new" })
+    assert.equal((await c.until((m) => m.type === "branch_result")).branch, "feat/new")
+    assert.equal((await c.until((m) => m.type === "git")).branch, "feat/new")
+    c.messages.length = 0
+    send(c, { type: "create_branch", name: "feat/new" })
+    assert.match((await c.until((m) => m.type === "branch_result")).error, /already exists/)
+    send(c, { type: "create_branch", name: 5 })
+    await c.until((m) => m.type === "error" && /Expected/.test(m.message))
     c.socket.close()
     await rm(repo, { recursive: true, force: true })
   })
