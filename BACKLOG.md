@@ -37,7 +37,10 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### Fold unchanged lines in diffs (branch `feat/collapse-diffs`)
+- Why (user): the git panel showed the whole file; show some lines around each change and fold the rest, with a way to unfold.
+- Done so far: `DiffView` takes `context` (null = whole file) and folds the unchanged lines between changes into a row "⋯ N unchanged lines" (unfold icon); a click reveals 50 more lines (user; first asked for the whole block), next to the change they belong to: upwards for a fold at the top of the file, downwards for the others; what is left under 3 lines is shown too; folds under 3 lines are not made; a fold is known by its first line number in the new file, so what was revealed stays while the agent changes other parts; switching to the whole file and back folds everything again (user). Git panel (Changes, History, Stash): 10 lines of context (user), "Show whole file" / "Show changes only" above the diff when something is folded, remembered in localStorage (`my-code.diffWholeFile`); folded, a file opens at the top, whole, at its first change. The edit preview keeps 3 lines and gains the unfold. Syntax colours are still computed on the whole file, so folded parts do not break multi-line comments. `withContext` replaced. Verified in the browser with a 300-line file and two changes: folds of 79, 139 and 40 lines; the top one revealed 50 upwards, the middle one 50, 50 and then its last 39; whole file and back; 0 console errors.
+- Next step: user's go; then PR, and a Done entry.
 
 ## Next up
 

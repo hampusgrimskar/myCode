@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 
-import { DiffView, parseDiff, withContext } from "@/components/diff-view"
+import { DiffView, hidesLines, parseDiff } from "@/components/diff-view"
 import { Button } from "@/components/ui/button"
 import type { ProposalInfo } from "@/lib/agent"
 
@@ -17,11 +17,7 @@ export function ProposalPreview({ proposal }: { proposal: ProposalInfo }) {
     () => (proposal.error ? [] : parseDiff(proposal.text)),
     [proposal]
   )
-  const shown = useMemo(
-    () => (whole ? lines : withContext(lines, CONTEXT)),
-    [lines, whole]
-  )
-  const hidesLines = shown.some((line) => line.kind === "gap")
+  const folds = useMemo(() => hidesLines(lines, CONTEXT), [lines])
   const unchanged = !proposal.error && proposal.added + proposal.removed === 0
 
   // Showing the whole file starts at the first change, not at the top of a long file.
@@ -54,7 +50,7 @@ export function ProposalPreview({ proposal }: { proposal: ProposalInfo }) {
             </span>
           )}
         </span>
-        {(hidesLines || whole) && (
+        {(folds || whole) && (
           <Button
             variant="ghost"
             size="xs"
@@ -77,7 +73,11 @@ export function ProposalPreview({ proposal }: { proposal: ProposalInfo }) {
           ref={scroller}
           className="relative max-h-72 overflow-auto rounded border bg-background"
         >
-          <DiffView lines={shown} path={proposal.path} />
+          <DiffView
+            lines={lines}
+            path={proposal.path}
+            context={whole ? null : CONTEXT}
+          />
         </div>
       )}
       {proposal.note && (

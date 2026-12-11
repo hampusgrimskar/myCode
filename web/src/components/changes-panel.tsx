@@ -2,7 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { ArchiveIcon, SparklesIcon, XIcon } from "lucide-react"
 
 import { STATUS } from "@/components/change-status"
-import { DiffView, parseDiff } from "@/components/diff-view"
+import {
+  DIFF_CONTEXT,
+  DiffView,
+  WholeFileToggle,
+  hidesLines,
+  parseDiff,
+  useWholeFile,
+} from "@/components/diff-view"
 import { HistoryTab, type HistoryProps } from "@/components/history-tab"
 import { StashTab, type StashProps } from "@/components/stash-tab"
 import { Button } from "@/components/ui/button"
@@ -239,10 +246,12 @@ export function ChangesPanel({
   }, [path, signature, onRequestDiff])
 
   const shown = diff && diff.path === path ? diff : null
+  const [whole, setWhole] = useWholeFile()
   const lines = useMemo(
     () => (shown && !shown.error ? parseDiff(shown.text) : []),
     [shown]
   )
+  const folds = useMemo(() => hidesLines(lines, DIFF_CONTEXT), [lines])
 
   // The first change of a file comes into view when the file is opened (not on each update,
   // which would pull the view away from what is being read).
@@ -250,15 +259,17 @@ export function ChangesPanel({
   const scrolledFor = useRef<string | null>(null)
   useEffect(() => {
     const el = scroller.current
-    if (!el || !shown || shown.error || scrolledFor.current === shown.path)
-      return
-    scrolledFor.current = shown.path
-    const first = el.querySelector<HTMLElement>("[data-change]")
+    if (!el || !shown || shown.error) return
+    const key = `${shown.path}:${whole}`
+    if (scrolledFor.current === key) return
+    scrolledFor.current = key
+    // Folded, the first change is near the top already: start there, with the fold above it.
+    const first = whole ? el.querySelector<HTMLElement>("[data-change]") : null
     el.scrollTop = first
       ? Math.max(0, first.offsetTop - el.clientHeight / 3)
       : 0
     el.scrollLeft = 0
-  }, [shown, lines])
+  }, [shown, lines, whole])
 
   return (
     <section
@@ -363,6 +374,9 @@ export function ChangesPanel({
               {shown?.partial && (
                 <span className="shrink-0">Large file: parts only</span>
               )}
+              {!shown?.partial && (whole || folds) && (
+                <WholeFileToggle whole={whole} onChange={setWhole} />
+              )}
             </div>
             <div
               ref={scroller}
@@ -381,7 +395,11 @@ export function ChangesPanel({
                   No lines to show (for example, an empty file).
                 </p>
               ) : (
-                <DiffView lines={lines} path={path} />
+                <DiffView
+                  lines={lines}
+                  path={path}
+                  context={whole ? null : DIFF_CONTEXT}
+                />
               )}
             </div>
             <form
