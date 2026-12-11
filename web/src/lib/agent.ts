@@ -167,6 +167,21 @@ export interface CommitDiffInfo extends FileDiffInfo {
   hash: string
 }
 
+/** The branch's upstream and how far they have drifted apart (as of the last fetch). */
+export interface SyncInfo {
+  upstream: string | null
+  ahead: number
+  behind: number
+  hasRemote: boolean
+}
+
+/** Where a pull or push stands, and what git said. */
+export interface SyncResultInfo {
+  status: "idle" | "working" | "done" | "error"
+  action?: "pull" | "push"
+  text?: string
+}
+
 /** Where creating a branch (from the branch picker) stands. */
 export interface BranchCreateInfo {
   status: "idle" | "creating" | "done" | "error"
@@ -194,7 +209,8 @@ type ServerMessage =
   | { type: "sessions"; sessions: SavedSession[] }
   | { type: "conversation"; sessionId: string | null }
   | { type: "cwd"; path: string }
-  | { type: "git"; branch: string | null; branches: string[] }
+  | { type: "git"; branch: string | null; branches: string[]; sync?: SyncInfo | null }
+  | { type: "sync_result"; action: "pull" | "push"; message?: string; error?: string }
   | { type: "changes"; files: ChangedFile[] | null; truncated: boolean }
   | { type: "branch_result"; branch?: string; error?: string }
   | { type: "commit_result"; hash?: string; subject?: string; error?: string }
@@ -301,6 +317,8 @@ export function useAgent() {
   const [gitBranch, setGitBranch] = useState<string | null>(null)
   /** Local branches of the repository, to switch to. */
   const [gitBranches, setGitBranches] = useState<string[]>([])
+  const [gitSync, setGitSync] = useState<SyncInfo | null>(null)
+  const [syncResult, setSyncResult] = useState<SyncResultInfo>({ status: "idle" })
   const [entries, setEntries] = useState<ChatEntry[]>([])
   /** The sessions started in MyCode, of all connectors, newest first. */
   const [sessions, setSessions] = useState<SavedSession[]>([])
@@ -389,6 +407,14 @@ export function useAgent() {
         case "git":
           setGitBranch(message.branch)
           setGitBranches(message.branches)
+          setGitSync(message.sync ?? null)
+          break
+        case "sync_result":
+          setSyncResult(
+            message.error
+              ? { status: "error", action: message.action, text: message.error }
+              : { status: "done", action: message.action, text: message.message }
+          )
           break
         case "changes": {
           const { files, truncated } = message
@@ -667,6 +693,12 @@ export function useAgent() {
     post({ type: "switch_branch", branch })
   }, [])
 
+  /** git pull --ff-only / git push; the answer arrives as "sync_result". */
+  const sync = useCallback((action: "pull" | "push") => {
+    if (post({ type: action })) setSyncResult({ status: "working", action })
+  }, [])
+  const clearSync = useCallback(() => setSyncResult({ status: "idle" }), [])
+
   /** Creates a branch at the current commit and switches to it; the answer arrives as "branch_result". */
   const createBranch = useCallback((name: string) => {
     if (post({ type: "create_branch", name })) setBranchCreate((prev) => ({ status: "creating", count: prev.count }))
@@ -698,6 +730,10 @@ export function useAgent() {
     gitBranch,
     gitBranches,
     switchBranch,
+    gitSync,
+    syncResult,
+    sync,
+    clearSync,
     branchCreate,
     createBranch,
     clearBranchCreate,

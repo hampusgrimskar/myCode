@@ -779,6 +779,14 @@ describe("agent socket", () => {
     assert.match((await c.until((m) => m.type === "branch_result")).error, /already exists/)
     send(c, { type: "create_branch", name: 5 })
     await c.until((m) => m.type === "error" && /Expected/.test(m.message))
+
+    // No remote here: pull and push are refused as answers, and "git" carries the sync state.
+    c.messages.length = 0
+    send(c, { type: "push" })
+    assert.match((await c.until((m) => m.type === "sync_result")).error, /no remote/)
+    assert.deepEqual((await c.until((m) => m.type === "git")).sync, { upstream: null, ahead: 0, behind: 0, hasRemote: false })
+    send(c, { type: "pull" })
+    assert.match((await c.until((m) => m.type === "sync_result" && m.action === "pull")).error, /no upstream/)
     c.socket.close()
     await rm(repo, { recursive: true, force: true })
   })
