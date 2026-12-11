@@ -269,6 +269,7 @@ type ServerMessage =
   | { type: "diff"; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
   | { type: "user_text"; text: string }
   | { type: "agent_text"; text: string }
+  | { type: "agent_thought"; text: string }
   | ({ type: "tool_call" } & ToolCallInfo)
   | ({ type: "permission_request" } & PermissionInfo)
   | { type: "permission_closed"; id: string }
@@ -283,6 +284,11 @@ export type ChatEntry =
    */
   | { role: "user"; text: string; target: string }
   | { role: "agent"; text: string }
+  /**
+   * The model's reasoning. `started` / `updated`: when its first and last chunk came (ms), to
+   * say how long it thought; null when replayed from a saved session.
+   */
+  | { role: "thought"; text: string; started: number | null; updated: number | null }
   /** `answer`: name of the chosen option; "withdrawn" when the agent no longer waits. */
   | { role: "permission"; request: PermissionInfo; answer: string | null }
   /** A tool call; its permission request (if any) is shown inside it. */
@@ -612,6 +618,19 @@ export function useAgent() {
             return [...prev, { role: "agent", text: message.text }]
           })
           break
+        case "agent_thought": {
+          // Chunks of one stretch of reasoning are appended to the same entry. Timed only while
+          // a reply runs (a replay comes all at once).
+          const now = runningRef.current ? Date.now() : null
+          setEntries((prev) => {
+            const last = prev.at(-1)
+            if (last?.role === "thought") {
+              return [...prev.slice(0, -1), { ...last, text: last.text + message.text, updated: now }]
+            }
+            return [...prev, { role: "thought", text: message.text, started: now, updated: now }]
+          })
+          break
+        }
         case "tool_call": {
           const { id, title, kind, status, command, path, output, exitCode, diffs, truncated } =
             message

@@ -37,7 +37,10 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### Show the model's reasoning (branch `feat/reasoning`)
+- Why: "Next up" item 2.
+- Done so far: server forwards ACP `agent_thought_chunk` as `agent_thought` (also in replays). Web: a `thought` entry (chunks of one stretch joined), `thought-entry.tsx`: one line "Thinking…" (shimmer) while it is the newest entry of a running reply, then "Thought for N s" (first to last chunk), "Thought" in a replay (no times); a click shows the text (Markdown, muted, left border); the general "Thinking…" indicator is hidden while a thought is shown. Claude Code: the adapter leaves the reasoning out unless `CLAUDE_CODE_THINKING_DISPLAY=summarized` (recent models default to "omitted"), so the connector sets it (the user's own value wins); checked: with "omitted" no thought came, with "summarized" 277 chunks. Kiro sends it as it is (95 chunks with claude-sonnet-5.5, high effort). Easy questions get no reasoning (adaptive thinking), then nothing is shown. 113 tests (1 new, fake agent "think"); verified in the browser with real `kiro-cli`: "Thinking…" live, "Thought for 9 s" after, "Thought" in the reopened session; 0 console errors. Test sessions deleted.
+- Next step: user's go; then PR, and a Done entry.
 
 ## Next up
 

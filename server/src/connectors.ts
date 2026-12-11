@@ -34,7 +34,13 @@ export const DEFAULT_CONNECTORS: Connector[] = [
     name: "Claude Code",
     command: process.execPath,
     args: [claudeAgentAcp],
-    env: { ELECTRON_RUN_AS_NODE: "1" },
+    env: {
+      ELECTRON_RUN_AS_NODE: "1",
+      // Recent Claude models leave their reasoning out of the stream unless asked; with this the
+      // adapter sends a summary of it (agent_thought_chunk), shown folded above the reply.
+      // A value of the user's own environment wins.
+      CLAUDE_CODE_THINKING_DISPLAY: process.env.CLAUDE_CODE_THINKING_DISPLAY ?? "summarized",
+    },
   },
 ]
 

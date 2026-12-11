@@ -125,6 +125,23 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
+  test("the model's reasoning is forwarded as agent_thought, before the reply", async () => {
+    const c = await open(server)
+    c.prompt("think")
+    await c.until((m) => m.type === "turn_end")
+    const streamed = c.messages.filter((m) => m.type === "agent_thought" || m.type === "agent_text")
+    assert.deepEqual(
+      streamed.map((m) => [m.type, m.text]),
+      [
+        ["agent_thought", "Let me "],
+        ["agent_thought", "think about "],
+        ["agent_thought", "**this**."],
+        ["agent_text", "The answer."],
+      ]
+    )
+    c.socket.close()
+  })
+
   test("prompt streams the reply, then turn_end; the session is reused", async () => {
     const c = await open(server)
     c.prompt("hi")

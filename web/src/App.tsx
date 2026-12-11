@@ -15,6 +15,7 @@ import { RightBar, type RightPanel } from "@/components/right-bar"
 import { SessionSidebar } from "@/components/session-sidebar"
 import { TerminalPanel } from "@/components/terminal-panel"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
+import { ThoughtEntry } from "@/components/thought-entry"
 import { ToolCallEntry } from "@/components/tool-call-entry"
 import { Button } from "@/components/ui/button"
 import {
@@ -40,10 +41,12 @@ const SESSIONS_SPACE = 288
 
 interface EntryProps {
   entry: ChatEntry
+  /** The newest entry of a running reply (a thought is then still going on). */
+  active: boolean
   onAnswerPermission: (id: string, optionId: string | null) => void
 }
 
-function Entry({ entry, onAnswerPermission }: EntryProps) {
+function Entry({ entry, active, onAnswerPermission }: EntryProps) {
   switch (entry.role) {
     case "user":
       return (
@@ -54,6 +57,10 @@ function Entry({ entry, onAnswerPermission }: EntryProps) {
       )
     case "agent":
       return <Markdown text={entry.text} />
+    case "thought":
+      return (
+        <ThoughtEntry text={entry.text} started={entry.started} updated={entry.updated} active={active} />
+      )
     case "permission":
       return (
         <PermissionCard
@@ -289,10 +296,15 @@ export function App() {
             )}
             <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3">
               {entries.map((entry, index) => (
-                <Entry key={index} entry={entry} onAnswerPermission={agent.answerPermission} />
+                <Entry
+                  key={index}
+                  entry={entry}
+                  active={running && index === entries.length - 1}
+                  onAnswerPermission={agent.answerPermission}
+                />
               ))}
-              {/* No "Thinking…" while the agent waits for an answer or is already writing. */}
-              {running && !waitingForAnswer && !toolRunning && last?.role !== "agent" && (
+              {/* No "Thinking…" while the agent waits for an answer, thinks visibly or is already writing. */}
+              {running && !waitingForAnswer && !toolRunning && last?.role !== "agent" && last?.role !== "thought" && (
                 <ThinkingIndicator label={agent.stopping ? "Stopping…" : "Thinking…"} />
               )}
             </div>

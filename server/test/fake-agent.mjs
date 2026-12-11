@@ -5,7 +5,7 @@
 // "permission-withdraw" asks and withdraws the request after 100 ms. "slow" streams "chunk N "
 // every 50 ms for 2 s. `session/cancel` ends the running prompt with stopReason "cancelled".
 // "tools" runs a shell tool the way Kiro reports it (tool_call, streamed output, then completed
-// with rawOutput and exit status 1).
+// with rawOutput and exit status 1). "think" sends reasoning (agent_thought_chunk) before its reply.
 // Offers two agents (ACP modes) and two models; with --plain it offers neither.
 // Like Kiro, reports effort levels in `_kiro.dev/metadata` (model "big": low/medium/high,
 // "small": none) and sets them with `_kiro.dev/commands/execute` (`/effort`).
@@ -216,6 +216,19 @@ const app = acp
         sessionId: params.sessionId,
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } },
       })
+
+    // "think": reasoning chunks first (agent_thought_chunk), then the reply.
+    if (text === "think") {
+      for (const chunk of ["Let me ", "think about ", "**this**."]) {
+        await client.notify(acp.methods.client.session.update, {
+          sessionId: params.sessionId,
+          update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: chunk } },
+        })
+        await sleep(30)
+      }
+      await say("The answer.")
+      return { stopReason: "end_turn" }
+    }
 
     if (text === "env") {
       await say(`FAKE_AGENT_ENV=${process.env.FAKE_AGENT_ENV ?? "(unset)"}`)

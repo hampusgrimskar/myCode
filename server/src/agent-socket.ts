@@ -88,7 +88,7 @@ import type { SessionStore } from "./session-store.js"
  *                                              and move
  *   { type: "conversation", sessionId }        a new (null) or opened session replaces the
  *                                              conversation; an opened one replays its history
- *                                              (user_text, agent_text, tool_call), then "session"
+ *                                              (user_text, agent_text, agent_thought, tool_call), then "session"
  *   { type: "changes", files, truncated }      the changed files of the repository (git status;
  *                                              files: [{ path, status M|A|D|?|U, added, removed,
  *                                              mtime }], null outside a repo); sent when they
@@ -131,6 +131,8 @@ import type { SessionStore } from "./session-store.js"
  *                                              { action, error }: an answer, not an "error" message
  *   { type: "user_text", text }                user message chunk (only in a replay)
  *   { type: "agent_text", text }               streamed reply chunk
+ *   { type: "agent_thought", text }            streamed chunk of the model's reasoning (only
+ *                                              some models send it; also in a replay)
  *   { type: "tool_call", id, title, kind, status, command, output, exitCode, diffs, truncated }
  *                                              a tool call started or changed (whole state)
  *   { type: "permission_request", id, toolCallId, title, kind, command, proposal,
