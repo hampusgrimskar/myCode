@@ -615,6 +615,8 @@ describe("agent socket", () => {
     await c.until((m) => m.type === "session" && m.sessionId === first.sessionId)
     const replay = c.messages.filter((m) => m.type === "user_text" || m.type === "agent_text")
     assert.deepEqual(replay.map((m) => m.type), ["user_text", "agent_text"])
+    // Kiro's own startup tool call is part of the saved history, but not shown.
+    assert.deepEqual(c.messages.filter((m) => m.type === "tool_call"), [])
     assert.equal(replay[0].text, "first question\nmore lines")
     assert.match(replay[1].text, /^echo: first question/)
 
@@ -752,6 +754,19 @@ describe("agent socket", () => {
     assert.equal((await c.until((m) => m.type === "git")).branch, "main")
     c.socket.close()
     await rm(repo, { recursive: true, force: true })
+  })
+
+  test("tool calls the agent runs on its own outside a prompt are not forwarded", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "v3" })
+    await c.until((m) => m.type === "session")
+    await new Promise((resolve) => setTimeout(resolve, 200)) // the fake agent's startup tool call
+    assert.deepEqual(c.messages.filter((m) => m.type === "tool_call"), [])
+    // Tool calls of a prompt still are.
+    c.prompt("tools", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.ok(c.messages.some((m) => m.type === "tool_call" && m.id === "t9"))
+    c.socket.close()
   })
 
   test("set_option before any session is an error", async () => {
