@@ -24,7 +24,7 @@ picker then moves to the top right. A left sidebar lists the sessions started in
 MyCode, of all agents and folders, from `~/.my-code/sessions.json`, each with its agent's name; one
 can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. The git branch of the folder is shown above the
 prompt box and can be switched there, or a new one created; pull and push buttons with ahead/behind counts sit at the right end of that row. A Changes panel on the right lists the files that differ from
-the last commit, live while the agent works, with their diffs; a History tab next to it lists the commits of the branch with their files and diffs. A file edit that asks permission shows
+the last commit, live while the agent works, with their diffs; a History tab next to it lists the commits of the branch with their files and diffs, and a Stash tab the stashes (apply / pop / drop); the commit box has a Stash button. A file edit that asks permission shows
 its change in context above Allow/Deny. The Changes panel also has a commit box (tick files, message, Commit; "Write message" asks the agent in the chat).
 
 | Area | State |
@@ -33,14 +33,11 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 98 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 102 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
-### Stash (branch `feat/stash`)
-- Why (user): step (e). Stash the ticked files, list, apply / pop / drop.
-- Done so far: `git.ts` `gitStashList`, `gitStashPush` (`stash push --include-untracked -m msg -- files`, only listed files, "Nothing to stash." when git says nothing), `gitStashAction` (apply / pop / drop at an index; the stash's hash must match, so a changed list is refused; a conflict keeps the stash and shows git's complaint without its status dump); `gitCommitFiles` / `gitCommitDiff` also show a stash's new files (kept in the stash commit's third parent). `/ws` `get_stashes`, `stash`, `stash_action` → `stashes`, `stash_result` (refusals are answers). Web: a Stash tab (list, Apply / Pop / Drop with a confirm for drop, files and diffs of the selected stash via the new shared `commit-view.tsx`, also used by History), a Stash button next to Commit in the commit box (the message field names the stash). 102 tests; verified in the browser (stash of two of three files, apply, pop refused on overlap with the stash kept, drop with confirm; 0 console errors).
-- Next step: user's go; then PR, and a Done entry.
+_Nothing in progress._
 
 ## Next up
 
@@ -50,7 +47,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    History tab, new branch. Next, in this order (user asked for stash, rebase, a history graph and
    remote branches on top of the original list): (c) ~~pull / push~~ (done; the ↓ count needs fetch, step d) with ahead/behind counts
    (pull = `--ff-only`, push sets the upstream the first time, never force), (d) ~~remote branches~~ (done): fetch, remote branches in the branch list (switching creates the local tracking
-   branch), a search field, (e) **stash** (stash / list / apply / pop / drop), (f) **history as a
+   branch), a search field, (e) ~~stash~~ (done), (f) **history as a
    graph** with merges (lanes drawn from the parents of each commit; also all branches),
    (g) **rebase** onto a branch, with conflict handling (state, abort, continue) built first;
    rebasing published commits needs a warning and a force-push only after asking.
@@ -147,6 +144,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: "New branch…" in the branch picker: dialog, branch created at the current commit and switched to (changes come along), refusals shown in the dialog. 92 tests; verified in the browser. PR #36.
 - 2026-12-11: Pull and push buttons (plain ↓ / ↑ arrows) with ↓ behind / ↑ ahead counts in the branch row: pull is fast-forward only, the first push sets the upstream, never forces, no password prompts. 95 tests; verified in the browser with a bare remote. PR #37.
 - 2026-12-11: Fetch button (manual), remote branches in the branch list (switching creates the tracking branch) and a search field: the branch picker is a combobox. 98 tests; verified in the browser with a bare remote. PR #39.
+- 2026-12-11: Stash: Stash button next to Commit (ticked files, new ones too), Stash tab with list, files and diffs, Apply / Pop / Drop (confirm); shared `commit-view.tsx` with History. 102 tests; verified in the browser. PR #40.
 
 ## Decisions
 
