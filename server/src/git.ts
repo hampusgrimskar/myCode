@@ -38,6 +38,80 @@ export async function gitBranches(cwd: string): Promise<string[]> {
   return output ? output.split("\n").filter(Boolean) : []
 }
 
+/** The branch's upstream and how far the two have drifted apart (as of the last fetch). */
+export interface SyncState {
+  /** E.g. "origin/main"; null when the branch has no upstream. */
+  upstream: string | null
+  ahead: number
+  behind: number
+  /** The repository has at least one remote. */
+  hasRemote: boolean
+}
+
+/** null outside a repository (or on a detached HEAD, which has nothing to pull or push). */
+export async function gitSync(cwd: string): Promise<SyncState | null> {
+  const branch = await git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+  if (!branch) return null
+  const remotes = await git(cwd, ["remote"])
+  const hasRemote = Boolean(remotes)
+  const upstream = await git(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
+  if (!upstream) return { upstream: null, ahead: 0, behind: 0, hasRemote }
+  const counts = await git(cwd, ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
+  const [ahead = 0, behind = 0] = (counts ?? "").split(/\s+/).map(Number)
+  return { upstream, ahead, behind, hasRemote }
+}
+
+/** Network commands may take long, and must never wait for a password nobody can type. */
+const NETWORK_TIMEOUT_MS = 120_000
+
+function network(cwd: string, args: string[]) {
+  return runRaw(cwd, args, {
+    timeout: NETWORK_TIMEOUT_MS,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes",
+    },
+  })
+}
+
+/** What the user should read when git says no: the end of its output. */
+const message = (result: RawResult, fallback: string) =>
+  (result.stderr + "\n" + result.stdout)
+    .split("\n")
+    .filter((line) => line.trim() && !line.startsWith("hint:"))
+    .join("\n")
+    .slice(-800) || fallback
+
+/** `git pull --ff-only`: only fast-forwards; never merges or rewrites. Returns a short report. */
+export async function gitPull(cwd: string): Promise<string> {
+  const sync = await gitSync(cwd)
+  if (!sync) throw new GitError("Not on a branch")
+  if (!sync.upstream) throw new GitError("This branch has no upstream to pull from. Push it first.")
+  const result = await network(cwd, ["pull", "--ff-only"])
+  if (!result.ok) throw new GitError(message(result, "git pull failed"))
+  return /Already up to date/i.test(result.stdout) ? "Already up to date." : "Pulled."
+}
+
+/**
+ * `git push`; a branch without upstream is pushed to the only remote (or `origin`) and set to
+ * track it. Never forces.
+ */
+export async function gitPush(cwd: string): Promise<string> {
+  const sync = await gitSync(cwd)
+  if (!sync) throw new GitError("Not on a branch")
+  let args = ["push"]
+  if (!sync.upstream) {
+    const remotes = ((await git(cwd, ["remote"])) ?? "").split("\n").filter(Boolean)
+    const remote = remotes.length === 1 ? remotes[0] : remotes.find((r) => r === "origin")
+    if (!remote) throw new GitError(remotes.length === 0 ? "This repository has no remote." : "Several remotes and none is called origin.")
+    args = ["push", "--set-upstream", remote, "HEAD"]
+  }
+  const result = await network(cwd, args)
+  if (!result.ok) throw new GitError(message(result, "git push failed"))
+  return sync.ahead === 0 && sync.upstream ? "Nothing to push." : "Pushed."
+}
+
 /** Git refused to switch (e.g. local changes would be overwritten); `message` is git's. */
 export class GitError extends Error {}
 
@@ -96,13 +170,14 @@ function runRaw(
     okCodes = [0],
     maxBuffer = 16 * 1024 * 1024,
     timeout = STATUS_TIMEOUT_MS,
-  }: { okCodes?: number[]; maxBuffer?: number; timeout?: number } = {}
+    env,
+  }: { okCodes?: number[]; maxBuffer?: number; timeout?: number; env?: NodeJS.ProcessEnv } = {}
 ) {
   return new Promise<RawResult>((resolve) => {
     execFile(
       "git",
       ["-C", cwd, ...args],
-      { timeout, maxBuffer, encoding: "utf8" },
+      { timeout, maxBuffer, encoding: "utf8", env },
       (error, stdout, stderr) => {
         const code = (error as { code?: unknown } | null)?.code
         resolve({

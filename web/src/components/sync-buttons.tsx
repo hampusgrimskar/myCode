@@ -1,0 +1,93 @@
+import { useEffect } from "react"
+
+import { RepoPullIcon, RepoPushIcon } from "@/components/git-icons"
+import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
+import type { SyncInfo, SyncResultInfo } from "@/lib/agent"
+import { cn } from "@/lib/utils"
+
+interface SyncButtonsProps {
+  sync: SyncInfo
+  result: SyncResultInfo
+  /** A reply is running or a session starting: git stays out of the way. */
+  disabled: boolean
+  onSync: (action: "pull" | "push") => void
+}
+
+/** Pull and push, with how far the branch is ahead of / behind its upstream. */
+export function SyncButtons({
+  sync,
+  result,
+  disabled,
+  onSync,
+}: SyncButtonsProps) {
+  const working = result.status === "working"
+  if (!sync.hasRemote) return null
+  const pullable = sync.upstream !== null
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="xs"
+        disabled={disabled || working || !pullable}
+        title={
+          pullable
+            ? `Pull from ${sync.upstream} (fast-forward only)${sync.behind ? `: ${sync.behind} new` : ""}`
+            : "No upstream yet: push first"
+        }
+        onClick={() => onSync("pull")}
+        className="shrink-0 gap-1 px-1.5 font-mono text-muted-foreground hover:text-foreground"
+      >
+        {working && result.action === "pull" ? <Spinner /> : <RepoPullIcon />}
+        {pullable && sync.behind > 0 ? sync.behind : null}
+        <span className="sr-only">Pull</span>
+      </Button>
+      <Button
+        variant="ghost"
+        size="xs"
+        disabled={disabled || working}
+        title={
+          pullable
+            ? `Push to ${sync.upstream}${sync.ahead ? `: ${sync.ahead} to push` : ""}`
+            : "Push and set the upstream"
+        }
+        onClick={() => onSync("push")}
+        className="shrink-0 gap-1 px-1.5 font-mono text-muted-foreground hover:text-foreground"
+      >
+        {working && result.action === "push" ? <Spinner /> : <RepoPushIcon />}
+        {sync.ahead > 0 ? sync.ahead : null}
+        <span className="sr-only">Push</span>
+      </Button>
+    </>
+  )
+}
+
+/** What git said to the last pull or push; a success fades away, an error stays. */
+export function SyncNote({
+  result,
+  onClear,
+}: {
+  result: SyncResultInfo
+  onClear: () => void
+}) {
+  useEffect(() => {
+    if (result.status !== "done") return
+    const timer = setTimeout(onClear, 6000)
+    return () => clearTimeout(timer)
+  }, [result, onClear])
+  if (result.status !== "done" && result.status !== "error") return null
+  const error = result.status === "error"
+  return (
+    <p
+      role={error ? "alert" : "status"}
+      title={result.text}
+      className={cn(
+        "min-w-0 truncate text-xs",
+        error ? "text-destructive" : "text-muted-foreground"
+      )}
+    >
+      {error ? `${result.action} failed: ` : ""}
+      {result.text}
+    </p>
+  )
+}

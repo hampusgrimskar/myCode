@@ -12,6 +12,9 @@ import {
   gitCreateBranch,
   gitDiff,
   gitLog,
+  gitPull,
+  gitPush,
+  gitSync,
   gitStatus,
   gitSwitch,
 } from "./git.js"
@@ -33,6 +36,9 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "create_branch", name }            create a branch at the current commit and switch to
  *                                              it; the answer is "branch_result", then "git"
  *                                              and "changes"
+ *   { type: "pull" } / { type: "push" }        git pull --ff-only / git push (the first push sets
+ *                                              the upstream; never forces); the answer is
+ *                                              "sync_result", then "git" and "changes"
  *   { type: "get_diff", path }                 the diff of a changed file (handled at once, also
  *                                              while a reply runs)
  *   { type: "refresh_changes" }                send "changes" again (at once)
@@ -92,6 +98,8 @@ import type { SessionStore } from "./session-store.js"
  *                                              turn and switch_branch
  *   { type: "branch_result", branch }          the branch was created; or { error } (invalid or
  *                                              taken name, ...): an answer, not an "error" message
+ *   { type: "sync_result", action: "pull"|"push", message }   it worked (git's last line); or
+ *                                              { action, error }: an answer, not an "error" message
  *   { type: "user_text", text }                user message chunk (only in a replay)
  *   { type: "agent_text", text }               streamed reply chunk
  *   { type: "tool_call", id, title, kind, status, command, output, exitCode, diffs, truncated }
@@ -115,6 +123,8 @@ export type ClientMessage =
   | { type: "open_session"; connectorId: string; sessionId: string }
   | { type: "switch_branch"; branch: string }
   | { type: "create_branch"; name: string }
+  | { type: "pull" }
+  | { type: "push" }
   | { type: "get_diff"; path: string }
   | { type: "refresh_changes" }
   | { type: "get_log" }
@@ -222,8 +232,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   /** Sends the git branch of the working directory (the agent may switch it during a turn). */
   async function sendGit() {
     const folder = cwd
-    const [branch, branches] = await Promise.all([gitBranch(folder), gitBranches(folder)])
-    if (folder === cwd) send({ type: "git", branch, branches })
+    const [branch, branches, sync] = await Promise.all([gitBranch(folder), gitBranches(folder), gitSync(folder)])
+    if (folder === cwd) send({ type: "git", branch, branches, sync })
   }
 
   /** The last "changes" message, so only differences are sent. */
@@ -287,6 +297,19 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       send({ ...base, ...(await work()) })
     } catch (error) {
       send({ ...base, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  /** pull or push; a refusal is an answer. */
+  async function syncAction(action: "pull" | "push", run: (folder: string) => Promise<string>) {
+    try {
+      send({ type: "sync_result", action, message: await run(cwd) })
+    } catch (error) {
+      if (!(error instanceof GitError)) throw error
+      send({ type: "sync_result", action, error: error.message })
+    } finally {
+      await sendGit()
+      await sendChanges()
     }
   }
 
@@ -562,6 +585,14 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         await sendGit() // the current state either way
         await sendChanges()
       }
+    },
+
+    async pull() {
+      await syncAction("pull", gitPull)
+    },
+
+    async push() {
+      await syncAction("push", gitPush)
     },
 
     async commit({ files, message }) {

@@ -37,17 +37,25 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### Pull / push (branch `feat/pull-push`)
+- Why (user): step (c); the user also wants stash, rebase, a history graph and remote branches (planned in "Next up" item 1).
+- Done so far: `git.ts` `gitSync` (upstream, ahead/behind as of the last fetch, has remote), `gitPull` (`--ff-only`), `gitPush` (first push sets the upstream on the only remote / `origin`; never forces); network commands: 120 s, no password prompt (`GIT_TERMINAL_PROMPT=0`, ssh BatchMode), hint lines dropped from git's message. `/ws` `pull` / `push` → `sync_result` (refusals are answers); `git` message carries `sync`. Web: pull and push buttons with the ↓ behind / ↑ ahead counts at the right end of the branch row above the prompt (always visible, also with the panel closed; user's choice after trying them in the Changes panel header), with VS Code's Codicons `repo-pull` / `repo-push` (`components/git-icons.tsx`, CC BY 4.0, credited in the file; Lucide has no pull/push icons; `git-fetch`, `git-stash`, `git-merge` are there for later steps); a short result left of them (success fades after 6 s, errors stay). The behind count is as of the last fetch (no fetch yet: step d). 95 tests; verified in the browser with a bare remote (counts, ff pull, diverged pull refused, rejected push shown, no change to local history).
+- Next step: user's go; then PR, and a Done entry.
 
 ## Next up
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **More integrated git features, the rest** (user). The Changes panel (live changed files and
-   diffs), the preview of an edit in the permission request and the commit box are done. Next, in
-   this order: (a) ~~History tab~~ (done), (b) ~~new branch~~ (done),
-   (c) pull/push (small buttons next to Commit), (d) remote branches and a search field in the
-   branch list. Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
+1. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
+   History tab, new branch. Next, in this order (user asked for stash, rebase, a history graph and
+   remote branches on top of the original list): (c) **pull / push** with ahead/behind counts
+   (pull = `--ff-only`, push sets the upstream the first time, never force), (d) **remote
+   branches**: fetch, remote branches in the branch list (switching creates the local tracking
+   branch), a search field, (e) **stash** (stash / list / apply / pop / drop), (f) **history as a
+   graph** with merges (lanes drawn from the parents of each commit; also all branches),
+   (g) **rebase** onto a branch, with conflict handling (state, abort, continue) built first;
+   rebasing published commits needs a warning and a force-push only after asking.
+   Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
    are known), and `MultiEdit` of Claude Code. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
 2. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.

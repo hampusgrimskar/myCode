@@ -3,6 +3,7 @@ import { FileDiffIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
 import { BranchPicker } from "@/components/branch-picker"
+import { SyncButtons, SyncNote } from "@/components/sync-buttons"
 import { ChangesPanel } from "@/components/changes-panel"
 import { DirectoryPicker } from "@/components/directory-picker"
 import { Logo } from "@/components/logo"
@@ -306,6 +307,20 @@ export function App() {
                         ? "No changes"
                         : `${agent.changes.files.length}${agent.changes.truncated ? "+" : ""} changed`}
                     </Button>
+                  )}
+                  {agent.gitSync && (
+                    <div className="ml-auto flex min-w-0 items-center gap-1">
+                      <SyncNote
+                        result={agent.syncResult}
+                        onClear={agent.clearSync}
+                      />
+                      <SyncButtons
+                        sync={agent.gitSync}
+                        result={agent.syncResult}
+                        disabled={!connected || running || pending}
+                        onSync={agent.sync}
+                      />
+                    </div>
                   )}
                 </div>
               )}

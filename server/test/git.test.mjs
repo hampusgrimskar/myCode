@@ -13,6 +13,9 @@ import {
   gitCreateBranch,
   gitDiff,
   gitLog,
+  gitPull,
+  gitPush,
+  gitSync,
   gitStatus,
   gitSwitch,
 } from "../dist/git.js"
@@ -342,5 +345,68 @@ describe("gitCreateBranch", () => {
     git(repo, "init", "--quiet", "--initial-branch=main")
     assert.equal(await gitCreateBranch(repo, "dev"), "dev")
     assert.equal(await gitBranch(repo), "dev")
+  })
+})
+
+describe("pull and push", () => {
+  let dir, remote, a, b
+  before(async () => {
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-sync-")))
+    remote = path.join(dir, "remote.git")
+    a = path.join(dir, "a")
+    b = path.join(dir, "b")
+    execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", remote])
+    await mkdir(a)
+    git(a, "init", "--quiet", "--initial-branch=main")
+    await writeFile(path.join(a, "f.txt"), "1\n")
+    git(a, "add", ".")
+    git(a, "commit", "--quiet", "-m", "first")
+  })
+  after(() => rm(dir, { recursive: true, force: true }))
+
+  test("no remote: nothing to sync, push says so", async () => {
+    assert.deepEqual(await gitSync(a), { upstream: null, ahead: 0, behind: 0, hasRemote: false })
+    await assert.rejects(gitPush(a), /no remote/)
+    await assert.rejects(gitPull(a), /no upstream/)
+    assert.equal(await gitSync(path.join(dir, "missing")), null)
+  })
+
+  test("the first push sets the upstream; ahead and behind are counted", async () => {
+    git(a, "remote", "add", "origin", remote)
+    assert.deepEqual(await gitSync(a), { upstream: null, ahead: 0, behind: 0, hasRemote: true })
+    assert.equal(await gitPush(a), "Pushed.")
+    assert.deepEqual(await gitSync(a), { upstream: "origin/main", ahead: 0, behind: 0, hasRemote: true })
+    assert.equal(await gitPush(a), "Nothing to push.")
+    await writeFile(path.join(a, "f.txt"), "2\n")
+    git(a, "commit", "--quiet", "-am", "second")
+    assert.equal((await gitSync(a)).ahead, 1)
+    await gitPush(a)
+    assert.equal((await gitSync(a)).ahead, 0)
+  })
+
+  test("pull fast-forwards; a diverged branch is refused, nothing is rewritten", async () => {
+    execFileSync("git", ["clone", "--quiet", remote, b])
+    await writeFile(path.join(b, "g.txt"), "g\n")
+    git(b, "add", ".")
+    git(b, "commit", "--quiet", "-m", "from b")
+    await gitPush(b)
+    git(a, "fetch", "--quiet")
+    assert.equal((await gitSync(a)).behind, 1)
+    assert.equal(await gitPull(a), "Pulled.")
+    assert.equal(await gitPull(a), "Already up to date.")
+    assert.deepEqual(await gitSync(a), { upstream: "origin/main", ahead: 0, behind: 0, hasRemote: true })
+    assert.equal(git(a, "log", "-1", "--format=%s"), "from b")
+
+    await writeFile(path.join(a, "f.txt"), "local\n")
+    git(a, "commit", "--quiet", "-am", "local")
+    await writeFile(path.join(b, "g.txt"), "remote\n")
+    git(b, "commit", "--quiet", "-am", "remote")
+    await gitPush(b)
+    const head = git(a, "rev-parse", "HEAD")
+    await assert.rejects(gitPull(a), /./)
+    assert.equal(git(a, "rev-parse", "HEAD"), head)
+    // The push is refused too (not a fast-forward) and never forced.
+    git(a, "fetch", "--quiet")
+    await assert.rejects(gitPush(a), /./)
   })
 })
