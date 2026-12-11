@@ -1,6 +1,7 @@
 import { FolderIcon, PlusIcon } from "lucide-react"
 
 import { AgentIcon } from "@/components/agent-icon"
+import { ThemeSwitch } from "@/components/theme-switch"
 import { Button } from "@/components/ui/button"
 import type { ConnectorInfo, SavedSession } from "@/lib/agent"
 import { cn } from "@/lib/utils"
@@ -39,7 +40,9 @@ export function SessionSidebar({
 }: SessionSidebarProps) {
   const groups = new Map<string, SavedSession[]>()
   if (cwd && sessions.some((s) => s.cwd === cwd)) groups.set(cwd, [])
-  const sorted = [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const sorted = [...sessions].sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt)
+  )
   for (const session of sorted) {
     groups.set(session.cwd, [...(groups.get(session.cwd) ?? []), session])
   }
@@ -47,64 +50,78 @@ export function SessionSidebar({
   return (
     <nav
       aria-label="Sessions"
-      className="flex h-full w-60 shrink-0 flex-col gap-4 overflow-y-auto pr-1"
+      className="flex h-full w-60 shrink-0 flex-col gap-3 pr-1"
     >
-      <Button
-        variant="outline"
-        size="sm"
-        className="justify-start"
-        disabled={disabled}
-        onClick={onNew}
-      >
-        <PlusIcon />
-        New session
-      </Button>
-      {sessions.length === 0 && (
-        <p className="px-2 text-xs text-muted-foreground">
-          No saved sessions.
-        </p>
-      )}
-      {[...groups].map(([folder, items]) => (
-        <section key={folder} className="flex flex-col gap-0.5">
-          <h2
-            title={folder}
-            className="flex min-w-0 items-center gap-1.5 px-2 pb-1 text-xs text-muted-foreground"
-          >
-            <FolderIcon className="size-3.5 shrink-0" />
-            <span className="truncate">{folderName(folder)}</span>
-          </h2>
-          <ul className="flex flex-col gap-0.5">
-            {items.map((session) => {
-              const title = session.title || "New session"
-              const agentName =
-                connectors.find((c) => c.id === session.connectorId)?.name ?? session.connectorId
-              const isCurrent =
-                session.id === current?.sessionId && session.connectorId === current.connectorId
-              return (
-                <li key={`${session.connectorId}/${session.id}`}>
-                  <button
-                    type="button"
-                    title={`${title} (${agentName})`}
-                    aria-current={isCurrent ? "true" : undefined}
-                    disabled={disabled}
-                    onClick={() => onOpen(session.connectorId, session.id)}
-                    className={cn(
-                      "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
-                      isCurrent && "bg-muted"
-                    )}
-                  >
-                    <AgentIcon connectorId={session.connectorId} className="size-3.5 shrink-0" />
-                    <span className={cn("min-w-0 flex-1 truncate", isCurrent && "font-medium")}>
-                      {title}
-                    </span>
-                    <span className="sr-only">({agentName})</span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-      ))}
+      {/* The list scrolls; the theme switch below it stays at the bottom. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+        <Button
+          variant="outline"
+          size="sm"
+          className="justify-start"
+          disabled={disabled}
+          onClick={onNew}
+        >
+          <PlusIcon />
+          New session
+        </Button>
+        {sessions.length === 0 && (
+          <p className="px-2 text-xs text-muted-foreground">
+            No saved sessions.
+          </p>
+        )}
+        {[...groups].map(([folder, items]) => (
+          <section key={folder} className="flex flex-col gap-0.5">
+            <h2
+              title={folder}
+              className="flex min-w-0 items-center gap-1.5 px-2 pb-1 text-xs text-muted-foreground"
+            >
+              <FolderIcon className="size-3.5 shrink-0" />
+              <span className="truncate">{folderName(folder)}</span>
+            </h2>
+            <ul className="flex flex-col gap-0.5">
+              {items.map((session) => {
+                const title = session.title || "New session"
+                const agentName =
+                  connectors.find((c) => c.id === session.connectorId)?.name ??
+                  session.connectorId
+                const isCurrent =
+                  session.id === current?.sessionId &&
+                  session.connectorId === current.connectorId
+                return (
+                  <li key={`${session.connectorId}/${session.id}`}>
+                    <button
+                      type="button"
+                      title={`${title} (${agentName})`}
+                      aria-current={isCurrent ? "true" : undefined}
+                      disabled={disabled}
+                      onClick={() => onOpen(session.connectorId, session.id)}
+                      className={cn(
+                        "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+                        isCurrent && "bg-sidebar-accent"
+                      )}
+                    >
+                      <AgentIcon
+                        connectorId={session.connectorId}
+                        className="size-3.5 shrink-0"
+                      />
+                      <span
+                        className={cn(
+                          "min-w-0 flex-1 truncate",
+                          isCurrent && "font-medium"
+                        )}
+                      >
+                        {title}
+                      </span>
+                      <span className="sr-only">({agentName})</span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        ))}
+      </div>
+      <ThemeSwitch />
     </nav>
   )
 }
