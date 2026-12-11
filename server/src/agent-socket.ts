@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws"
-import { AgentSession, UserError, type PermissionRequest } from "./acp-session.js"
+import { AgentSession, StartCancelled, UserError, type PermissionRequest } from "./acp-session.js"
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
 import { layoutGraph } from "./graph.js"
@@ -245,14 +245,23 @@ const UNTITLED = "New Session"
 
 /**
  * One WebSocket = one conversation: the agent session is reused until the connector, the
- * working directory or the session (new / opened) changes. Messages are handled one at a time, in order, so a prompt sent
- * right after `start` waits for the session instead of starting a second one.
+ * working directory or the session (new / opened) changes. Agent messages are handled one at a
+ * time, in order, so a prompt sent right after `start` waits for the session instead of starting
+ * a second one. Git actions have a queue of their own, so they never wait for an agent (a reply
+ * can take minutes), and a start that is still under way is called off when the user picks
+ * another agent, session or folder.
  */
 export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions) {
   const { connectors, sessionStore } = options
   let cwd = options.cwd
   let session: AgentSession | undefined
   let queue = Promise.resolve()
+  /** Git actions, in order among themselves, next to the agent's queue. */
+  let gitQueue = Promise.resolve()
+  /** The agent start under way, to call it off when the user chooses something else. */
+  let starting: { controller: AbortController; connectorId: string } | null = null
+  /** The connector whose start a folder change called off: it starts again in the new folder. */
+  let interruptedStart: string | null = null
   /** Unanswered permission requests by id; calling one answers it (null = cancel). */
   const pendingPermissions = new Map<string, (optionId: string | null) => void>()
   let nextPermissionId = 1
@@ -438,6 +447,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
 
     endSession()
     let started: AgentSession | undefined
+    const controller = new AbortController()
+    starting = { controller, connectorId: connector.id }
     try {
       session = await AgentSession.start(
         connector,
@@ -459,11 +470,14 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           } else send(event)
         },
         askPermission,
-        openId
+        openId,
+        controller.signal
       )
     } catch (error) {
-      if (error instanceof UserError) throw error
+      if (error instanceof UserError || error instanceof StartCancelled) throw error
       throw new StartError(connector.id, error instanceof Error ? error.message : String(error))
+    } finally {
+      if (starting?.controller === controller) starting = null
     }
     started = session
     // Moved (now or earlier): its context names another folder, so tell it with the next prompt.
@@ -580,10 +594,16 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw error
       }
       const previous = session
+      const resume = interruptedStart
+      interruptedStart = null
       send({ type: "cwd", path: cwd })
       void sendGit()
       void sendChanges(true)
-      if (!previous) return
+      if (!previous) {
+        // The agent was still starting when the folder changed: start it in the new one.
+        if (resume) await ensureSession(resume)
+        return
+      }
       // Same connector, agent and model in the new folder, so the pickers do not reset.
       if (previous.canLoad) {
         // The same conversation continues in the new folder; it is remembered for next time.
@@ -613,6 +633,36 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       }
     },
 
+    async open_session({ connectorId, sessionId }) {
+      if (typeof sessionId !== "string" || !sessionId || typeof connectorId !== "string") {
+        throw new UserError("Expected { type: 'open_session', connectorId, sessionId }")
+      }
+      if (session?.connector.id === connectorId && session.id === sessionId) return // already open
+      const stored = await sessionStore.get(connectorId, sessionId)
+      if (!stored) throw new UserError(`Unknown session "${sessionId}"`)
+      const folder = stored.cwd
+      let target: string
+      try {
+        target = await resolveDirectory(folder)
+      } catch (error) {
+        if (error instanceof DirectoryError) {
+          throw new UserError(`The folder of this session no longer exists: ${folder}`)
+        }
+        throw error
+      }
+      if (target !== cwd) {
+        cwd = target
+        send({ type: "cwd", path: cwd })
+        void sendGit()
+        void sendChanges(true)
+      }
+      send({ type: "conversation", sessionId })
+      await ensureSession(connectorId, sessionId)
+    },
+  }
+
+  /** Git actions: their own queue, so they never wait for the agent. */
+  const gitHandlers: Record<string, (message: Record<string, unknown>) => Promise<void>> = {
     async switch_branch({ branch }) {
       if (typeof branch !== "string" || !branch) {
         throw new UserError("Expected { type: 'switch_branch', branch }")
@@ -691,33 +741,6 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       await sendGit()
       await sendChanges()
     },
-
-    async open_session({ connectorId, sessionId }) {
-      if (typeof sessionId !== "string" || !sessionId || typeof connectorId !== "string") {
-        throw new UserError("Expected { type: 'open_session', connectorId, sessionId }")
-      }
-      if (session?.connector.id === connectorId && session.id === sessionId) return // already open
-      const stored = await sessionStore.get(connectorId, sessionId)
-      if (!stored) throw new UserError(`Unknown session "${sessionId}"`)
-      const folder = stored.cwd
-      let target: string
-      try {
-        target = await resolveDirectory(folder)
-      } catch (error) {
-        if (error instanceof DirectoryError) {
-          throw new UserError(`The folder of this session no longer exists: ${folder}`)
-        }
-        throw error
-      }
-      if (target !== cwd) {
-        cwd = target
-        send({ type: "cwd", path: cwd })
-        void sendGit()
-        void sendChanges(true)
-      }
-      send({ type: "conversation", sessionId })
-      await ensureSession(connectorId, sessionId)
-    },
   }
 
   send({ type: "hello", connectors: connectors.map(publicConnector), cwd })
@@ -790,16 +813,43 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       return
     }
 
-    const handler = typeof message?.type === "string" ? handlers[message.type] : undefined
+    const type = typeof message?.type === "string" ? message.type : ""
+    const gitHandler = Object.hasOwn(gitHandlers, type) ? gitHandlers[type] : undefined
+    if (gitHandler) {
+      gitQueue = gitQueue.then(async () => {
+        try {
+          await gitHandler(message)
+        } catch (error) {
+          send({ type: "error", message: error instanceof Error ? error.message : String(error) })
+        }
+      })
+      return
+    }
+    const handler = Object.hasOwn(handlers, type) ? handlers[type] : undefined
     if (!handler) {
       send({ type: "error", message: "Unknown message type" })
       return
+    }
+
+    // Something else was chosen while an agent is still starting: call that start off instead
+    // of waiting for it (Kiro takes seconds). A prompt, or a start of the same agent, waits.
+    if (
+      starting &&
+      (type === "new_session" ||
+        type === "open_session" ||
+        type === "set_cwd" ||
+        (type === "start" && message.connectorId !== starting.connectorId))
+    ) {
+      if (type === "set_cwd") interruptedStart = starting.connectorId
+      starting.controller.abort()
     }
 
     queue = queue.then(async () => {
       try {
         await handler(message)
       } catch (error) {
+        // Called off on purpose: nothing to report.
+        if (error instanceof StartCancelled) return
         // Only invalid input keeps the session; anything else may have broken it (e.g. the
         // process died), so start a fresh one next time.
         if (!(error instanceof UserError)) endSession()

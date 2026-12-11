@@ -37,7 +37,10 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### Don't wait for the agent (branch `feat/no-waiting`), part 1 of "Background sessions"
+- Why (user): the app hangs while an agent starts or a reply runs (one queue for everything on the server; the UI locks while "pending"). Agreed plan: PR 1 (this) = git off the agent queue + calling off a start; PR 2 = background sessions. A message broker (Kafka) was considered and rejected: one local process, nothing to survive a restart; plain queues per lane do it.
+- Done so far: server: git actions (switch / create branch, fetch, pull, push, stash, stash actions, commit) have their own queue next to the agent's, so they never wait for a reply or a start; `AgentSession.start` takes an AbortSignal (kills the process, rejects with `StartCancelled`); a start still under way is called off when another agent, a new / opened session or a folder is chosen (a prompt or a start of the same agent waits for it); a folder change during a start starts that agent again in the new folder; called-off starts report nothing. Web: while an agent starts, the folder picker, sessions, branch picker, pull / push and the Changes panel stay usable (only a running reply locks them; the model / effort pickers still wait for the session). 116 tests (3 new: git during a reply, another agent during a slow start, a folder change during a slow start; fake agent `--slow-start=ms`). Checked against the real agents over `/ws`: Kiro start then Claude Code 0.3 s later -> Claude Code's session 0.6 s after the first click, Kiro never reported and its process ended; Kiro start then a folder change -> Kiro started in the new folder, the fetch answered at once; in the browser no errors. Test sessions deleted.
+- Next step: user's go; then PR, then PR 2 (background sessions; open question: keep only busy sessions alive, as proposed).
 
 ## Next up
 

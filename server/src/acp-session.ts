@@ -117,6 +117,13 @@ const CANCEL_SETTLE_MS = 500
 /** Invalid input from the user (unknown agent, model, ...). The session stays usable. */
 export class UserError extends Error {}
 
+/** The start of an agent was called off (the user chose something else meanwhile). */
+export class StartCancelled extends Error {
+  constructor() {
+    super("The agent start was called off")
+  }
+}
+
 // `models` / `session/set_model` are an unstable ACP feature (not typed in the stable SDK).
 interface SessionModelState {
   currentModelId: string
@@ -232,14 +239,17 @@ export class AgentSession {
   /**
    * Starts the agent in `cwd` with a new session, or with the saved session `openId`
    * (ACP `session/load`; the agent replays its history as events before this resolves).
+   * Aborting `signal` stops the agent and rejects with StartCancelled.
    */
   static async start(
     connector: Connector,
     cwd: string,
     onEvent: (event: AgentEvent) => void,
     askPermission: AskPermission,
-    openId?: string
+    openId?: string,
+    signal?: AbortSignal
   ): Promise<AgentSession> {
+    if (signal?.aborted) throw new StartCancelled()
     const child = spawn(connector.command, connector.args, {
       cwd,
       env: connector.env ? { ...process.env, ...connector.env } : process.env,
@@ -394,6 +404,8 @@ export class AgentSession {
       child.kill()
     }
     child.once("exit", () => connection.close())
+    const onAbort = () => kill() // the pending requests then fail with "exited"
+    signal?.addEventListener("abort", onAbort, { once: true })
 
     try {
       // Typed as unknown by the SDK here (the untyped overload is picked).
@@ -448,10 +460,13 @@ export class AgentSession {
       } else if (earlyReasoning) {
         session.applyReasoning(earlyReasoning)
       }
+      if (signal?.aborted) throw new StartCancelled()
       return session
     } catch (error) {
       kill()
-      throw error
+      throw signal?.aborted ? new StartCancelled() : error
+    } finally {
+      signal?.removeEventListener("abort", onAbort)
     }
   }
 

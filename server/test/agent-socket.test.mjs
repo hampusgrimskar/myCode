@@ -82,6 +82,12 @@ describe("agent socket", () => {
         { id: "missing", name: "Missing", command: "definitely-not-installed-xyz", args: [] },
         { id: "plain", name: "Plain", command: process.execPath, args: [fakeAgent, "--plain"] },
         {
+          id: "slowstart",
+          name: "Slow start",
+          command: process.execPath,
+          args: [fakeAgent, "--slow-start=1500"],
+        },
+        {
           id: "v3",
           name: "V3",
           command: process.execPath,
@@ -111,6 +117,7 @@ describe("agent socket", () => {
       { id: "fake", name: "Fake" },
       { id: "missing", name: "Missing" },
       { id: "plain", name: "Plain" },
+      { id: "slowstart", name: "Slow start" },
       { id: "v3", name: "V3" },
       { id: "env", name: "Env" },
     ])
@@ -122,6 +129,47 @@ describe("agent socket", () => {
     c.prompt("env", "env")
     await c.until((m) => m.type === "turn_end")
     assert.equal(textOf(c.messages), "FAKE_AGENT_ENV=from connector")
+    c.socket.close()
+  })
+
+  test("git actions do not wait for a running reply", async () => {
+    const c = await open(server)
+    c.prompt("slow") // streams for 2 s
+    await c.until((m) => m.type === "agent_text")
+    c.socket.send(JSON.stringify({ type: "fetch" }))
+    await c.until((m) => m.type === "sync_result" && m.action === "fetch")
+    assert.ok(!c.messages.some((m) => m.type === "turn_end"), "answered while the reply was still running")
+    await c.until((m) => m.type === "turn_end")
+    c.socket.close()
+  })
+
+  test("picking another agent calls off a start that is still under way", async () => {
+    const c = await open(server)
+    const sent = Date.now()
+    c.socket.send(JSON.stringify({ type: "start", connectorId: "slowstart" }))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    c.socket.send(JSON.stringify({ type: "start", connectorId: "fake" }))
+    const session = await c.until((m) => m.type === "session")
+    assert.equal(session.connectorId, "fake")
+    assert.ok(Date.now() - sent < 1400, "did not wait for the slow start")
+    await new Promise((resolve) => setTimeout(resolve, 1700))
+    assert.ok(!c.messages.some((m) => m.type === "error"), JSON.stringify(c.messages.filter((m) => m.type === "error")))
+    assert.equal(c.messages.filter((m) => m.type === "session").length, 1, "the called-off agent never reports a session")
+    c.socket.close()
+  })
+
+  test("a folder change during a start starts that agent again in the new folder", async () => {
+    const c = await open(server)
+    c.socket.send(JSON.stringify({ type: "start", connectorId: "slowstart" }))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    c.socket.send(JSON.stringify({ type: "set_cwd", path: path.join(cwd, "a") }))
+    await c.until((m) => m.type === "cwd")
+    const session = await c.until((m) => m.type === "session", 5000)
+    assert.equal(session.connectorId, "slowstart")
+    c.prompt("hi", "slowstart")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`cwd ${path.join(cwd, "a").replace(/[/\\.]/g, "\\$&")}`))
+    assert.ok(!c.messages.some((m) => m.type === "error"))
     c.socket.close()
   })
 
