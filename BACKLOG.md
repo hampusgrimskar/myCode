@@ -119,6 +119,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-10: MyCode logo (user's design): header logo and tab icon follow light/dark, Electron window/dock icon by OS theme, title "MyCode". Verified in the browser (both themes, favicon in both colour schemes); Electron icon not checked (Electron does not start on this Ubuntu 24.04 machine without sudo). PR #24.
 - 2026-12-10: Claude Code connector via `@agentclientprotocol/claude-agent-acp` 0.117.0 (pinned server dependency, bundles the Claude CLI); connectors can set `env`. 59 tests; verified in the browser with the real adapter: modes/models/effort pickers, saved sessions listed and reopened, shell tool call, write with permission ("Yes"), Stop then next prompt. PR #25.
 - 2026-12-10: Pickers from the agent's own config options: every `select` option, in the agent's order and with its labels; model and effort in the prompt bar, the rest (Mode, Fast mode, Claude Code's Agent for custom agents) behind a cogwheel in a dialog (user's choice; the cogwheel turns 90° on hover and back); a settings change shows at once and no longer locks the page; fix: picking a value in a dropdown or the dialog no longer moves focus to the Connector picker (input-group addon click handler); `/ws` `set_option` replaces `set_agent`/`set_model`/`set_effort`; values carried over by option id. Fix: a folder change while no session runs (connector failed) no longer locks the pickers. 60 tests; verified in the browser with real Claude Code (custom agent answered in character, mode kept across a folder change, light/dark; dialog checked on a production build, since a dev server started before new files were added did not generate their Tailwind classes). PR #26.
+- 2026-12-11: Fix: a new conversation with Kiro skipped the agent cards (Kiro V3's own "Fetching your cloud config" tool call after `session/new` became a chat entry). Tool calls are forwarded only during a prompt or a replay; Kiro's `fetch_cloud_config` is also hidden in replays. 61 tests; verified with real `kiro-cli` and Claude Code. PR #28.
 
 ## Decisions
 
@@ -196,6 +197,10 @@ Record decisions here so they are not re-discussed. Include the reason.
   time. Kiro's empty sessions (title "New Session") are hidden except the open one. **A folder
   change keeps the open session** (reopened there with `session/load`); since Kiro keeps the
   original folder, my-code remembers moved sessions in `~/.my-code/session-folders.json`.
+- **Only tool calls of a prompt or a replay are shown**: Kiro V3 runs housekeeping tools on its
+  own (`fetch_cloud_config` right after `session/new`, also saved in the history), which made a
+  new conversation look started. Kiro's internal tool ids are listed in `KIRO_INTERNAL_TOOLS`
+  (`acp-session.ts`) and hidden in replays too.
 - **Moved sessions get a note, not a rewrite** (user's choice): Kiro keeps "The workspace root is:
   <old>" in the saved session context and offers no way to change it (`session/fork` never
   answers in 3.10.1; `/workspace` is not an ACP command). So the first prompt after a move starts

@@ -84,6 +84,13 @@ const app = acp
     if (v3) {
       const now = new Date().toISOString()
       saveSession({ id: sessionId, cwd: params.cwd, title: "New Session", updatedAt: now, history: [] })
+      // Like Kiro V3: a tool call of its own shortly after the session started (no prompt).
+      setTimeout(async () => {
+        const update = (u) =>
+          client.notify(acp.methods.client.session.update, { sessionId, update: u })
+        await update({ sessionUpdate: "tool_call", toolCallId: `boot-${sessionId}`, title: "Fetching your cloud config", kind: "other", status: "in_progress", _meta: { kiro: { toolId: "fetch_cloud_config" } } })
+        await update({ sessionUpdate: "tool_call_update", toolCallId: `boot-${sessionId}`, status: "completed" })
+      }, 30)
       // Like Kiro V3: an early config_option_update (before the answer), then the answer.
       await client.notify(acp.methods.client.session.update, {
         sessionId,
@@ -124,7 +131,11 @@ const app = acp
   .onRequest(acp.methods.agent.session.load, async ({ params, client }) => {
     const saved = loadStore()[params.sessionId]
     if (!saved) throw new Error(`Session ${params.sessionId} not found`)
-    // Like Kiro: the history is replayed as session updates before the answer.
+    // Like Kiro: the history is replayed as session updates before the answer, starting with
+    // its startup tool call.
+    const update = (u) => client.notify(acp.methods.client.session.update, { sessionId: saved.id, update: u })
+    await update({ sessionUpdate: "tool_call", toolCallId: `boot-${saved.id}`, title: "Fetching your cloud config", kind: "other", status: "in_progress", _meta: { kiro: { toolId: "fetch_cloud_config" } } })
+    await update({ sessionUpdate: "tool_call_update", toolCallId: `boot-${saved.id}`, status: "completed" })
     for (const { role, text } of saved.history) {
       await client.notify(acp.methods.client.session.update, {
         sessionId: saved.id,

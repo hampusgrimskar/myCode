@@ -100,6 +100,12 @@ export type AgentEvent =
 
 const CLIENT_INFO = { name: "my-code", version: "0.0.1" }
 
+/**
+ * Kiro V3 tools (`_meta.kiro.toolId`) it runs on its own, not for the user's request: right after
+ * session/new, and replayed with the history of an opened session.
+ */
+const KIRO_INTERNAL_TOOLS = new Set(["fetch_cloud_config"])
+
 /** Pause before the next prompt after a cancel (see prompt()). */
 const CANCEL_SETTLE_MS = 500
 
@@ -262,6 +268,8 @@ export class AgentSession {
     // Latest known state of each tool call. Kiro's permission request repeats only part of it
     // (no `kind`), so it is completed from the `tool_call` update sent just before.
     const toolCalls = new Map<string, acp.ToolCallUpdate>()
+    /** Ids of Kiro's own housekeeping tool calls (KIRO_INTERNAL_TOOLS), not shown. */
+    const hiddenToolCalls = new Set<string>()
 
     const app = acp
       .client({ name: CLIENT_INFO.name })
@@ -277,6 +285,17 @@ export class AgentSession {
           update.sessionUpdate === "tool_call" ||
           update.sessionUpdate === "tool_call_update"
         ) {
+          // Only tool calls of a prompt, or of the history an opened session replays. Kiro V3
+          // runs one on its own right after session/new ("Fetching your cloud config"), which
+          // would make a new conversation look started.
+          const replaying = openId !== undefined && !session
+          if (!replaying && !session?.prompting) return
+          // Kiro saves that startup call in the history too; hide it in replays (its updates
+          // carry only the id).
+          const kiroTool = (update._meta as { kiro?: { toolId?: string } } | null | undefined)?.kiro
+            ?.toolId
+          if (kiroTool && KIRO_INTERNAL_TOOLS.has(kiroTool)) hiddenToolCalls.add(update.toolCallId)
+          if (hiddenToolCalls.has(update.toolCallId)) return
           const { sessionUpdate: _, ...change } = update
           const previous = toolCalls.get(change.toolCallId)
           // Kiro's "failed" update renames the call to its bare tool name ("shell"); keep the
