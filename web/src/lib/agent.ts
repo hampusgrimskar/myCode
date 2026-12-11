@@ -136,6 +136,23 @@ export interface FileDiffInfo {
   error?: string
 }
 
+/** A branch, tag or HEAD pointing at a commit. */
+export interface CommitRef {
+  name: string
+  kind: "head" | "branch" | "remote" | "tag"
+}
+
+/** Where a commit sits in the graph: its column and the columns of the lines touching its row. */
+export interface GraphRow {
+  column: number
+  /** Lines coming down from the row above into the dot. */
+  top: number[]
+  /** Lines running straight through the row. */
+  through: number[]
+  /** Lines leaving the dot downwards. */
+  bottom: number[]
+}
+
 /** One commit of the History tab. */
 export interface CommitSummary {
   hash: string
@@ -144,11 +161,16 @@ export interface CommitSummary {
   /** Author date, seconds since 1970. */
   time: number
   subject: string
+  parents: string[]
+  refs: CommitRef[]
+  graph: GraphRow
 }
 
 /** The latest commits of the current branch (or why they could not be read). */
 export interface LogInfo {
   commits: CommitSummary[]
+  /** The number of columns the graph needs. */
+  width: number
   /** The branch has more commits than are listed. */
   truncated: boolean
   error?: string
@@ -241,7 +263,7 @@ type ServerMessage =
   | { type: "commit_result"; hash?: string; subject?: string; error?: string }
   | { type: "stashes"; stashes?: StashInfo[]; error?: string }
   | { type: "stash_result"; action: "stash" | "apply" | "pop" | "drop"; message?: string; error?: string }
-  | { type: "log"; commits?: CommitSummary[]; truncated?: boolean; error?: string }
+  | { type: "log"; commits?: CommitSummary[]; width?: number; truncated?: boolean; error?: string }
   | { type: "commit_files"; hash: string; files?: ChangedFile[]; truncated?: boolean; error?: string }
   | { type: "commit_diff"; hash: string; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
   | { type: "diff"; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
@@ -502,7 +524,7 @@ export function useAgent() {
           )
           break
         case "log":
-          setLog({ commits: message.commits ?? [], truncated: message.truncated ?? false, error: message.error })
+          setLog({ commits: message.commits ?? [], width: message.width ?? 0, truncated: message.truncated ?? false, error: message.error })
           break
         case "commit_files":
           setCommitFilesInfo({
@@ -715,7 +737,7 @@ export function useAgent() {
   }, [])
 
   /** History tab: asks for the latest commits, the files of one, or the diff of one of them. */
-  const requestLog = useCallback(() => post({ type: "get_log" }), [])
+  const requestLog = useCallback((all: boolean) => post({ type: "get_log", all }), [])
   const requestCommit = useCallback((hash: string) => post({ type: "get_commit", hash }), [])
   const requestCommitDiff = useCallback((hash: string, path: string) => post({ type: "get_commit_diff", hash, path }), [])
 

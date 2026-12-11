@@ -37,7 +37,10 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### History as a graph (branch `feat/history-graph`)
+- Why (user): step (f): the history with lines and merges.
+- Done so far: `git.ts` `gitLog(cwd, all)` with parents and refs (HEAD, branches, remote branches, tags; `--topo-order`; `all` = `--branches --remotes --tags HEAD`, so stashes stay out); `graph.ts` `layoutGraph` (lanes like `git log --graph`: per row the dot's column and the columns of lines coming down into it, passing through, leaving it; the first parent keeps the column, lines to the same commit join where it appears); `/ws` `get_log { all }` → `log` with `graph` per commit and `width`. Web: `commit-graph.tsx` draws each row as SVG (8 colours, merge commits hollow, at most 8 columns drawn), `history-tab.tsx` has rows of fixed height with ref labels (HEAD dark, branches blue, remotes grey, tags amber), a checkbox "All branches and tags" (on by default). 108 tests; verified in the browser with a repo with two merged branches, an unmerged branch and a tag.
+- Next step: user's go; then PR, and a Done entry.
 
 ## Next up
 

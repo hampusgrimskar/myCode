@@ -494,6 +494,12 @@ const MAX_COMMITS = 100
 /** Git's empty tree: what the first commit is compared with. */
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
+/** A branch, tag or HEAD pointing at a commit. */
+export interface CommitRef {
+  name: string
+  kind: "head" | "branch" | "remote" | "tag"
+}
+
 export interface CommitSummary {
   hash: string
   short: string
@@ -501,16 +507,39 @@ export interface CommitSummary {
   /** Author date, seconds since 1970. */
   time: number
   subject: string
+  /** Full hashes of the parents (two or more: a merge). */
+  parents: string[]
+  refs: CommitRef[]
 }
 
 export interface CommitLog {
   commits: CommitSummary[]
-  /** The branch has more commits than are listed. */
+  /** The history has more commits than are listed. */
   truncated: boolean
 }
 
-/** The latest commits of the current branch, newest first. null outside a repository; empty before the first commit. */
-export async function gitLog(cwd: string): Promise<CommitLog | null> {
+/** "HEAD -> main, origin/main, tag: v1" (git's %D) as refs. */
+function parseRefs(decoration: string): CommitRef[] {
+  const refs: CommitRef[] = []
+  for (const part of decoration.split(", ")) {
+    const name = part.trim()
+    if (!name) continue
+    if (name === "HEAD") refs.push({ name: "HEAD", kind: "head" })
+    else if (name.startsWith("HEAD -> ")) {
+      refs.push({ name: name.slice("HEAD -> ".length), kind: "head" })
+    } else if (name.startsWith("tag: ")) refs.push({ name: name.slice(5), kind: "tag" })
+    else if (name === "refs/stash") continue
+    else refs.push({ name, kind: name.includes("/") && !name.startsWith("refs/") ? "remote" : "branch" })
+  }
+  return refs
+}
+
+/**
+ * The latest commits, newest first, parents before children never reordered (topological order).
+ * `all`: every branch, remote branch and tag, not only what the current branch reaches (stashes
+ * are left out). null outside a repository; empty before the first commit.
+ */
+export async function gitLog(cwd: string, all = false): Promise<CommitLog | null> {
   const top = await runRaw(cwd, ["rev-parse", "--show-toplevel"])
   if (!top.ok) return null
   const root = top.stdout.trim()
@@ -518,18 +547,30 @@ export async function gitLog(cwd: string): Promise<CommitLog | null> {
   const result = await runRaw(root, [
     "log",
     `-n${MAX_COMMITS + 1}`,
-    "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s%x1e",
+    "--topo-order",
+    "--decorate=short",
+    "--format=%H%x1f%P%x1f%h%x1f%an%x1f%at%x1f%D%x1f%s%x1e",
+    ...(all ? ["--branches", "--remotes", "--tags", "HEAD"] : []),
   ])
   if (!result.ok) return null
-  const all = result.stdout
+  const listed = result.stdout
     .split("\x1e")
     .map((record) => record.trim())
     .filter(Boolean)
     .map((record): CommitSummary => {
-      const [hash = "", short = "", author = "", time = "0", subject = ""] = record.split("\x1f")
-      return { hash, short, author, time: Number(time), subject }
+      const [hash = "", parents = "", short = "", author = "", time = "0", decoration = "", subject = ""] =
+        record.split("\x1f")
+      return {
+        hash,
+        short,
+        author,
+        time: Number(time),
+        subject,
+        parents: parents.split(" ").filter(Boolean),
+        refs: parseRefs(decoration),
+      }
     })
-  return { commits: all.slice(0, MAX_COMMITS), truncated: all.length > MAX_COMMITS }
+  return { commits: listed.slice(0, MAX_COMMITS), truncated: listed.length > MAX_COMMITS }
 }
 
 interface CommitRange {
