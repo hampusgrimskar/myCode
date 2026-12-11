@@ -1,9 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { XIcon } from "lucide-react"
+import { SparklesIcon, XIcon } from "lucide-react"
 
 import { DiffView, parseDiff } from "@/components/diff-view"
 import { Button } from "@/components/ui/button"
-import type { ChangedFile, ChangesInfo, FileDiffInfo } from "@/lib/agent"
+import { Spinner } from "@/components/ui/spinner"
+import { Textarea } from "@/components/ui/textarea"
+import type {
+  ChangedFile,
+  ChangesInfo,
+  CommitInfo,
+  FileDiffInfo,
+} from "@/lib/agent"
 import { cn } from "@/lib/utils"
 
 const STATUS: Record<
@@ -40,21 +47,33 @@ const STATUS: Record<
 function FileRow({
   file,
   selected,
+  ticked,
   touchedAt,
   onSelect,
+  onTick,
 }: {
   file: ChangedFile
   selected: boolean
+  /** Part of the next commit. */
+  ticked: boolean
   /** When the file last changed in front of the user; the row flashes then. */
   touchedAt: number | undefined
   onSelect: () => void
+  onTick: () => void
 }) {
   const status = STATUS[file.status]
   const slash = file.path.lastIndexOf("/")
   const name = file.path.slice(slash + 1)
   const dir = slash < 0 ? "" : file.path.slice(0, slash)
   return (
-    <li>
+    <li className="flex items-center gap-1">
+      <input
+        type="checkbox"
+        aria-label={`Commit ${file.path}`}
+        checked={ticked}
+        onChange={onTick}
+        className="ml-1.5 size-3.5 shrink-0 cursor-pointer accent-foreground"
+      />
       <button
         // A new key restarts the flash each time the file changes again.
         key={touchedAt}
@@ -63,7 +82,7 @@ function FileRow({
         aria-current={selected ? "true" : undefined}
         onClick={onSelect}
         className={cn(
-          "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
+          "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
           selected && "bg-muted",
           touchedAt !== undefined && "change-flash"
         )}
@@ -112,8 +131,48 @@ interface ChangesPanelProps {
   touched: Record<string, number>
   /** The diff last asked for (may be of another file than the selected one). */
   diff: FileDiffInfo | null
+  /** The last commit made from here. */
+  commit: CommitInfo
+  /** A reply is running (or a session starting): committing waits. */
+  locked: boolean
+  /** The commit message the agent wrote in the chat when asked (null: none yet). */
+  writtenMessage: string | null
+  /** The agent was asked for a message: at work, done, or its reply had none. */
+  writeState: "idle" | "writing" | "done" | "missing"
   onRequestDiff: (path: string) => void
+  /** Asks the agent, in the chat, to write the commit message for these files. */
+  onWriteMessage: (files: ChangedFile[]) => void
+  /** Commits exactly these files. */
+  onCommit: (files: string[], message: string) => void
+  /** The user is writing the next message: forget the result of the last commit. */
+  onCommitEdit: () => void
   onClose: () => void
+}
+
+/** How the last commit went. */
+function CommitNote({ commit }: { commit: CommitInfo }) {
+  if (commit.status === "done") {
+    return (
+      <p
+        role="status"
+        className="px-3 py-2 text-xs text-green-700 dark:text-green-400"
+      >
+        Committed <span className="font-mono">{commit.hash}</span>{" "}
+        {commit.subject}
+      </p>
+    )
+  }
+  if (commit.status === "error") {
+    return (
+      <pre
+        role="alert"
+        className="max-h-28 overflow-auto px-3 py-2 text-xs whitespace-pre-wrap text-destructive"
+      >
+        {commit.error}
+      </pre>
+    )
+  }
+  return null
 }
 
 /**
@@ -124,10 +183,55 @@ export function ChangesPanel({
   changes,
   touched,
   diff,
+  commit,
+  locked,
+  writtenMessage,
+  writeState,
   onRequestDiff,
+  onWriteMessage,
+  onCommit,
+  onCommitEdit,
   onClose,
 }: ChangesPanelProps) {
   const [selected, setSelected] = useState<string | null>(null)
+  // What goes into the next commit: everything, except what the user unticked.
+  const [unticked, setUntickedState] = useState<Set<string>>(() => new Set())
+  // The message field shows what the user typed, else what the agent wrote in the chat.
+  const [typed, setTyped] = useState<string | null>(null)
+  const message = typed ?? writtenMessage ?? ""
+  const ticked = changes.files
+    .filter((f) => !unticked.has(f.path))
+    .map((f) => f.path)
+  const allTicked = ticked.length === changes.files.length
+  const canCommit =
+    !locked &&
+    commit.status !== "committing" &&
+    ticked.length > 0 &&
+    message.trim() !== ""
+  const submit = () => {
+    if (!canCommit) return
+    setTyped(message) // kept if the commit fails
+    onCommit(ticked, message)
+  }
+  // The agent writes the message in the chat; it then shows in the field (unless the user typed).
+  const canWrite =
+    !locked && commit.status !== "committing" && ticked.length > 0
+  const write = () => {
+    if (!canWrite) return
+    setTyped(null)
+    onWriteMessage(changes.files.filter((f) => !unticked.has(f.path)))
+  }
+  const tick = (path: string) =>
+    setUntickedState((prev) => {
+      const next = new Set(prev)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      return next
+    })
+  const tickAll = () =>
+    setUntickedState(
+      allTicked ? new Set(changes.files.map((f) => f.path)) : new Set()
+    )
   const file =
     changes.files.find((f) => f.path === selected) ?? changes.files[0] ?? null
   const path = file?.path
@@ -185,20 +289,37 @@ export function ChangesPanel({
       </header>
 
       {changes.files.length === 0 ? (
-        <p className="p-3 text-muted-foreground">
-          No changes since the last commit. Files the agent changes show up here
-          as it works.
-        </p>
+        <>
+          <p className="p-3 text-muted-foreground">
+            No changes since the last commit. Files the agent changes show up
+            here as it works.
+          </p>
+          <CommitNote commit={commit} />
+        </>
       ) : (
         <>
+          <label className="flex cursor-pointer items-center gap-2 border-b px-3 py-1 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={allTicked}
+              ref={(el) => {
+                if (el) el.indeterminate = !allTicked && ticked.length > 0
+              }}
+              onChange={tickAll}
+              className="size-3.5 cursor-pointer accent-foreground"
+            />
+            {ticked.length} of {changes.files.length} selected for commit
+          </label>
           <ul className="max-h-[35%] shrink-0 overflow-y-auto border-b p-1">
             {changes.files.map((f) => (
               <FileRow
                 key={f.path}
                 file={f}
                 selected={f.path === path}
+                ticked={!unticked.has(f.path)}
                 touchedAt={touched[f.path]}
                 onSelect={() => setSelected(f.path)}
+                onTick={() => tick(f.path)}
               />
             ))}
             {changes.truncated && (
@@ -232,6 +353,71 @@ export function ChangesPanel({
               <DiffView lines={lines} />
             )}
           </div>
+          <form
+            className="flex flex-col gap-2 border-t p-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              submit()
+            }}
+          >
+            <Textarea
+              aria-label="Commit message"
+              placeholder={
+                writeState === "writing"
+                  ? "The agent is writing a message…"
+                  : "Commit message"
+              }
+              // Not while the agent writes it: its message would come in under the user's hands.
+              disabled={writeState === "writing"}
+              rows={2}
+              value={message}
+              onChange={(event) => {
+                setTyped(event.target.value)
+                onCommitEdit()
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                  event.preventDefault()
+                  submit()
+                }
+              }}
+              className="max-h-32 min-h-14 resize-none text-sm"
+            />
+            {writeState === "missing" && (
+              <p className="text-xs text-muted-foreground">
+                The agent's reply had no commit message block. Copy it from the
+                chat.
+              </p>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={!canWrite}
+                title="Ask the agent, in the chat, to write a message for the ticked files"
+                onClick={write}
+              >
+                {writeState === "writing" ? (
+                  <Spinner className="motion-reduce:animate-none" aria-hidden />
+                ) : (
+                  <SparklesIcon aria-hidden />
+                )}
+                {writeState === "writing" ? "Writing…" : "Write message"}
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={!canCommit}
+                title={locked ? "Wait for the reply to finish" : undefined}
+              >
+                {commit.status === "committing"
+                  ? "Committing…"
+                  : `Commit ${ticked.length} file${ticked.length === 1 ? "" : "s"}`}
+              </Button>
+            </div>
+          </form>
+          <CommitNote commit={commit} />
         </>
       )}
     </section>
