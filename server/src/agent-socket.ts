@@ -2,6 +2,7 @@ import type { WebSocket } from "ws"
 import { AgentSession, UserError, type PermissionRequest } from "./acp-session.js"
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
+import { layoutGraph } from "./graph.js"
 import {
   GitError,
   gitBranch,
@@ -50,8 +51,9 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "get_diff", path }                 the diff of a changed file (handled at once, also
  *                                              while a reply runs)
  *   { type: "refresh_changes" }                send "changes" again (at once)
- *   { type: "get_log" }                        the latest commits of the current branch
- *                                              (answer "log"; at once, also while a reply runs)
+ *   { type: "get_log", all? }                  the latest commits, of the current branch or (all)
+ *                                              of every branch and tag (answer "log"; at once,
+ *                                              also while a reply runs)
  *   { type: "get_stashes" }                    the stashes ("stashes"; at once, also while a reply runs)
  *   { type: "stash", files, message }          stash exactly these changed files (paths as in
  *                                              "changes"; new files too) under this message
@@ -98,9 +100,11 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "diff", path, text, binary, partial }   answer to get_diff: unified diff with the whole
  *                                              file as context (partial = only a few lines
  *                                              around each change); { path, error } if it failed
- *   { type: "log", commits, truncated }        answer to get_log: commits [{ hash, short, author,
- *                                              time (s), subject }], newest first, at most 100;
- *                                              or { error }
+ *   { type: "log", commits, width, truncated }   answer to get_log: commits [{ hash, short,
+ *                                              author, time (s), subject, parents, refs: [{ name,
+ *                                              kind head|branch|remote|tag }], graph: { column,
+ *                                              top, through, bottom } }], newest first, at most
+ *                                              100; width = columns of the graph; or { error }
  *   { type: "stashes", stashes }               answer to get_stashes, and after each stash change:
  *                                              [{ index, hash, message, branch, time (s) }] newest
  *                                              first; or { error }. Their files and diffs: get_commit
@@ -153,7 +157,7 @@ export type ClientMessage =
   | { type: "push" }
   | { type: "get_diff"; path: string }
   | { type: "refresh_changes" }
-  | { type: "get_log" }
+  | { type: "get_log"; all?: boolean }
   | { type: "get_stashes" }
   | { type: "stash"; files: string[]; message: string }
   | { type: "stash_action"; action: "apply" | "pop" | "drop"; index: number; hash: string }
@@ -736,9 +740,14 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
     if (message?.type === "get_log") {
       void answer({ type: "log" }, async () => {
-        const log = await gitLog(cwd)
+        const log = await gitLog(cwd, message.all === true)
         if (!log) throw new GitError("Not a git repository")
-        return { ...log }
+        const { rows, width } = layoutGraph(log.commits)
+        return {
+          commits: log.commits.map((commit, i) => ({ ...commit, graph: rows[i] })),
+          width,
+          truncated: log.truncated,
+        }
       })
       return
     }
