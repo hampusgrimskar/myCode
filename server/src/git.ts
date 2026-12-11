@@ -76,13 +76,17 @@ interface RawResult {
 function runRaw(
   cwd: string,
   args: string[],
-  { okCodes = [0], maxBuffer = 16 * 1024 * 1024 }: { okCodes?: number[]; maxBuffer?: number } = {}
+  {
+    okCodes = [0],
+    maxBuffer = 16 * 1024 * 1024,
+    timeout = STATUS_TIMEOUT_MS,
+  }: { okCodes?: number[]; maxBuffer?: number; timeout?: number } = {}
 ) {
   return new Promise<RawResult>((resolve) => {
     execFile(
       "git",
       ["-C", cwd, ...args],
-      { timeout: STATUS_TIMEOUT_MS, maxBuffer, encoding: "utf8" },
+      { timeout, maxBuffer, encoding: "utf8" },
       (error, stdout, stderr) => {
         const code = (error as { code?: unknown } | null)?.code
         resolve({
@@ -250,21 +254,10 @@ export async function gitDiff(cwd: string, file: string): Promise<FileDiff> {
   const entry = repo.files.find((candidate) => candidate.path === file)
   if (!entry) throw new GitError(`No changes in ${file}`)
 
-  const diff = (args: string[]) =>
-    runRaw(repo.root, ["diff", "--no-renames", ...args], { okCodes: [0, 1], maxBuffer: MAX_DIFF_BYTES })
-  const load = async (context: number): Promise<RawResult> => {
-    const unified = `--unified=${context}`
-    // New files are not known to git yet: compare with nothing (exit code 1 = differences).
-    if (entry.status === "?") return diff(["--no-index", unified, "--", "/dev/null", file])
-    if (repo.hasHead) return diff(["HEAD", unified, "--", file])
-    const staged = await diff(["--cached", unified, "--", file]) // no commit yet
-    return staged.ok && staged.stdout ? staged : diff([unified, "--", file])
-  }
-
-  let result = await load(FULL_CONTEXT)
+  let result = await rawDiff(repo, entry, FULL_CONTEXT)
   let partial = false
   if (result.overflow) {
-    result = await load(5)
+    result = await rawDiff(repo, entry, 5)
     partial = true
   }
   if (!result.ok) throw new GitError(result.stderr.trim() || `Could not diff ${file}`)
@@ -304,4 +297,65 @@ export async function gitDiffTexts(before: string, after: string): Promise<{ tex
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+}
+
+/** A commit may run hooks (a linter, tests): more time than a status lookup. */
+const COMMIT_TIMEOUT_MS = 120_000
+
+/** The end of what git (or a hook) printed, for an error message. */
+function tail(result: RawResult) {
+  return (result.stderr + "\n" + result.stdout).trim().slice(-800)
+}
+
+/**
+ * Commits exactly the given files (relative to the repository root, as listed by gitStatus):
+ * new and deleted ones too. Other changes stay as they are, also files that were staged before.
+ * Hooks run as usual; if one fails nothing is committed (the files stay staged) and `message`
+ * is its output. Only files that are listed as changed are accepted.
+ */
+export async function gitCommit(
+  cwd: string,
+  files: string[],
+  message: string
+): Promise<{ hash: string; subject: string }> {
+  const text = message.trim()
+  if (!text) throw new GitError("Write a commit message.")
+  if (files.length === 0) throw new GitError("Choose the files to commit.")
+  const repo = await repoStatus(cwd)
+  if (!repo) throw new GitError("Not a git repository")
+  listedEntries(repo, files)
+  const options = { timeout: COMMIT_TIMEOUT_MS }
+  // add -A also records new and deleted files; "--only -- files" then commits just those, which
+  // also works before the first commit.
+  const add = await runRaw(repo.root, ["add", "-A", "--", ...files], options)
+  if (!add.ok) throw new GitError(tail(add) || "git add failed")
+  const commit = await runRaw(repo.root, ["commit", "--only", "-m", text, "--", ...files], options)
+  if (!commit.ok) throw new GitError(tail(commit) || "git commit failed")
+  const hash = (await runRaw(repo.root, ["rev-parse", "--short", "HEAD"])).stdout.trim()
+  return { hash, subject: text.split("\n")[0] }
+}
+
+/** The entries of these files; one that is not listed as changed (any more) is an error. */
+function listedEntries(repo: RepoStatus, files: string[]): ChangedFile[] {
+  const byPath = new Map(repo.files.map((file) => [file.path, file]))
+  const missing = files.filter((file) => !byPath.has(file))
+  if (missing.length > 0) {
+    const names = missing.slice(0, 3).join(", ") + (missing.length > 3 ? ", …" : "")
+    throw new GitError(`No longer changed: ${names}. Look at the list again.`)
+  }
+  return files.map((file) => byPath.get(file)!)
+}
+
+/** The raw diff of one changed file against the last commit, with `context` lines of context. */
+function rawDiff(repo: RepoStatus, entry: ChangedFile, context: number): Promise<RawResult> {
+  const diff = (args: string[]) =>
+    runRaw(repo.root, ["diff", "--no-renames", ...args], { okCodes: [0, 1], maxBuffer: MAX_DIFF_BYTES })
+  const unified = `--unified=${context}`
+  // New files are not known to git yet: compare with nothing (exit code 1 = differences).
+  if (entry.status === "?") return diff(["--no-index", unified, "--", "/dev/null", entry.path])
+  if (repo.hasHead) return diff(["HEAD", unified, "--", entry.path])
+  // No commit yet: what is staged, else what is in the working tree.
+  return diff(["--cached", unified, "--", entry.path]).then((staged) =>
+    staged.ok && staged.stdout ? staged : diff([unified, "--", entry.path])
+  )
 }

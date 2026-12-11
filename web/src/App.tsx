@@ -14,7 +14,13 @@ import { SessionSidebar } from "@/components/session-sidebar"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
 import { ToolCallEntry } from "@/components/tool-call-entry"
 import { Button } from "@/components/ui/button"
-import { isWaitingForAnswer, useAgent, type ChatEntry } from "@/lib/agent"
+import {
+  isWaitingForAnswer,
+  useAgent,
+  type ChangedFile,
+  type ChatEntry,
+} from "@/lib/agent"
+import { commitMessagePrompt, extractCommitMessage } from "@/lib/commit-message"
 import { cn } from "@/lib/utils"
 
 /** Where the width of the Changes panel is remembered. */
@@ -111,6 +117,32 @@ export function App() {
   const clampChangesWidth = (width: number) =>
     Math.round(Math.min(maxChangesWidth(), Math.max(CHANGES_MIN_WIDTH, width)))
   const saveChangesWidth = (width: number) => localStorage.setItem(CHANGES_WIDTH_KEY, String(width))
+  // The commit message: the button asks the agent in the chat, and its reply, once it holds a
+  // commit block, fills the message field of the Changes panel. `from` is where its entries start.
+  const [write, setWrite] = useState<{ conversation: number; from: number } | null>(null)
+  const writeFrom = write?.conversation === agent.conversation ? write.from : null
+  const writeReplies = writeFrom === null ? [] : entries.slice(writeFrom).filter((e) => e.role === "agent")
+  const writtenMessage =
+    writeReplies.map((e) => extractCommitMessage(e.text)).findLast((m) => m !== null) ?? null
+  const writeState =
+    writeFrom === null
+      ? "idle"
+      : writtenMessage !== null
+        ? "done"
+        : running
+          ? "writing"
+          : writeReplies.length > 0
+            ? "missing"
+            : "idle"
+  const writeCommitMessage = (files: ChangedFile[]) => {
+    if (agent.send(commitMessagePrompt(files))) {
+      setWrite({ conversation: agent.conversation, from: entries.length })
+    }
+  }
+  const commitFiles = (files: string[], message: string) => {
+    setWrite(null) // the next commit starts with an empty message
+    agent.commitFiles(files, message)
+  }
   // A running tool shows its own spinner, so no "Thinking…" below it.
   const last = entries.at(-1)
   const toolRunning =
@@ -336,10 +368,19 @@ export function App() {
           >
             {agent.changes && (
               <ChangesPanel
+                // A new form after each commit: its message and ticks are used up.
+                key={agent.commit.count}
                 changes={agent.changes}
                 touched={agent.touched}
                 diff={agent.diff}
+                commit={agent.commit}
+                locked={!connected || running || pending}
                 onRequestDiff={agent.requestDiff}
+                writtenMessage={writtenMessage}
+                writeState={writeState}
+                onWriteMessage={writeCommitMessage}
+                onCommit={commitFiles}
+                onCommitEdit={agent.clearCommit}
                 onClose={toggleChanges}
               />
             )}

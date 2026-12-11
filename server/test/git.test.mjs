@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdir, mkdtemp, realpath, rm, unlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, realpath, rm, unlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { after, before, describe, test } from "node:test"
-import { gitBranch, gitBranches, gitDiff, gitStatus, gitSwitch } from "../dist/git.js"
+import { gitBranch, gitBranches, gitCommit, gitDiff, gitStatus, gitSwitch } from "../dist/git.js"
 
 const git = (cwd, ...args) =>
   execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()
@@ -153,5 +153,86 @@ describe("gitStatus and gitDiff", () => {
     const changes = await gitStatus(repo)
     assert.equal(changes.files.length, 300)
     assert.equal(changes.truncated, true)
+  })
+})
+
+describe("gitCommit", () => {
+  let dir
+  before(async () => {
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-commit-")))
+  })
+  after(() => rm(dir, { recursive: true, force: true }))
+
+  async function repoWith(name, files) {
+    const repo = path.join(dir, name)
+    await mkdir(repo, { recursive: true })
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    git(repo, "config", "user.name", "Test")
+    git(repo, "config", "user.email", "test@example.com")
+    for (const [file, text] of Object.entries(files)) await writeFile(path.join(repo, file), text)
+    git(repo, "add", ".")
+    git(repo, "commit", "--quiet", "-m", "base")
+    return repo
+  }
+  const committed = (repo) => git(repo, "show", "--name-only", "--format=", "HEAD").split("\n").filter(Boolean).sort()
+
+  test("commits exactly the chosen files, new and deleted ones too; other changes stay", async () => {
+    const repo = await repoWith("partial", { "a.txt": "1\n", "gone.txt": "2\n", "keep.txt": "3\n" })
+    await writeFile(path.join(repo, "a.txt"), "1b\n")
+    await writeFile(path.join(repo, "new file.txt"), "new\n")
+    await unlink(path.join(repo, "gone.txt"))
+    await writeFile(path.join(repo, "staged.txt"), "staged\n")
+    git(repo, "add", "staged.txt") // staged earlier, not chosen
+    await writeFile(path.join(repo, "keep.txt"), "3b\n") // changed, not chosen
+
+    const result = await gitCommit(repo, ["a.txt", "new file.txt", "gone.txt"], "  Chosen files\n\nWith a body.  ")
+    assert.equal(result.subject, "Chosen files")
+    assert.equal(result.hash, git(repo, "rev-parse", "--short", "HEAD"))
+    assert.equal(git(repo, "log", "-1", "--format=%B").trim(), "Chosen files\n\nWith a body.")
+    assert.deepEqual(committed(repo), ["a.txt", "gone.txt", "new file.txt"])
+    const rest = (await gitStatus(repo)).files.map((f) => `${f.status}:${f.path}`)
+    assert.deepEqual(rest, ["M:keep.txt", "A:staged.txt"])
+  })
+
+  test("a message that starts with a dash, and a subfolder as working directory", async () => {
+    const repo = await repoWith("dash", { "a.txt": "1\n" })
+    await mkdir(path.join(repo, "sub"))
+    await writeFile(path.join(repo, "a.txt"), "2\n")
+    await gitCommit(path.join(repo, "sub"), ["a.txt"], "-fix: a dash")
+    assert.equal(git(repo, "log", "-1", "--format=%s"), "-fix: a dash")
+  })
+
+  test("a repository without a first commit", async () => {
+    const repo = path.join(dir, "unborn")
+    await mkdir(repo)
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    git(repo, "config", "user.name", "Test")
+    git(repo, "config", "user.email", "test@example.com")
+    await writeFile(path.join(repo, "a.txt"), "a\n")
+    await writeFile(path.join(repo, "b.txt"), "b\n")
+    await gitCommit(repo, ["a.txt"], "first")
+    assert.deepEqual(committed(repo), ["a.txt"])
+    assert.deepEqual((await gitStatus(repo)).files.map((f) => f.path), ["b.txt"])
+  })
+
+  test("refuses an empty message, no files and files that are not changed", async () => {
+    const repo = await repoWith("refuse", { "a.txt": "1\n", "clean.txt": "c\n" })
+    await writeFile(path.join(repo, "a.txt"), "2\n")
+    await assert.rejects(gitCommit(repo, ["a.txt"], "  \n "), /Write a commit message/)
+    await assert.rejects(gitCommit(repo, [], "msg"), /Choose the files/)
+    await assert.rejects(gitCommit(repo, ["a.txt", "clean.txt"], "msg"), /No longer changed: clean.txt/)
+    await assert.rejects(gitCommit(repo, ["../outside.txt"], "msg"), /No longer changed/)
+    await assert.rejects(gitCommit(dir, ["a.txt"], "msg"), /Not a git repository/)
+    assert.equal(git(repo, "log", "--format=%s"), "base") // nothing was committed
+  })
+
+  test("a failing hook: its output is the error and nothing is committed", async () => {
+    const repo = await repoWith("hook", { "a.txt": "1\n" })
+    const hook = path.join(repo, ".git", "hooks", "pre-commit")
+    await writeFile(hook, "#!/bin/sh\necho 'lint failed: a.txt' >&2\nexit 1\n")
+    await chmod(hook, 0o755)
+    await writeFile(path.join(repo, "a.txt"), "2\n")
+    await assert.rejects(gitCommit(repo, ["a.txt"], "msg"), /lint failed: a.txt/)
+    assert.equal(git(repo, "log", "--format=%s"), "base")
   })
 })

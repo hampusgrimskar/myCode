@@ -2,7 +2,7 @@ import type { WebSocket } from "ws"
 import { AgentSession, UserError, type PermissionRequest } from "./acp-session.js"
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
-import { GitError, gitBranch, gitBranches, gitDiff, gitStatus, gitSwitch } from "./git.js"
+import { GitError, gitBranch, gitBranches, gitCommit, gitDiff, gitStatus, gitSwitch } from "./git.js"
 import type { SessionStore } from "./session-store.js"
 
 /**
@@ -21,6 +21,9 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "get_diff", path }                 the diff of a changed file (handled at once, also
  *                                              while a reply runs)
  *   { type: "refresh_changes" }                send "changes" again (at once)
+ *   { type: "commit", files, message }         commit exactly these changed files (paths as in
+ *                                              "changes") with this message; the answer is
+ *                                              "commit_result", then "git" and "changes"
  *   { type: "open_session", connectorId, sessionId }   open a saved session from "sessions", in
  *                                              its folder ("cwd" first if that differs)
  *   { type: "permission_response", id, optionId }   answer a permission_request (null = cancel);
@@ -50,6 +53,9 @@ import type { SessionStore } from "./session-store.js"
  *                                              mtime }], null outside a repo); sent when they
  *                                              change: after each finished tool call, about
  *                                              every 1.5 s while a reply runs, and after it
+ *   { type: "commit_result", hash, subject }   the commit was made; or { error } (a hook failed,
+ *                                              no identity set, ...): an answer, not an "error"
+ *                                              message, which would stop a running reply in the UI
  *   { type: "diff", path, text, binary, partial }   answer to get_diff: unified diff with the whole
  *                                              file as context (partial = only a few lines
  *                                              around each change); { path, error } if it failed
@@ -82,6 +88,7 @@ export type ClientMessage =
   | { type: "switch_branch"; branch: string }
   | { type: "get_diff"; path: string }
   | { type: "refresh_changes" }
+  | { type: "commit"; files: string[]; message: string }
   | { type: "permission_response"; id: string; optionId: string | null }
   | { type: "cancel" }
 
@@ -103,9 +110,13 @@ class StartError extends Error {
   }
 }
 
-/** The start of a prompt, as a title until the agent names the session. */
+/**
+ * The start of a prompt, as a title until the agent names the session. A leading
+ * `<my-code-request …>` marker (a request the UI shows as a one-line note, e.g. for a commit
+ * message) is skipped.
+ */
 function promptTitle(text: string) {
-  const line = text.trim().split("\n")[0].trim()
+  const line = text.replace(/^\s*<my-code-request[^>]*>\s*/, "").trim().split("\n")[0].trim()
   return line.length > 80 ? `${line.slice(0, 79)}…` : line
 }
 
@@ -114,6 +125,32 @@ function promptTitle(text: string) {
  * folder a session was created in in its context (Kiro: "The workspace root is: …"), and there
  * is no request to change it. The UI hides it in replayed history (web/src/lib/agent.ts).
  */
+/** A commit made from the Changes panel, which the agent did not see (the app ran git). */
+export interface MadeCommit {
+  hash: string
+  subject: string
+  files: string[]
+}
+
+/**
+ * Put before the next message to the agent after the user committed from the Changes panel: the
+ * app runs `git commit` itself, outside the session, so the agent would not know. Hidden in
+ * replayed history like folderNote (web/src/lib/agent.ts). Text from the user is kept from closing
+ * the note.
+ */
+export function commitNote(commits: MadeCommit[]) {
+  const plain = (text: string) => text.replaceAll("<", "‹")
+  const lines = commits.map((commit) => {
+    const shown = commit.files.slice(0, 6).map(plain).join(", ")
+    const more = commit.files.length > 6 ? `, and ${commit.files.length - 6} more` : ""
+    return `- ${commit.hash} "${plain(commit.subject)}" (${shown}${more})`
+  })
+  return (
+    "<my-code-context>Since your last message the user committed with git; the app did it, " +
+    `not you:\n${lines.join("\n")}\nThose files are no longer uncommitted.</my-code-context>\n\n`
+  )
+}
+
 export function folderNote(folder: string) {
   return (
     `<my-code-context>The working directory is now ${folder}. Use it as the workspace root; ` +
@@ -144,6 +181,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   let nextPermissionId = 1
   /** Set when the open session runs in another folder than its context says (see folderNote). */
   let pendingFolderNote: string | null = null
+  /** Commits the user made from the Changes panel that the agent has not been told about. */
+  let pendingCommits: { session: AgentSession; commits: MadeCommit[] } | null = null
 
   const send = (message: object) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
@@ -377,11 +416,16 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       })
       if (added) await sendSessions()
       const note = pendingFolderNote
+      // Commits of the user, told to this session only (a new one never saw those changes).
+      const commits = pendingCommits?.session === active ? pendingCommits.commits : []
+      pendingCommits = null
       // The agent changes files during the turn: keep the changed files up to date.
       clearInterval(changesPoll)
       changesPoll = setInterval(() => void sendChanges(), CHANGES_POLL_MS)
       try {
-        const stopReason = await active.prompt(note ? folderNote(note) + text : text)
+        const stopReason = await active.prompt(
+          (note ? folderNote(note) : "") + (commits.length > 0 ? commitNote(commits) : "") + text
+        )
         if (active === session && pendingFolderNote === note) pendingFolderNote = null
         send({ type: "turn_end", stopReason })
       } finally {
@@ -464,6 +508,28 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         await sendGit() // the current state either way
         await sendChanges()
       }
+    },
+
+    async commit({ files, message }) {
+      if (!Array.isArray(files) || !files.every((f) => typeof f === "string") || typeof message !== "string") {
+        throw new UserError("Expected { type: 'commit', files, message }")
+      }
+      try {
+        const { hash, subject } = await gitCommit(cwd, files as string[], message)
+        send({ type: "commit_result", hash, subject })
+        // Tell the agent of this session with its next message (there is none to tell without one).
+        if (session) {
+          const earlier = pendingCommits?.session === session ? pendingCommits.commits : []
+          pendingCommits = {
+            session,
+            commits: [...earlier, { hash, subject, files: files as string[] }],
+          }
+        }
+      } catch (error) {
+        send({ type: "commit_result", error: error instanceof Error ? error.message : String(error) })
+      }
+      await sendGit()
+      await sendChanges()
     },
 
     async open_session({ connectorId, sessionId }) {

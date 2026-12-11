@@ -37,19 +37,78 @@ its change in context above Allow/Deny.
 
 ## In progress
 
-_Nothing in progress._
+### Commit box in the Changes panel (branch `feat/commit-box`)
+- Why (user): step 1 of the git work: commit from the panel, files ticked by default, a plain
+  message field. Agreed order: commit box, then a History tab (the tab bar appears with it), then
+  branches / pull / push. "Changes" and "Source control" as two tabs was rejected: the commit box
+  belongs with the file list.
+- Done so far: `git.ts` `gitCommit()`: `git add -A -- files` then `git commit --only -m message --
+  files` (only the chosen files, new and deleted ones too; other staged work stays staged; works
+  before the first commit, checked); files must be listed as changed; hooks run normally and their
+  output is the error (nothing is committed), 120 s limit. `/ws` `commit { files, message }` →
+  `commit_result { hash, subject }` or `{ error }` (an answer, not an `error` message, which would
+  stop a running reply in the UI), then `git` and `changes` again. Web (`changes-panel.tsx`): a
+  checkbox per file and a select-all with "N of M selected for commit" (indeterminate), a message
+  field (Cmd/Ctrl+Enter commits), "Commit N files", the result below ("Committed 09fc2ac Test
+  commit" or the error), disabled with a hint while a reply runs; the form starts afresh after each
+  commit. 6 new tests, `npm test` 83/83 (3 runs). Build, lint, typecheck clean.
+- Verified in the browser (temp repo with a modified, two deleted, a new and a separately staged
+  file): unticking one file gave "Commit 4 files"; HEAD contained exactly those four (deletions
+  included), the unticked new file stayed, the message cleared and the note showed the hash; with
+  a failing pre-commit hook the hook's output was shown, the message was kept and no commit was
+  made; the button was disabled while Kiro waited for approval and enabled after; console 0
+  errors. Test sessions deleted.
+- "Write message" button (user, before the PR): the agent of the conversation writes the message,
+  visibly in the chat. First built as a throwaway session of the same agent (no conversation
+  context, only the diff; Claude Code left a session file behind each time); replaced after the
+  user's idea of using the real session, which knows what it did. The button sends a normal chat
+  message ("Write a git commit message for these changed files: - modified a.txt (+2 -2) …",
+  asks for the message in a fenced `commit` block, "Do not commit anything"). The request is
+  wrapped in `<my-code-request kind="commit-message" files="N">…</my-code-request>`: the agent gets
+  all of it, but the chat (and a replay of the session) shows only "Asked for a commit message
+  (N files)" (user's wish; `commitMessageNotice()`), and the sidebar title skips the marker
+  (`promptTitle`). The agent's reply with the block stays visible. Once the agent's
+  reply holds a complete block (`web/src/lib/commit-message.ts`), it fills the message field:
+  text the user typed wins, "Write message" again replaces it, committing clears it, no block
+  gives a note to copy it from the chat. No server change (the throwaway-session code is gone; the
+  `rawDiff` / `listedEntries` refactor in `git.ts` stays). Price: the exchange stays in the
+  conversation and its context. 84 tests.
+- Verified with real `kiro-cli`: Kiro changed greet.js and added a test (two Allows), the panel
+  opened by itself; "Write message" showed "Writing…" and 2.5 s later the box held "Add name
+  parameter to greet" + body, with the request and the reply visible in the chat and no
+  permission prompt (the agent used what it knew); typed text stayed while the agent wrote;
+  asking again replaced it; the commit had subject and body, the panel said "Committed a1edfae …",
+  and a new file started with an empty box; the finder handles a block still being written,
+  several blocks, other fences and none; console 0 errors. With the one-line note: the chat showed
+  one user bubble and "Asked for a commit message (1 file)", Kiro ran `git diff` (Allow) and the
+  box filled; after a reload and reopening the session the replay showed the same note and none of
+  the request text; the sidebar title was Kiro's. Test sessions deleted.
+- While the agent writes the message (user): the message box is disabled, with the placeholder "The
+  agent is writing a message…", instead of a "Wait for the reply to finish." text; the Commit button
+  only has that as a tooltip. A normal reply leaves the box usable. Checked with real `kiro-cli`
+  (box disabled 0.0-3.3 s, then filled and enabled; no hint text at any time).
+- The commit itself is told to the agent (user): the app runs `git commit` outside the session, so
+  the next message of that session gets a hidden `<my-code-context>` note in front ("Since your last
+  message the user committed with git; the app did it, not you: - a1edfae "subject" (files)"),
+  once, only for the session that was open at the commit (compared as objects, not ids), several
+  commits in one note; `commitNote()` in `agent-socket.ts`, hidden in replays together with the
+  folder note (the web strips several notes now). 85 tests. Verified with real `kiro-cli`: after a
+  commit from the panel Kiro, asked without tools, answered with the exact hash (4f68afd); the chat
+  showed only what was typed, and the replay of the reopened session showed no note.
+- Next step: commit and open a PR.
 
 ## Next up
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
 1. **More integrated git features, the rest** (user). The Changes panel (live changed files and
-   diffs) and the preview of an edit in the permission request are done. Next, in this order: (a)
-   commit (message field, all changes or ticked files), (b) new branch from the branch picker,
-   (c) pull/push, (d) remote branches and a search field in the branch list. Ideas: next /
-   previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's
-   file tools (only replace and write are known), and `MultiEdit` of Claude Code. Keep using plain
-   `git` via `server/src/git.ts` and never force anything without asking.
+   diffs), the preview of an edit in the permission request and the commit box are done. Next, in
+   this order: (a) a **History tab** next to Changes (the tab bar appears with it): the commits of
+   the current branch, click one for its files and diffs, (b) new branch from the branch picker,
+   (c) pull/push (small buttons next to Commit), (d) remote branches and a search field in the
+   branch list. Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
+   are known), and `MultiEdit` of Claude Code. Keep using plain `git` via `server/src/git.ts` and
+   never force anything without asking.
 2. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
 3. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
    above the reply. Kiro sends it for some models (seen with `claude-opus-4.6` at max effort).

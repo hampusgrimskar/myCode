@@ -575,6 +575,21 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
+  test("a leading my-code-request marker is not the title of the session", async () => {
+    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-title-")))
+    const c = await open(server)
+    send(c, { type: "set_cwd", path: folder })
+    await c.until((m) => m.type === "cwd")
+    send(c, { type: "start", connectorId: "v3" })
+    await c.until((m) => m.type === "session")
+    c.prompt('<my-code-request kind="commit-message" files="1">\nWrite a git commit message for these changed files:\n\n- x\n</my-code-request>', "v3")
+    const list = await c.until((m) => m.type === "sessions" && m.sessions.some((s) => s.cwd === folder))
+    assert.equal(list.sessions.find((s) => s.cwd === folder).title, "Write a git commit message for these changed files:")
+    await c.until((m) => m.type === "turn_end")
+    c.socket.close()
+    await rm(folder, { recursive: true, force: true })
+  })
+
   test("V3 sessions: stored on the first prompt, new_session starts another, open_session replays one", async () => {
     // A folder of its own, to tell its sessions from those of other tests (all are listed).
     const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-sessions-")))
@@ -832,6 +847,91 @@ describe("agent socket", () => {
     send(c, { type: "permission_response", id: other.id, optionId: "allow_once" })
     await c.until((m) => m.type === "turn_end")
     c.socket.close()
+  })
+
+  test("commit: the chosen files are committed and the changes and the branch are sent again", async () => {
+    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-commit-")))
+    const g = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()
+    g("init", "--quiet", "--initial-branch=main")
+    await writeFile(path.join(repo, "a.txt"), "1\n")
+    g("add", ".")
+    g("commit", "--quiet", "-m", "base")
+    await writeFile(path.join(repo, "a.txt"), "2\n")
+    await writeFile(path.join(repo, "b.txt"), "b\n")
+    g("config", "user.name", "t")
+    g("config", "user.email", "t@t")
+    const c = await open(server)
+    send(c, { type: "set_cwd", path: repo })
+    const before = await c.until((m) => m.type === "changes" && m.files?.length === 2)
+    assert.deepEqual(before.files.map((f) => f.path), ["a.txt", "b.txt"])
+
+    c.messages.length = 0
+    send(c, { type: "commit", files: ["a.txt"], message: "Change a" })
+    const result = await c.until((m) => m.type === "commit_result")
+    assert.equal(result.subject, "Change a")
+    assert.equal(result.hash, g("rev-parse", "--short", "HEAD"))
+    const after = await c.until((m) => m.type === "changes" && m.files?.length === 1)
+    assert.deepEqual(after.files.map((f) => f.path), ["b.txt"])
+
+    // A refusal is an answer, not an "error" message.
+    c.messages.length = 0
+    send(c, { type: "commit", files: ["b.txt"], message: "  " })
+    assert.match((await c.until((m) => m.type === "commit_result")).error, /Write a commit message/)
+    send(c, { type: "commit", files: "b.txt", message: "x" })
+    await c.until((m) => m.type === "error" && /Expected/.test(m.message))
+    c.socket.close()
+    await rm(repo, { recursive: true, force: true })
+  })
+
+  test("a commit from the panel is told to the agent of that session with its next message only", async () => {
+    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-told-")))
+    const g = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()
+    g("init", "--quiet", "--initial-branch=main")
+    await writeFile(path.join(repo, "a.txt"), "1\n")
+    g("add", ".")
+    g("commit", "--quiet", "-m", "base")
+    g("config", "user.name", "t")
+    g("config", "user.email", "t@t")
+    const c = await open(server)
+    send(c, { type: "set_cwd", path: repo })
+    await c.until((m) => m.type === "cwd")
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+
+    await writeFile(path.join(repo, "a.txt"), "2\n")
+    send(c, { type: "commit", files: ["a.txt"], message: "Change <a> to 2" })
+    const { hash } = await c.until((m) => m.type === "commit_result")
+    await writeFile(path.join(repo, "b.txt"), "b\n")
+    send(c, { type: "commit", files: ["b.txt"], message: "Add b" })
+    const second = await c.until((m) => m.type === "commit_result" && m.hash !== hash)
+
+    c.messages.length = 0
+    c.prompt("next")
+    await c.until((m) => m.type === "turn_end")
+    const reply = textOf(c.messages)
+    assert.ok(reply.startsWith("echo: <my-code-context>Since your last message the user committed with git"), reply)
+    assert.ok(reply.includes(`- ${hash} "Change ‹a> to 2" (a.txt)`), reply) // "<" cannot close the note
+    assert.ok(reply.includes(`- ${second.hash} "Add b" (b.txt)`), reply)
+    assert.ok(/<\/my-code-context>\s*next \(session/.test(reply), reply)
+
+    c.messages.length = 0
+    c.prompt("again")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /^echo: again \(/) // told once
+
+    // A new conversation was not there and is not told.
+    await writeFile(path.join(repo, "c.txt"), "c\n")
+    send(c, { type: "commit", files: ["c.txt"], message: "Add c" })
+    await c.until((m) => m.type === "commit_result" && m.hash && m.subject === "Add c")
+    c.messages.length = 0
+    send(c, { type: "new_session", connectorId: "fake" })
+    await c.until((m) => m.type === "session") // (the fake agent numbers its sessions from 1 again)
+    c.messages.length = 0
+    c.prompt("fresh")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /^echo: fresh \(/)
+    c.socket.close()
+    await rm(repo, { recursive: true, force: true })
   })
 
   test("set_option before any session is an error", async () => {

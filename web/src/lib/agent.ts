@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { token, wsUrl } from "@/lib/api"
+import { commitMessageNotice } from "@/lib/commit-message"
 
 // Mirrors the /ws messages in server/src/agent-socket.ts.
 export interface ConnectorInfo {
@@ -135,6 +136,18 @@ export interface FileDiffInfo {
   error?: string
 }
 
+/** Where a commit from the Changes panel stands. */
+export interface CommitInfo {
+  status: "idle" | "committing" | "done" | "error"
+  /** After a commit: its short hash and first line. */
+  hash?: string
+  subject?: string
+  /** Why it failed (a hook, no identity set, ...). */
+  error?: string
+  /** Commits made so far, to start the panel's form afresh after each. */
+  count: number
+}
+
 type ServerMessage =
   | { type: "hello"; connectors: ConnectorInfo[]; cwd: string }
   | ({ type: "session" } & SessionInfo)
@@ -143,6 +156,7 @@ type ServerMessage =
   | { type: "cwd"; path: string }
   | { type: "git"; branch: string | null; branches: string[] }
   | { type: "changes"; files: ChangedFile[] | null; truncated: boolean }
+  | { type: "commit_result"; hash?: string; subject?: string; error?: string }
   | { type: "diff"; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
   | { type: "user_text"; text: string }
   | { type: "agent_text"; text: string }
@@ -174,10 +188,11 @@ export type ChatEntry =
 export type Status = "connecting" | "connected" | "offline" | "no token"
 
 /**
- * The note the server puts before the first prompt after a session moved to another folder
- * (folderNote in server/src/agent-socket.ts); hidden when the history is replayed.
+ * The notes the server puts before a prompt: after a session moved to another folder, and after
+ * the user committed from the Changes panel (folderNote and commitNote in
+ * server/src/agent-socket.ts); hidden when the history is replayed.
  */
-const FOLDER_NOTE = /^<my-code-context>[\s\S]*?<\/my-code-context>\s*/
+const FOLDER_NOTE = /^(?:<my-code-context>[\s\S]*?<\/my-code-context>\s*)+/
 
 /** The connector chosen last, for the next conversation. */
 const CONNECTOR_KEY = "my-code.connector"
@@ -256,6 +271,7 @@ export function useAgent() {
   const changesRef = useRef<string | null>(null)
   /** When each file last changed (ms), for files that changed while they were on screen. */
   const [touched, setTouched] = useState<Record<string, number>>({})
+  const [commit, setCommit] = useState<CommitInfo>({ status: "idle", count: 0 })
   /** The diff of the file last asked for. */
   const [diff, setDiff] = useState<FileDiffInfo | null>(null)
   /** Counts the conversations (new or opened), to start the changes panel afresh in each. */
@@ -349,6 +365,13 @@ export function useAgent() {
           setChanges({ files, truncated })
           break
         }
+        case "commit_result":
+          setCommit((prev) =>
+            message.error
+              ? { status: "error", error: message.error, count: prev.count }
+              : { status: "done", hash: message.hash, subject: message.subject, count: prev.count + 1 }
+          )
+          break
         case "diff":
           setDiff({
             path: message.path,
@@ -389,10 +412,18 @@ export function useAgent() {
             const last = prev.at(-1)
             if (last?.role === "user") {
               const text = (last.text + message.text).replace(FOLDER_NOTE, "")
-              return [...prev.slice(0, -1), { ...last, text }]
+              const notice = commitMessageNotice(text)
+              return [
+                ...prev.slice(0, -1),
+                notice ? { role: "notice", text: notice } : { ...last, text },
+              ]
             }
             const text = message.text.replace(FOLDER_NOTE, "")
-            return [...prev, { role: "user", text, target: "" }]
+            const notice = commitMessageNotice(text)
+            return [
+              ...prev,
+              notice ? { role: "notice", text: notice } : { role: "user", text, target: "" },
+            ]
           })
           break
         case "agent_text":
@@ -469,7 +500,12 @@ export function useAgent() {
       ]
         .filter(Boolean)
         .join(" · ")
-      setEntries((prev) => [...prev, { role: "user", text, target }])
+      // A request that is no message of the user (a commit message) shows as a one-line note.
+      const notice = commitMessageNotice(text)
+      setEntries((prev) => [
+        ...prev,
+        notice ? { role: "notice", text: notice } : { role: "user", text, target },
+      ])
       setRunning(true)
       return true
     },
@@ -524,6 +560,18 @@ export function useAgent() {
     post({ type: "get_diff", path })
   }, [])
 
+  /** Commits exactly these changed files; the answer arrives as "commit_result". */
+  const commitFiles = useCallback((files: string[], message: string) => {
+    if (post({ type: "commit", files, message })) {
+      setCommit((prev) => ({ status: "committing", count: prev.count }))
+    }
+  }, [])
+
+  /** Forgets the result of the last commit (the user is writing the next one). */
+  const clearCommit = useCallback(() => {
+    setCommit((prev) => (prev.status === "committing" || prev.status === "idle" ? prev : { status: "idle", count: prev.count }))
+  }, [])
+
   /** Asks the server to look up the changed files again. */
   const refreshChanges = useCallback(() => {
     post({ type: "refresh_changes" })
@@ -558,6 +606,9 @@ export function useAgent() {
     changes,
     touched,
     diff,
+    commit,
+    commitFiles,
+    clearCommit,
     requestDiff,
     refreshChanges,
     conversation,
