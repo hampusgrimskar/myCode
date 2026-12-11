@@ -2,7 +2,18 @@ import type { WebSocket } from "ws"
 import { AgentSession, UserError, type PermissionRequest } from "./acp-session.js"
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
-import { GitError, gitBranch, gitBranches, gitCommit, gitDiff, gitStatus, gitSwitch } from "./git.js"
+import {
+  GitError,
+  gitBranch,
+  gitBranches,
+  gitCommit,
+  gitCommitDiff,
+  gitCommitFiles,
+  gitDiff,
+  gitLog,
+  gitStatus,
+  gitSwitch,
+} from "./git.js"
 import type { SessionStore } from "./session-store.js"
 
 /**
@@ -21,6 +32,10 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "get_diff", path }                 the diff of a changed file (handled at once, also
  *                                              while a reply runs)
  *   { type: "refresh_changes" }                send "changes" again (at once)
+ *   { type: "get_log" }                        the latest commits of the current branch
+ *                                              (answer "log"; at once, also while a reply runs)
+ *   { type: "get_commit", hash }               the files a commit changed ("commit_files")
+ *   { type: "get_commit_diff", hash, path }    the diff of one of them ("commit_diff")
  *   { type: "commit", files, message }         commit exactly these changed files (paths as in
  *                                              "changes") with this message; the answer is
  *                                              "commit_result", then "git" and "changes"
@@ -59,6 +74,13 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "diff", path, text, binary, partial }   answer to get_diff: unified diff with the whole
  *                                              file as context (partial = only a few lines
  *                                              around each change); { path, error } if it failed
+ *   { type: "log", commits, truncated }        answer to get_log: commits [{ hash, short, author,
+ *                                              time (s), subject }], newest first, at most 100;
+ *                                              or { error }
+ *   { type: "commit_files", hash, files, truncated }   answer to get_commit (files as in "changes",
+ *                                              mtime null); or { hash, error }
+ *   { type: "commit_diff", hash, path, text, binary, partial }   answer to get_commit_diff, like
+ *                                              "diff"; or { hash, path, error }
  *   { type: "cwd", path }                      the directory changed; the session restarts there
  *   { type: "git", branch, branches }          git branch of the directory (short hash when
  *                                              detached, null outside a repo) and its local
@@ -88,6 +110,9 @@ export type ClientMessage =
   | { type: "switch_branch"; branch: string }
   | { type: "get_diff"; path: string }
   | { type: "refresh_changes" }
+  | { type: "get_log" }
+  | { type: "get_commit"; hash: string }
+  | { type: "get_commit_diff"; hash: string; path: string }
   | { type: "commit"; files: string[]; message: string }
   | { type: "permission_response"; id: string; optionId: string | null }
   | { type: "cancel" }
@@ -246,6 +271,15 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       send({ type: "diff", path: file, ...(await gitDiff(cwd, file)) })
     } catch (error) {
       send({ type: "diff", path: file, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  /** Answers of the History tab. A failure is part of the answer, never an "error" message. */
+  async function answer(base: Record<string, unknown>, work: () => Promise<Record<string, unknown>>) {
+    try {
+      send({ ...base, ...(await work()) })
+    } catch (error) {
+      send({ ...base, error: error instanceof Error ? error.message : String(error) })
     }
   }
 
@@ -578,6 +612,25 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     // The diff of a file and a refresh of the changes are wanted while a reply runs too.
     if (message?.type === "get_diff") {
       void sendDiff(message.path)
+      return
+    }
+    if (message?.type === "get_log") {
+      void answer({ type: "log" }, async () => {
+        const log = await gitLog(cwd)
+        if (!log) throw new GitError("Not a git repository")
+        return { ...log }
+      })
+      return
+    }
+    if (message?.type === "get_commit") {
+      const hash = String(message.hash)
+      void answer({ type: "commit_files", hash }, async () => ({ ...(await gitCommitFiles(cwd, hash)) }))
+      return
+    }
+    if (message?.type === "get_commit_diff") {
+      const hash = String(message.hash)
+      const file = String(message.path)
+      void answer({ type: "commit_diff", hash, path: file }, async () => ({ ...(await gitCommitDiff(cwd, hash, file)) }))
       return
     }
     if (message?.type === "refresh_changes") {

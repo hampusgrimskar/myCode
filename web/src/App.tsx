@@ -381,6 +381,15 @@ export function App() {
                 onWriteMessage={writeCommitMessage}
                 onCommit={commitFiles}
                 onCommitEdit={agent.clearCommit}
+                history={{
+                  log: agent.log,
+                  files: agent.commitFilesInfo,
+                  diff: agent.commitDiff,
+                  branch: agent.gitBranch,
+                  onRequestLog: agent.requestLog,
+                  onRequestCommit: agent.requestCommit,
+                  onRequestDiff: agent.requestCommitDiff,
+                }}
                 onClose={toggleChanges}
               />
             )}
