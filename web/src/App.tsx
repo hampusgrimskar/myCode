@@ -244,7 +244,8 @@ export function App() {
               connectors={agent.connectors}
               current={session}
               cwd={cwd}
-              disabled={!connected || running}
+              // Also while a reply runs: that session works on in the background.
+              disabled={!connected}
               onNew={agent.newSession}
               onOpen={agent.openSession}
             />

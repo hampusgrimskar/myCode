@@ -80,15 +80,23 @@ import type { SessionStore } from "./session-store.js"
  *                                              agent's settings in its order, labelled by it
  *                                              (category: ACP "mode", "model", "thought_level",
  *                                              ... or null); none = the agent offers none
- *   { type: "sessions", sessions: [{ connectorId, id, cwd, title, updatedAt }] }
+ *   { type: "sessions", sessions: [{ connectorId, id, cwd, title, updatedAt, state }] }
  *                                              the sessions started in MyCode, of all connectors,
  *                                              newest first (cwd = where it opens; title = the
- *                                              agent's, or the start of the first prompt); after
- *                                              hello, the first prompt, each turn, title change
- *                                              and move
+ *                                              agent's, or the start of the first prompt; state =
+ *                                              "running" while it replies, "waiting" while it
+ *                                              waits for a permission answer, else null); after
+ *                                              hello, the first prompt, each turn, permission
+ *                                              request and answer, title change and move
  *   { type: "conversation", sessionId }        a new (null) or opened session replaces the
  *                                              conversation; an opened one replays its history
- *                                              (user_text, agent_text, agent_thought, tool_call), then "session"
+ *                                              (user_text, agent_text, agent_thought, tool_call), then "session".
+ *                                              A session left while it replies (or waits for an
+ *                                              answer) works on in the background and ends with
+ *                                              its reply; opened again meanwhile, what happened so
+ *                                              far is sent again (also permission_request and
+ *                                              permission_answered), then "session", then
+ *                                              "turn_start", and the reply goes on live
  *   { type: "changes", files, truncated }      the changed files of the repository (git status;
  *                                              files: [{ path, status M|A|D|?|U, added, removed,
  *                                              mtime }], null outside a repo); sent when they
@@ -143,6 +151,9 @@ import type { SessionStore } from "./session-store.js"
  *                                              the agent waits until the UI answers
  *   { type: "permission_closed", id }          the request was withdrawn (e.g. session ended)
  *   { type: "turn_end", stopReason }           the reply is complete
+ *   { type: "turn_start" }                     the session shown again is still replying
+ *   { type: "permission_answered", id, optionId }   (only when a session is shown again) how a
+ *                                              permission_request was answered
  *   { type: "error", message, connectorId? }   connectorId: that connector could not start
  */
 export type ClientMessage =
@@ -240,6 +251,32 @@ const CHANGES_POLL_MS = 1500
 /** A finished tool call is followed by a lookup after this pause (several often come at once). */
 const CHANGES_DEBOUNCE_MS = 300
 
+/** A live agent session of a connection (see `view` and `background` in handleAgentSocket). */
+interface Slot {
+  /** Set once the agent has started. */
+  session: AgentSession | undefined
+  /** The messages sent for it (or that would have been, in the background), to show it again. */
+  log: Array<Record<string, unknown>>
+  /** Its unanswered permission requests by id. */
+  asks: Map<string, (optionId: string | null) => void>
+  /** The folder its context does not know yet (see folderNote), told with the next prompt. */
+  folderNote: string | null
+  /** A reply is running. */
+  busy: boolean
+}
+
+/** The messages of a session that make up its conversation (kept to show it again). */
+const LOGGED = new Set([
+  "user_text",
+  "agent_text",
+  "agent_thought",
+  "tool_call",
+  "permission_request",
+  "permission_closed",
+  "turn_end",
+  "error",
+])
+
 /** Kiro's title for a session until its first prompt; such sessions are empty. */
 const UNTITLED = "New Session"
 
@@ -254,7 +291,14 @@ const UNTITLED = "New Session"
 export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions) {
   const { connectors, sessionStore } = options
   let cwd = options.cwd
+  /**
+   * The live agent sessions. The one on screen is `view` (its AgentSession also in `session`);
+   * a session the user leaves while it replies or waits for an answer works on in `background`
+   * and is closed when its reply ends. Each keeps what was sent for it, to show it again.
+   */
+  let view: Slot | undefined
   let session: AgentSession | undefined
+  const background = new Set<Slot>()
   let queue = Promise.resolve()
   /** Git actions, in order among themselves, next to the agent's queue. */
   let gitQueue = Promise.resolve()
@@ -265,8 +309,6 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   /** Unanswered permission requests by id; calling one answers it (null = cancel). */
   const pendingPermissions = new Map<string, (optionId: string | null) => void>()
   let nextPermissionId = 1
-  /** Set when the open session runs in another folder than its context says (see folderNote). */
-  let pendingFolderNote: string | null = null
   /** Commits the user made from the Changes panel that the agent has not been told about. */
   let pendingCommits: { session: AgentSession; commits: MadeCommit[] } | null = null
 
@@ -381,57 +423,114 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
 
   /** Sends the sessions started in MyCode, of all connectors (the sidebar). */
   async function sendSessions() {
-    const sessions = (await sessionStore.list()).map((s) => ({
-      connectorId: s.connectorId,
-      id: s.sessionId,
-      cwd: s.cwd,
-      title: s.title,
-      updatedAt: s.updatedAt,
-    }))
+    const live = [...(view ? [view] : []), ...background]
+    const sessions = (await sessionStore.list()).map((s) => {
+      const slot = live.find((l) => l.session?.connector.id === s.connectorId && l.session.id === s.sessionId)
+      return {
+        connectorId: s.connectorId,
+        id: s.sessionId,
+        cwd: s.cwd,
+        title: s.title,
+        updatedAt: s.updatedAt,
+        // Live sessions: replying, or waiting for the user's answer to a permission request.
+        state: slot?.asks.size ? "waiting" : slot?.busy ? "running" : null,
+      }
+    })
     send({ type: "sessions", sessions })
   }
-  const endSession = () => {
-    for (const [id, answer] of pendingPermissions) {
+  /** Sends a message of a session: on screen it goes to the UI; it is always kept for later. */
+  function emit(slot: Slot, message: { type: string } & Record<string, unknown>) {
+    if (LOGGED.has(message.type)) slot.log.push(message)
+    if (slot === view) send(message)
+  }
+
+  /** Ends a session for good: its open questions are withdrawn and its agent stopped. */
+  function closeSlot(slot: Slot) {
+    for (const [id, answer] of slot.asks) {
       answer(null)
-      send({ type: "permission_closed", id })
+      emit(slot, { type: "permission_closed", id })
     }
-    session?.close()
+    slot.session?.close()
+    background.delete(slot)
+    if (slot === view) {
+      view = undefined
+      session = undefined
+    }
+  }
+
+  /**
+   * The user leaves the session on screen: one that is replying (or waiting for an answer)
+   * works on in the background, any other one is closed.
+   */
+  const endSession = () => {
+    const leaving = view
+    if (!leaving) return
+    view = undefined
     session = undefined
+    if (leaving.busy) background.add(leaving)
+    else closeSlot(leaving)
+    updatePolling()
+  }
+
+  /** The session on screen becomes `slot` (a new one, or one from the background). */
+  function show(slot: Slot) {
+    background.delete(slot)
+    view = slot
+    session = slot.session
+    updatePolling()
+  }
+
+  /** While the reply on screen runs, the changed files are looked up every CHANGES_POLL_MS. */
+  function updatePolling() {
+    if (view?.busy && !changesPoll) {
+      changesPoll = setInterval(() => void sendChanges(), CHANGES_POLL_MS)
+    } else if (!view?.busy && changesPoll) {
+      clearInterval(changesPoll)
+      changesPoll = undefined
+    }
   }
 
   /** Stops the running prompt; open permission requests are answered "cancelled", as ACP asks. */
   async function cancel() {
-    const active = session
-    if (!active) return
+    const slot = view
+    if (!slot?.session) return
     try {
-      if (!(await active.cancel())) return
+      if (!(await slot.session.cancel())) return
     } catch (error) {
       send({ type: "error", message: error instanceof Error ? error.message : String(error) })
       return
     }
-    for (const [id, answer] of pendingPermissions) {
+    for (const [id, answer] of slot.asks) {
       answer(null)
-      send({ type: "permission_closed", id })
+      emit(slot, { type: "permission_closed", id })
     }
   }
 
-  function askPermission(request: PermissionRequest, signal: AbortSignal) {
+  /** Asks the user for a session's agent; the question waits while the session is not on screen. */
+  function askPermission(slot: Slot, request: PermissionRequest, signal: AbortSignal) {
     return new Promise<string | null>((resolve) => {
       const id = `p${nextPermissionId++}`
       const answer = (optionId: string | null) => {
-        if (pendingPermissions.delete(id)) resolve(optionId)
+        if (!slot.asks.delete(id)) return
+        pendingPermissions.delete(id)
+        // Kept, so the card shows the answer when the session is shown again.
+        if (optionId !== null) slot.log.push({ type: "permission_answered", id, optionId })
+        resolve(optionId)
+        void sendSessions()
       }
+      slot.asks.set(id, answer)
       pendingPermissions.set(id, answer)
       signal.addEventListener(
         "abort",
         () => {
-          if (!pendingPermissions.has(id)) return
+          if (!slot.asks.has(id)) return
           answer(null)
-          send({ type: "permission_closed", id })
+          emit(slot, { type: "permission_closed", id })
         },
         { once: true }
       )
-      send({ type: "permission_request", id, ...request })
+      emit(slot, { type: "permission_request", id, ...request })
+      void sendSessions()
     })
   }
 
@@ -449,6 +548,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     let started: AgentSession | undefined
     const controller = new AbortController()
     starting = { controller, connectorId: connector.id }
+    const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, busy: false }
+    view = slot
     try {
       session = await AgentSession.start(
         connector,
@@ -462,29 +563,32 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           }
           if (quiet && !started && event.type !== "config_changed") return
           if (event.type === "config_changed") {
-            if (started) sendSession(started)
+            if (started && slot === view) sendSession(started)
           } else if (event.type === "tool_call") {
-            send({ type: "tool_call", ...event.call })
+            emit(slot, { type: "tool_call", ...event.call })
             // A finished tool call may have changed files.
-            if (event.call.status === "completed" || event.call.status === "failed") scheduleChanges()
-          } else send(event)
+            const done = event.call.status === "completed" || event.call.status === "failed"
+            if (done && slot === view) scheduleChanges()
+          } else emit(slot, event)
         },
-        askPermission,
+        (request, signal) => askPermission(slot, request, signal),
         openId,
         controller.signal
       )
     } catch (error) {
+      if (view === slot) view = undefined
+      session = undefined
       if (error instanceof UserError || error instanceof StartCancelled) throw error
       throw new StartError(connector.id, error instanceof Error ? error.message : String(error))
     } finally {
       if (starting?.controller === controller) starting = null
     }
+    slot.session = session
     started = session
     // Moved (now or earlier): its context names another folder, so tell it with the next prompt.
-    pendingFolderNote = null
     if (openId !== undefined) {
       const stored = await sessionStore.get(connector.id, openId)
-      if (stored && stored.createdIn !== cwd) pendingFolderNote = cwd
+      if (stored && stored.createdIn !== cwd) slot.folderNote = cwd
     }
     await session.whenEffortsKnown() // so the first "session" message has them
     sendSession(session)
@@ -537,6 +641,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw new UserError("Expected { type: 'prompt', connectorId, text }")
       }
       const active = await ensureSession(connectorId)
+      const slot = view!
+      if (slot.busy) throw new UserError("The agent is still replying")
       // The first prompt makes it a session worth listing (empty ones are not stored).
       const added = await sessionStore.add({
         connectorId: active.connector.id,
@@ -547,29 +653,43 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         updatedAt: new Date().toISOString(),
       })
       if (added) await sendSessions()
-      const note = pendingFolderNote
+      const note = slot.folderNote
       // Commits of the user, told to this session only (a new one never saw those changes).
       const commits = pendingCommits?.session === active ? pendingCommits.commits : []
       pendingCommits = null
-      // The agent changes files during the turn: keep the changed files up to date.
-      clearInterval(changesPoll)
-      changesPoll = setInterval(() => void sendChanges(), CHANGES_POLL_MS)
-      try {
-        const stopReason = await active.prompt(
-          (note ? folderNote(note) : "") + (commits.length > 0 ? commitNote(commits) : "") + text
-        )
-        if (active === session && pendingFolderNote === note) pendingFolderNote = null
-        send({ type: "turn_end", stopReason })
-      } finally {
-        clearInterval(changesPoll)
-        changesPoll = undefined
-        await sessionStore.update(active.connector.id, active.id, {
-          updatedAt: new Date().toISOString(),
-        })
-        await sendSessions()
-      }
-      await sendGit()
-      await sendChanges()
+      // The UI shows what it sent itself; kept to show it again later.
+      slot.log.push({ type: "user_text", text })
+      slot.busy = true
+      updatePolling()
+      void sendSessions()
+      // The reply runs on its own: other messages (another session, git) do not wait for it.
+      void (async () => {
+        try {
+          const stopReason = await active.prompt(
+            (note ? folderNote(note) : "") + (commits.length > 0 ? commitNote(commits) : "") + text
+          )
+          if (slot.folderNote === note) slot.folderNote = null
+          emit(slot, { type: "turn_end", stopReason })
+        } catch (error) {
+          // The agent may be broken (e.g. its process died): a new one starts next time.
+          emit(slot, { type: "error", message: error instanceof Error ? error.message : String(error) })
+          slot.busy = false
+          closeSlot(slot)
+        } finally {
+          slot.busy = false
+          updatePolling()
+          await sessionStore.update(active.connector.id, active.id, {
+            updatedAt: new Date().toISOString(),
+          })
+          // Done in the background: nothing keeps it alive any more.
+          if (slot !== view) closeSlot(slot)
+          await sendSessions()
+          if (slot === view) {
+            await sendGit()
+            await sendChanges()
+          }
+        }
+      })()
     },
 
     async set_option({ optionId, value }) {
@@ -587,6 +707,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
 
     async set_cwd({ path }) {
       if (typeof path !== "string") throw new UserError("Expected { type: 'set_cwd', path }")
+      if (view?.busy) throw new UserError("Wait for the reply to finish before changing the folder")
       try {
         cwd = await resolveDirectory(path)
       } catch (error) {
@@ -608,7 +729,10 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       if (previous.canLoad) {
         // The same conversation continues in the new folder; it is remembered for next time.
         try {
+          const log = view?.log ?? []
           const next = await ensureSession(previous.connector.id, previous.id, true)
+          // The same conversation: what is on screen stays (it was not sent again).
+          if (view) view.log = log
           await sessionStore.update(previous.connector.id, previous.id, { cwd })
           await sendSessions()
           await restoreSelection(previous, next)
@@ -638,6 +762,26 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw new UserError("Expected { type: 'open_session', connectorId, sessionId }")
       }
       if (session?.connector.id === connectorId && session.id === sessionId) return // already open
+      // Still working in the background: show it again as it is, without loading it.
+      const live = [...background].find(
+        (slot) => slot.session?.connector.id === connectorId && slot.session.id === sessionId
+      )
+      if (live?.session) {
+        endSession()
+        show(live)
+        if (live.session.cwd !== cwd) {
+          cwd = live.session.cwd
+          send({ type: "cwd", path: cwd })
+        }
+        void sendGit()
+        void sendChanges(true)
+        send({ type: "conversation", sessionId })
+        for (const message of live.log) send(message)
+        sendSession(live.session)
+        if (live.busy) send({ type: "turn_start" })
+        await sendSessions()
+        return
+      }
       const stored = await sessionStore.get(connectorId, sessionId)
       if (!stored) throw new UserError(`Unknown session "${sessionId}"`)
       const folder = stored.cwd
@@ -852,7 +996,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         if (error instanceof StartCancelled) return
         // Only invalid input keeps the session; anything else may have broken it (e.g. the
         // process died), so start a fresh one next time.
-        if (!(error instanceof UserError)) endSession()
+        if (!(error instanceof UserError) && view) closeSlot(view)
         send({
           type: "error",
           message: error instanceof Error ? error.message : String(error),
@@ -866,6 +1010,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   socket.on("close", () => {
     clearInterval(changesPoll)
     clearTimeout(changesDebounce)
-    endSession()
+    if (view) closeSlot(view)
+    for (const slot of [...background]) closeSlot(slot)
   })
 }

@@ -37,7 +37,10 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### Background sessions, part 2 (branch `feat/background-sessions`)
+- Why (user): switching is locked while a reply runs; part 2 of the plan (part 1 = PR #46).
+- Done so far: server (`agent-socket.ts`): sessions are "slots" (`view` on screen, `background` set): a session left while it replies or waits for a permission answer works on in the background and is closed when its reply ends (only busy sessions stay alive, as proposed; idle ones are reopened with `session/load`); each slot keeps what was sent for it (`LOGGED` types + the user's own prompt as `user_text` + `permission_answered`), and opening a live one sends that again, then "session" and `turn_start`, and the reply goes on live (no load). The prompt no longer holds the agent queue: it runs on its own, so another session, a new session or a setting can be chosen meanwhile. Permission requests belong to their slot and wait in the background. "sessions" carries `state` ("running" / "waiting" / null). A folder change is refused while the reply on screen runs (the picker is locked then anyway). Web: "conversation" resets running; `turn_start`, `permission_answered`; the sidebar (and New session) stays usable while a reply runs and shows a spinner for a working session and an amber dot for one waiting for an answer. 119 tests (3 new: background reply ends unseen and closes, coming back mid-reply, a permission waiting in the background). Verified in the browser with the fake agent (permission in the background, dot, answer after coming back) and real `kiro-cli` (sleep 20 command: asked, left (dot), back + Allow, left while running (spinner), back mid-run: Stop shown, finished live). Test sessions deleted; no agent processes left over.
+- Next step: PR and merge (user: "go ahead with the prs").
 
 ## Next up
 
