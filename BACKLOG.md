@@ -35,15 +35,49 @@ prompt box and can be switched there.
 
 ## In progress
 
-_Nothing in progress._
+### Changes panel: live changed files and diffs (branch `feat/changes-panel`)
+- Why (user): see what the agent changes while it works, and judge it in context instead of
+  from the snippets of write requests. Shows all uncommitted changes of the repo (user's choice);
+  opens by itself the first time the agent changes files in a conversation (user's choice).
+- Done so far: `server/src/git.ts` `gitStatus` (porcelain v2, paths relative to the repo root,
+  line counts, mtime, 300 files max, repos without a first commit) and `gitDiff` (whole file as
+  context, new/deleted/binary files, falls back to a few lines of context above 6 MB; only listed
+  paths accepted). `/ws`: `changes` (sent when they differ: after each finished tool call,
+  every 1.5 s while a reply runs, after it, on folder change / branch switch), `get_diff` →
+  `diff` and `refresh_changes`, both handled at once while a reply runs (a failed diff is part
+  of the answer, not an `error`, which would stop the running reply in the UI). Web:
+  `components/changes-panel.tsx` (file list with status letter and +/−, flash on change, diff with
+  line numbers scrolled to the first change, re-fetched when the file changes again), "N changed"
+  button next to the branch, slide-in panel on the right. Too narrow to read code at first (28 rem,
+  about 55 characters), so it is resizable (user): drag its left edge or use the arrow keys
+  (`components/resize-handle.tsx`); first time about 45% of the window (440-960 px), then the
+  width is remembered; the chat keeps at least 320 px and the panel shrinks with the window.
+  Fake agent `write`; 9 new tests, `npm test` 67/67 (3 runs). Build, lint, typecheck clean.
+- Verified with real `kiro-cli` in a temp repo (browser): a.txt appeared 6.5 s into the reply and
+  the panel opened by itself, notes.md at 9.2 s, both while the reply ran; diffs of the edited,
+  the new and my own earlier-edited file are right; closed by the user it stayed closed through the
+  next reply; at 1100 px it did not open by itself, opens by hand without overflow; dark mode;
+  console 0 errors. Resizing (repo with 110-character lines): dragging 576 -> 776 px saved the
+  width, dragging too far stopped at the maximum (920 px at 1600 px, chat 344 px) where every line
+  fits, ArrowRight made it 24 px narrower, the width survived a reload, a 1000 px window clamped it
+  to 320 px without overflow. Test sessions deleted.
+- Gap before the chat (user): with the sessions panel open and a narrow chat column the chat text
+  touched the sessions panel's edge. The chat column now has 24 px left padding while the sessions
+  panel is open (`App.tsx`), like the 24 px gap before the Changes panel. Measured at 1600 px with
+  both panels open: chat 312-632 px, sessions shade ends at 288, Changes panel starts at 656;
+  sessions closed: chat starts at 24; no horizontal overflow in any combination; console 0 errors.
+- Next step: commit and open a PR.
 
 ## Next up
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **More integrated git features** (user; scope to decide together). Ideas: create a branch,
-   remote branches, search in the branch list, changed-file count / status next to the branch,
-   a diff view of the agent's changes, commit, pull/push. Keep using plain `git` via
+1. **More integrated git features, the rest** (user). The Changes panel (live changed files and
+   diffs) is done. Next, in this order: (a) **review before accepting**: show the proposed change in
+   context in the permission card of an edit (Kiro's edit request carries the whole new file;
+   verify), (b) commit (message field, all changes or ticked files), (c) new branch from the branch
+   picker, (d) pull/push, (e) remote branches and a search field in the branch list. Ideas: next /
+   previous change buttons and a side-by-side view in the diff. Keep using plain `git` via
    `server/src/git.ts` and never force anything without asking.
 2. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
 3. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"

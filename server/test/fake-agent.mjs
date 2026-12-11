@@ -248,6 +248,18 @@ const app = acp
       return { stopReason: "end_turn" }
     }
 
+    // Like an agent that writes a file and keeps working for a moment afterwards.
+    if (text === "write") {
+      const update = (u) =>
+        client.notify(acp.methods.client.session.update, { sessionId: params.sessionId, update: u })
+      await update({ sessionUpdate: "tool_call", toolCallId: "w1", title: "Write File", kind: "edit", status: "in_progress" })
+      writeFileSync(path.join(process.cwd(), "agent-written.txt"), "one\ntwo\n")
+      await update({ sessionUpdate: "tool_call_update", toolCallId: "w1", status: "completed" })
+      await sleep(1000)
+      await say("written")
+      return { stopReason: "end_turn" }
+    }
+
     if (text === "slow") {
       for (let i = 1; i <= 40; i++) {
         if (cancelled) return { stopReason: "cancelled" }

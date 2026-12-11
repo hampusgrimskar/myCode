@@ -2,7 +2,7 @@ import type { WebSocket } from "ws"
 import { AgentSession, UserError, type PermissionRequest } from "./acp-session.js"
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
-import { GitError, gitBranch, gitBranches, gitSwitch } from "./git.js"
+import { GitError, gitBranch, gitBranches, gitDiff, gitStatus, gitSwitch } from "./git.js"
 import type { SessionStore } from "./session-store.js"
 
 /**
@@ -18,6 +18,9 @@ import type { SessionStore } from "./session-store.js"
  *                                              otherwise a new one starts ("conversation")
  *   { type: "new_session", connectorId }       start a new conversation (keeps the option values)
  *   { type: "switch_branch", branch }          git switch to a local branch of the directory
+ *   { type: "get_diff", path }                 the diff of a changed file (handled at once, also
+ *                                              while a reply runs)
+ *   { type: "refresh_changes" }                send "changes" again (at once)
  *   { type: "open_session", connectorId, sessionId }   open a saved session from "sessions", in
  *                                              its folder ("cwd" first if that differs)
  *   { type: "permission_response", id, optionId }   answer a permission_request (null = cancel);
@@ -42,6 +45,14 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "conversation", sessionId }        a new (null) or opened session replaces the
  *                                              conversation; an opened one replays its history
  *                                              (user_text, agent_text, tool_call), then "session"
+ *   { type: "changes", files, truncated }      the changed files of the repository (git status;
+ *                                              files: [{ path, status M|A|D|?|U, added, removed,
+ *                                              mtime }], null outside a repo); sent when they
+ *                                              change: after each finished tool call, about
+ *                                              every 1.5 s while a reply runs, and after it
+ *   { type: "diff", path, text, binary, partial }   answer to get_diff: unified diff with the whole
+ *                                              file as context (partial = only a few lines
+ *                                              around each change); { path, error } if it failed
  *   { type: "cwd", path }                      the directory changed; the session restarts there
  *   { type: "git", branch, branches }          git branch of the directory (short hash when
  *                                              detached, null outside a repo) and its local
@@ -66,6 +77,8 @@ export type ClientMessage =
   | { type: "new_session"; connectorId: string }
   | { type: "open_session"; connectorId: string; sessionId: string }
   | { type: "switch_branch"; branch: string }
+  | { type: "get_diff"; path: string }
+  | { type: "refresh_changes" }
   | { type: "permission_response"; id: string; optionId: string | null }
   | { type: "cancel" }
 
@@ -105,6 +118,11 @@ export function folderNote(folder: string) {
   )
 }
 
+/** How often the changed files are looked up while a reply runs. */
+const CHANGES_POLL_MS = 1500
+/** A finished tool call is followed by a lookup after this pause (several often come at once). */
+const CHANGES_DEBOUNCE_MS = 300
+
 /** Kiro's title for a session until its first prompt; such sessions are empty. */
 const UNTITLED = "New Session"
 
@@ -132,6 +150,61 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     const folder = cwd
     const [branch, branches] = await Promise.all([gitBranch(folder), gitBranches(folder)])
     if (folder === cwd) send({ type: "git", branch, branches })
+  }
+
+  /** The last "changes" message, so only differences are sent. */
+  let lastChanges = ""
+  let changesBusy = false
+  let changesAgain = false
+  let changesDebounce: NodeJS.Timeout | undefined
+  let changesPoll: NodeJS.Timeout | undefined
+
+  /**
+   * Sends the changed files of the repository when they differ from the last time (`force`:
+   * also when they do not, e.g. for a new folder). Lookups never overlap: one that is asked for
+   * while another runs follows it.
+   */
+  async function sendChanges(force = false) {
+    if (force) lastChanges = ""
+    if (changesBusy) {
+      changesAgain = true
+      return
+    }
+    changesBusy = true
+    try {
+      do {
+        changesAgain = false
+        const folder = cwd
+        const changes = await gitStatus(folder)
+        if (folder !== cwd || socket.readyState !== socket.OPEN) continue
+        const message = { type: "changes", files: changes?.files ?? null, truncated: changes?.truncated ?? false }
+        const json = JSON.stringify(message)
+        if (json !== lastChanges) {
+          lastChanges = json
+          send(message)
+        }
+      } while (changesAgain)
+    } finally {
+      changesBusy = false
+    }
+  }
+
+  function scheduleChanges() {
+    clearTimeout(changesDebounce)
+    changesDebounce = setTimeout(() => void sendChanges(), CHANGES_DEBOUNCE_MS)
+  }
+
+  /** The diff of a changed file. A failure is part of the answer, not an "error" message: that one would stop a running reply in the UI. */
+  async function sendDiff(file: unknown) {
+    if (typeof file !== "string" || !file) {
+      send({ type: "diff", path: file, error: "Expected { type: 'get_diff', path }" })
+      return
+    }
+    try {
+      send({ type: "diff", path: file, ...(await gitDiff(cwd, file)) })
+    } catch (error) {
+      send({ type: "diff", path: file, error: error instanceof Error ? error.message : String(error) })
+    }
   }
 
   const sendSession = (active: AgentSession) =>
@@ -219,8 +292,11 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           if (quiet && !started && event.type !== "config_changed") return
           if (event.type === "config_changed") {
             if (started) sendSession(started)
-          } else if (event.type === "tool_call") send({ type: "tool_call", ...event.call })
-          else send(event)
+          } else if (event.type === "tool_call") {
+            send({ type: "tool_call", ...event.call })
+            // A finished tool call may have changed files.
+            if (event.call.status === "completed" || event.call.status === "failed") scheduleChanges()
+          } else send(event)
         },
         askPermission,
         openId
@@ -298,17 +374,23 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       })
       if (added) await sendSessions()
       const note = pendingFolderNote
+      // The agent changes files during the turn: keep the changed files up to date.
+      clearInterval(changesPoll)
+      changesPoll = setInterval(() => void sendChanges(), CHANGES_POLL_MS)
       try {
         const stopReason = await active.prompt(note ? folderNote(note) + text : text)
         if (active === session && pendingFolderNote === note) pendingFolderNote = null
         send({ type: "turn_end", stopReason })
       } finally {
+        clearInterval(changesPoll)
+        changesPoll = undefined
         await sessionStore.update(active.connector.id, active.id, {
           updatedAt: new Date().toISOString(),
         })
         await sendSessions()
       }
       await sendGit()
+      await sendChanges()
     },
 
     async set_option({ optionId, value }) {
@@ -335,6 +417,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       const previous = session
       send({ type: "cwd", path: cwd })
       void sendGit()
+      void sendChanges(true)
       if (!previous) return
       // Same connector, agent and model in the new folder, so the pickers do not reset.
       if (previous.canLoad) {
@@ -376,6 +459,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw error
       } finally {
         await sendGit() // the current state either way
+        await sendChanges()
       }
     },
 
@@ -400,6 +484,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         cwd = target
         send({ type: "cwd", path: cwd })
         void sendGit()
+        void sendChanges(true)
       }
       send({ type: "conversation", sessionId })
       await ensureSession(connectorId, sessionId)
@@ -408,6 +493,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
 
   send({ type: "hello", connectors: connectors.map(publicConnector), cwd })
   void sendGit()
+  void sendChanges()
   void sendSessions()
 
   socket.on("message", (data) => {
@@ -420,6 +506,15 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
     // Cancel and permission answers go straight to the agent: the prompt they concern is still
     // running in the queue.
+    // The diff of a file and a refresh of the changes are wanted while a reply runs too.
+    if (message?.type === "get_diff") {
+      void sendDiff(message.path)
+      return
+    }
+    if (message?.type === "refresh_changes") {
+      void sendChanges(true)
+      return
+    }
     if (message?.type === "cancel") {
       void cancel()
       return
@@ -457,5 +552,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     })
   })
 
-  socket.on("close", endSession)
+  socket.on("close", () => {
+    clearInterval(changesPoll)
+    clearTimeout(changesDebounce)
+    endSession()
+  })
 }

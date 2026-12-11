@@ -86,6 +86,35 @@ export interface PermissionInfo {
   options: Array<{ id: string; name: string; kind: string }>
 }
 
+/** A file that differs from the last commit (server/src/git.ts). */
+export interface ChangedFile {
+  /** Relative to the repository root. */
+  path: string
+  /** M modified, A added, D deleted, ? new (untracked), U conflict. */
+  status: "M" | "A" | "D" | "?" | "U"
+  /** Lines added and removed; null for binary or very large new files. */
+  added: number | null
+  removed: number | null
+  /** Last modification time (ms); null if deleted. */
+  mtime: number | null
+}
+
+export interface ChangesInfo {
+  files: ChangedFile[]
+  /** There were more changed files than are listed. */
+  truncated: boolean
+}
+
+/** The diff of one changed file, with the whole file as context (unified format). */
+export interface FileDiffInfo {
+  path: string
+  text: string
+  binary: boolean
+  /** Too large to show the whole file: only a few lines around each change. */
+  partial: boolean
+  error?: string
+}
+
 type ServerMessage =
   | { type: "hello"; connectors: ConnectorInfo[]; cwd: string }
   | ({ type: "session" } & SessionInfo)
@@ -93,6 +122,8 @@ type ServerMessage =
   | { type: "conversation"; sessionId: string | null }
   | { type: "cwd"; path: string }
   | { type: "git"; branch: string | null; branches: string[] }
+  | { type: "changes"; files: ChangedFile[] | null; truncated: boolean }
+  | { type: "diff"; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
   | { type: "user_text"; text: string }
   | { type: "agent_text"; text: string }
   | ({ type: "tool_call" } & ToolCallInfo)
@@ -195,6 +226,22 @@ export function useAgent() {
   /** The sessions started in MyCode, of all connectors, newest first. */
   const [sessions, setSessions] = useState<SavedSession[]>([])
   const [running, setRunning] = useState(false)
+  /** For the socket handler below, which outlives renders. */
+  const runningRef = useRef(false)
+  useEffect(() => {
+    runningRef.current = running
+  }, [running])
+  /** The changed files of the repository (null outside a repo, or not known yet). */
+  const [changes, setChanges] = useState<ChangesInfo | null>(null)
+  const changesRef = useRef<string | null>(null)
+  /** When each file last changed (ms), for files that changed while they were on screen. */
+  const [touched, setTouched] = useState<Record<string, number>>({})
+  /** The diff of the file last asked for. */
+  const [diff, setDiff] = useState<FileDiffInfo | null>(null)
+  /** Counts the conversations (new or opened), to start the changes panel afresh in each. */
+  const [conversation, setConversation] = useState(0)
+  /** The agent changed files during a reply, in this conversation: the panel may open by itself. */
+  const [changesSeen, setChangesSeen] = useState(false)
   /** Stop was clicked; waiting for the agent to end the turn. */
   const [stopping, setStopping] = useState(false)
 
@@ -258,6 +305,39 @@ export function useAgent() {
           setGitBranch(message.branch)
           setGitBranches(message.branches)
           break
+        case "changes": {
+          const { files, truncated } = message
+          if (!files) {
+            changesRef.current = null
+            setChanges(null)
+            setTouched({})
+            break
+          }
+          // Which files changed since the last report (not at the first one).
+          const signatures = new Map(files.map((file) => [file.path, `${file.status}:${file.mtime}`]))
+          const previous = changesRef.current
+          if (previous !== null) {
+            const before = new Map<string, string>(JSON.parse(previous))
+            const changed = files.filter((file) => before.get(file.path) !== signatures.get(file.path))
+            if (changed.length > 0) {
+              const now = Date.now()
+              setTouched((prev) => ({ ...prev, ...Object.fromEntries(changed.map((file) => [file.path, now])) }))
+              if (runningRef.current) setChangesSeen(true)
+            }
+          }
+          changesRef.current = JSON.stringify([...signatures])
+          setChanges({ files, truncated })
+          break
+        }
+        case "diff":
+          setDiff({
+            path: message.path,
+            text: message.text ?? "",
+            binary: message.binary ?? false,
+            partial: message.partial ?? false,
+            error: message.error,
+          })
+          break
         case "sessions":
           setSessions(message.sessions)
           break
@@ -267,11 +347,17 @@ export function useAgent() {
           setPending(true)
           setOpening(message.sessionId !== null)
           setEntries([])
+          setConversation((n) => n + 1)
+          setChangesSeen(false)
           break
         case "cwd":
           // The session restarts in the new folder (the same one, or a new one after a
           // "conversation" message).
           setCwdState(message.path)
+          // Another repository: its changes are reported next.
+          changesRef.current = null
+          setTouched({})
+          setDiff(null)
           if (hasSessionRef.current) {
             setSession(null)
             setPending(true)
@@ -413,6 +499,16 @@ export function useAgent() {
     post({ type: "open_session", connectorId, sessionId })
   }, [])
 
+  /** Asks for the diff of a changed file; the reply arrives as "diff". */
+  const requestDiff = useCallback((path: string) => {
+    post({ type: "get_diff", path })
+  }, [])
+
+  /** Asks the server to look up the changed files again. */
+  const refreshChanges = useCallback(() => {
+    post({ type: "refresh_changes" })
+  }, [])
+
   /** git switch in the working directory; the server answers with "git" (or "error"). */
   const switchBranch = useCallback((branch: string) => {
     post({ type: "switch_branch", branch })
@@ -439,6 +535,13 @@ export function useAgent() {
     gitBranch,
     gitBranches,
     switchBranch,
+    changes,
+    touched,
+    diff,
+    requestDiff,
+    refreshChanges,
+    conversation,
+    changesSeen,
     sessions,
     newSession,
     openSession,

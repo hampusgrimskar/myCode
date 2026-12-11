@@ -149,3 +149,20 @@
     cursor: pointer;
   }
 }
+/* A changed file in the Changes panel flashes briefly (see components/changes-panel.tsx). */
+@keyframes change-flash {
+  from {
+    background-color: oklch(0.828 0.189 84.429 / 40%);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.change-flash {
+  animation: change-flash 1.6s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .change-flash {
+    animation: none;
+  }
+}
