@@ -91,6 +91,8 @@ export type AskPermission = (request: PermissionRequest, signal: AbortSignal) =>
 
 export type AgentEvent =
   | { type: "agent_text"; text: string }
+  /** The model's reasoning before or between its replies (only some models send it). */
+  | { type: "agent_thought"; text: string }
   /** A user message; only sent while an opened session replays its history. */
   | { type: "user_text"; text: string }
   /** The agent named or renamed the session. */
@@ -280,6 +282,8 @@ export class AgentSession {
         const { update } = params
         if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
           onEvent({ type: "agent_text", text: update.content.text })
+        } else if (update.sessionUpdate === "agent_thought_chunk" && update.content.type === "text") {
+          onEvent({ type: "agent_thought", text: update.content.text })
         } else if (update.sessionUpdate === "user_message_chunk" && update.content.type === "text") {
           onEvent({ type: "user_text", text: update.content.text })
         } else if (update.sessionUpdate === "session_info_update" && update.title) {
