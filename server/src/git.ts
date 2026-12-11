@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
-import { readFile, stat } from "node:fs/promises"
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
 
 /** Give up on git after this long (e.g. a slow network file system). */
@@ -272,4 +273,35 @@ export async function gitDiff(cwd: string, file: string): Promise<FileDiff> {
     return { text: "", binary: /^Binary files |^GIT binary patch/m.test(result.stdout), partial }
   }
   return { text: result.stdout.slice(start + 1), binary: false, partial }
+}
+
+/**
+ * The diff of two texts (not necessarily in a repository), with the whole text as context, or a
+ * few lines around each change when it is very large; from the first hunk on, "" if they do not
+ * differ. null if git could not make it.
+ */
+export async function gitDiffTexts(before: string, after: string): Promise<{ text: string; partial: boolean } | null> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "my-code-diff-"))
+  try {
+    await writeFile(path.join(dir, "a"), before)
+    await writeFile(path.join(dir, "b"), after)
+    const diff = (context: number) =>
+      runRaw(dir, ["diff", "--no-index", "--no-renames", `--unified=${context}`, "--", "a", "b"], {
+        okCodes: [0, 1],
+        maxBuffer: MAX_DIFF_BYTES,
+      })
+    let result = await diff(FULL_CONTEXT)
+    let partial = false
+    if (result.overflow) {
+      result = await diff(5)
+      partial = true
+    }
+    if (!result.ok) return null
+    const start = result.stdout.indexOf("\n@@")
+    return { text: start < 0 ? "" : result.stdout.slice(start + 1), partial }
+  } catch {
+    return null
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 }

@@ -159,6 +159,7 @@ describe("agent socket", () => {
       title: "Running: echo hi",
       kind: "execute", // taken from the earlier tool_call update
       command: "echo hi",
+      proposal: null, // only file edits have one
       options: [
         { id: "allow_once", name: "Yes", kind: "allow_once" },
         { id: "allow_always", name: "Always", kind: "allow_always" },
@@ -807,6 +808,30 @@ describe("agent socket", () => {
     assert.equal((await c.until((m) => m.type === "changes")).files.length, 1)
     c.socket.close()
     await rm(repo, { recursive: true, force: true })
+  })
+
+  test("a file edit that asks permission comes with its change as a diff against the file now", async () => {
+    await writeFile(path.join(cwd, "propose.txt"), "one\ntwo\nthree\n")
+    const c = await open(server)
+    c.prompt("propose")
+    const request = await c.until((m) => m.type === "permission_request")
+    assert.equal(request.kind, "edit")
+    const p = request.proposal
+    assert.deepEqual([p.displayPath, p.isNew, p.added, p.removed, p.error, p.note], ["propose.txt", false, 1, 1, null, null])
+    const lines = p.text.split("\n")
+    for (const line of [" one", "-two", "+TWO", " three"]) assert.ok(lines.includes(line), line)
+    send(c, { type: "permission_response", id: request.id, optionId: "allow_once" })
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /outcome: allow_once/)
+
+    // Something that is no file edit has no proposal.
+    c.messages.length = 0
+    c.prompt("permission")
+    const other = await c.until((m) => m.type === "permission_request")
+    assert.equal(other.proposal, null)
+    send(c, { type: "permission_response", id: other.id, optionId: "allow_once" })
+    await c.until((m) => m.type === "turn_end")
+    c.socket.close()
   })
 
   test("set_option before any session is an error", async () => {

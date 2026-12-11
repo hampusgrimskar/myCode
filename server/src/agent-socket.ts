@@ -62,8 +62,11 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "agent_text", text }               streamed reply chunk
  *   { type: "tool_call", id, title, kind, status, command, output, exitCode, diffs, truncated }
  *                                              a tool call started or changed (whole state)
- *   { type: "permission_request", id, toolCallId, title, kind, command,
+ *   { type: "permission_request", id, toolCallId, title, kind, command, proposal,
  *     options: [{ id, name, kind }] }
+ *                                              proposal (file edits): the change as a diff against
+ *                                              the file now { path, displayPath, isNew, text,
+ *                                              partial, added, removed, note, error }, or null
  *                                              the agent waits until the UI answers
  *   { type: "permission_closed", id }          the request was withdrawn (e.g. session ended)
  *   { type: "turn_end", stopReason }           the reply is complete

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { Readable, Writable } from "node:stream"
 import * as acp from "@agentclientprotocol/sdk"
 import type { Connector } from "./connectors.js"
+import { proposeChange, type Proposal } from "./proposal.js"
 import { summarizeToolCall, type ToolCallInfo } from "./tool-calls.js"
 
 /** One value of a config option. */
@@ -77,6 +78,8 @@ export interface PermissionRequest {
   kind: string | null
   /** The shell command, for `execute` tools. */
   command: string | null
+  /** For a file edit: the change it would make, as a diff against the file as it is now. */
+  proposal: Proposal | null
   options: Array<{ id: string; name: string; kind: string }>
 }
 
@@ -355,6 +358,8 @@ export class AgentSession {
       .onRequest(acp.methods.client.session.requestPermission, async ({ params, signal }) => {
         const call = { ...toolCalls.get(params.toolCall.toolCallId), ...params.toolCall }
         const input = call.rawInput as { command?: unknown } | null | undefined
+        // The agent's own diff is empty (Kiro) or only a few lines (Claude Code) at this point.
+        const proposal = await proposeChange(call, cwd)
         const optionId = await askPermission(
           {
             toolCallId: call.toolCallId,
@@ -363,6 +368,7 @@ export class AgentSession {
             // Only shell tools: Kiro's file tool also has a `command` ("create", "append", ...).
             command:
               call.kind === "execute" && typeof input?.command === "string" ? input.command : null,
+            proposal,
             options: params.options.map((o) => ({ id: o.optionId, name: o.name, kind: o.kind })),
           },
           signal
