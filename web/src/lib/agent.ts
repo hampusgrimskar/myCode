@@ -136,6 +136,37 @@ export interface FileDiffInfo {
   error?: string
 }
 
+/** One commit of the History tab. */
+export interface CommitSummary {
+  hash: string
+  short: string
+  author: string
+  /** Author date, seconds since 1970. */
+  time: number
+  subject: string
+}
+
+/** The latest commits of the current branch (or why they could not be read). */
+export interface LogInfo {
+  commits: CommitSummary[]
+  /** The branch has more commits than are listed. */
+  truncated: boolean
+  error?: string
+}
+
+/** The files one commit changed. */
+export interface CommitFilesInfo {
+  hash: string
+  files: ChangedFile[]
+  truncated: boolean
+  error?: string
+}
+
+/** The diff of one file of a commit. */
+export interface CommitDiffInfo extends FileDiffInfo {
+  hash: string
+}
+
 /** Where a commit from the Changes panel stands. */
 export interface CommitInfo {
   status: "idle" | "committing" | "done" | "error"
@@ -157,6 +188,9 @@ type ServerMessage =
   | { type: "git"; branch: string | null; branches: string[] }
   | { type: "changes"; files: ChangedFile[] | null; truncated: boolean }
   | { type: "commit_result"; hash?: string; subject?: string; error?: string }
+  | { type: "log"; commits?: CommitSummary[]; truncated?: boolean; error?: string }
+  | { type: "commit_files"; hash: string; files?: ChangedFile[]; truncated?: boolean; error?: string }
+  | { type: "commit_diff"; hash: string; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
   | { type: "diff"; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
   | { type: "user_text"; text: string }
   | { type: "agent_text"; text: string }
@@ -274,6 +308,10 @@ export function useAgent() {
   const [commit, setCommit] = useState<CommitInfo>({ status: "idle", count: 0 })
   /** The diff of the file last asked for. */
   const [diff, setDiff] = useState<FileDiffInfo | null>(null)
+  /** The History tab: the commit list, the files of the commit last opened and its file diff. */
+  const [log, setLog] = useState<LogInfo | null>(null)
+  const [commitFilesInfo, setCommitFilesInfo] = useState<CommitFilesInfo | null>(null)
+  const [commitDiff, setCommitDiff] = useState<CommitDiffInfo | null>(null)
   /** Counts the conversations (new or opened), to start the changes panel afresh in each. */
   const [conversation, setConversation] = useState(0)
   /** The agent changed files during a reply, in this conversation: the panel may open by itself. */
@@ -372,6 +410,27 @@ export function useAgent() {
               : { status: "done", hash: message.hash, subject: message.subject, count: prev.count + 1 }
           )
           break
+        case "log":
+          setLog({ commits: message.commits ?? [], truncated: message.truncated ?? false, error: message.error })
+          break
+        case "commit_files":
+          setCommitFilesInfo({
+            hash: message.hash,
+            files: message.files ?? [],
+            truncated: message.truncated ?? false,
+            error: message.error,
+          })
+          break
+        case "commit_diff":
+          setCommitDiff({
+            hash: message.hash,
+            path: message.path,
+            text: message.text ?? "",
+            binary: message.binary ?? false,
+            partial: message.partial ?? false,
+            error: message.error,
+          })
+          break
         case "diff":
           setDiff({
             path: message.path,
@@ -401,6 +460,9 @@ export function useAgent() {
           changesRef.current = null
           setTouched({})
           setDiff(null)
+          setLog(null)
+          setCommitFilesInfo(null)
+          setCommitDiff(null)
           if (hasSessionRef.current) {
             setSession(null)
             setPending(true)
@@ -560,6 +622,11 @@ export function useAgent() {
     post({ type: "get_diff", path })
   }, [])
 
+  /** History tab: asks for the latest commits, the files of one, or the diff of one of them. */
+  const requestLog = useCallback(() => post({ type: "get_log" }), [])
+  const requestCommit = useCallback((hash: string) => post({ type: "get_commit", hash }), [])
+  const requestCommitDiff = useCallback((hash: string, path: string) => post({ type: "get_commit_diff", hash, path }), [])
+
   /** Commits exactly these changed files; the answer arrives as "commit_result". */
   const commitFiles = useCallback((files: string[], message: string) => {
     if (post({ type: "commit", files, message })) {
@@ -610,6 +677,12 @@ export function useAgent() {
     commitFiles,
     clearCommit,
     requestDiff,
+    log,
+    commitFilesInfo,
+    commitDiff,
+    requestLog,
+    requestCommit,
+    requestCommitDiff,
     refreshChanges,
     conversation,
     changesSeen,

@@ -4,7 +4,17 @@ import { chmod, mkdir, mkdtemp, realpath, rm, unlink, writeFile } from "node:fs/
 import os from "node:os"
 import path from "node:path"
 import { after, before, describe, test } from "node:test"
-import { gitBranch, gitBranches, gitCommit, gitDiff, gitStatus, gitSwitch } from "../dist/git.js"
+import {
+  gitBranch,
+  gitBranches,
+  gitCommit,
+  gitCommitDiff,
+  gitCommitFiles,
+  gitDiff,
+  gitLog,
+  gitStatus,
+  gitSwitch,
+} from "../dist/git.js"
 
 const git = (cwd, ...args) =>
   execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()
@@ -234,5 +244,68 @@ describe("gitCommit", () => {
     await writeFile(path.join(repo, "a.txt"), "2\n")
     await assert.rejects(gitCommit(repo, ["a.txt"], "msg"), /lint failed: a.txt/)
     assert.equal(git(repo, "log", "--format=%s"), "base")
+  })
+})
+
+describe("history", () => {
+  let dir
+  let repo
+  before(async () => {
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-history-")))
+    repo = path.join(dir, "repo")
+    await mkdir(repo)
+    git(repo, "init", "--quiet", "--initial-branch=main")
+  })
+  after(() => rm(dir, { recursive: true, force: true }))
+
+  test("null outside a repository, empty before the first commit", async () => {
+    assert.equal(await gitLog(path.join(dir, "missing")), null)
+    assert.deepEqual(await gitLog(repo), { commits: [], truncated: false })
+  })
+
+  test("lists commits newest first; the files and diff of a commit, also the first one", async () => {
+    await writeFile(path.join(repo, "a.txt"), "one\ntwo\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "--quiet", "-m", "First")
+    await writeFile(path.join(repo, "a.txt"), "one\nTWO\nthree\n")
+    await writeFile(path.join(repo, "b.txt"), "b\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "--quiet", "-m", "Second\n\nbody")
+    const log = await gitLog(repo)
+    assert.deepEqual(log.commits.map((c) => c.subject), ["Second", "First"])
+    assert.equal(log.commits[0].short, git(repo, "rev-parse", "--short", "HEAD"))
+    assert.equal(log.commits[0].author, "t")
+    assert.equal(log.truncated, false)
+
+    const second = await gitCommitFiles(repo, log.commits[0].hash)
+    assert.deepEqual(second.files.map((f) => [f.path, f.status, f.added, f.removed]), [
+      ["a.txt", "M", 2, 1],
+      ["b.txt", "A", 1, 0],
+    ])
+    const diff = await gitCommitDiff(repo, log.commits[0].hash, "a.txt")
+    assert.match(diff.text, /^@@/)
+    assert.match(diff.text, /-two\n\+TWO\n\+three/)
+
+    const first = await gitCommitFiles(repo, log.commits[1].hash)
+    assert.deepEqual(first.files.map((f) => [f.path, f.status, f.added]), [["a.txt", "A", 2]])
+    assert.match((await gitCommitDiff(repo, log.commits[1].hash, "a.txt")).text, /\+one/)
+  })
+
+  test("refuses anything that is not a commit", async () => {
+    await assert.rejects(gitCommitFiles(repo, "--output=x"), /Not a commit/)
+    await assert.rejects(gitCommitFiles(repo, "deadbeef"), /No such commit/)
+    await assert.rejects(gitCommitDiff(path.join(dir, "missing"), "abcdef1", "a.txt"), /Not a git repository/)
+  })
+
+  test("a long history is cut off at 100 commits", async () => {
+    const long = path.join(dir, "long")
+    await mkdir(long)
+    git(long, "init", "--quiet", "--initial-branch=main")
+    const input = Array.from({ length: 101 }, (_, i) => `commit refs/heads/main\ncommitter t <t@t> ${1000 + i} +0000\ndata ${`c${i}`.length}\nc${i}\n`).join("\n")
+    execFileSync("git", ["-C", long, "fast-import", "--quiet"], { input })
+    const log = await gitLog(long)
+    assert.equal(log.commits.length, 100)
+    assert.equal(log.truncated, true)
+    assert.equal(log.commits[0].subject, "c100")
   })
 })

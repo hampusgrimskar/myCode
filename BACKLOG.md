@@ -37,7 +37,10 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### History tab (branch `feat/history-tab`)
+- Why (user): step (a) of the git work: the commits of the current branch, click one for its files and diffs.
+- Done so far: `git.ts` `gitLog` (latest 100, newest first), `gitCommitFiles`, `gitCommitDiff` (against the first parent, or the empty tree for the first commit; hash checked as hex + existing commit); `/ws` `get_log` / `get_commit` / `get_commit_diff` → `log` / `commit_files` / `commit_diff` (answers, errors inside them). Web: tab bar Changes | History in the panel (`history-tab.tsx`, `change-status.ts` shared), list read again when the branch or the changes change. 90 tests; typecheck, lint, build clean. Verified in the browser (temp repo: modify, delete, first commit; 0 console errors).
+- Next step: user commits; then PR, and a Done entry.
 
 ## Next up
 

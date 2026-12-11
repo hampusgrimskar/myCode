@@ -359,3 +359,113 @@ function rawDiff(repo: RepoStatus, entry: ChangedFile, context: number): Promise
     staged.ok && staged.stdout ? staged : diff([unified, "--", entry.path])
   )
 }
+
+// --- History: the commits of the current branch and what each one changed ---------------------
+
+/** The history lists at most this many commits. */
+const MAX_COMMITS = 100
+/** Git's empty tree: what the first commit is compared with. */
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+export interface CommitSummary {
+  hash: string
+  short: string
+  author: string
+  /** Author date, seconds since 1970. */
+  time: number
+  subject: string
+}
+
+export interface CommitLog {
+  commits: CommitSummary[]
+  /** The branch has more commits than are listed. */
+  truncated: boolean
+}
+
+/** The latest commits of the current branch, newest first. null outside a repository; empty before the first commit. */
+export async function gitLog(cwd: string): Promise<CommitLog | null> {
+  const top = await runRaw(cwd, ["rev-parse", "--show-toplevel"])
+  if (!top.ok) return null
+  const root = top.stdout.trim()
+  if (!(await runRaw(root, ["rev-parse", "--verify", "--quiet", "HEAD"])).ok) return { commits: [], truncated: false }
+  const result = await runRaw(root, [
+    "log",
+    `-n${MAX_COMMITS + 1}`,
+    "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s%x1e",
+  ])
+  if (!result.ok) return null
+  const all = result.stdout
+    .split("\x1e")
+    .map((record) => record.trim())
+    .filter(Boolean)
+    .map((record): CommitSummary => {
+      const [hash = "", short = "", author = "", time = "0", subject = ""] = record.split("\x1f")
+      return { hash, short, author, time: Number(time), subject }
+    })
+  return { commits: all.slice(0, MAX_COMMITS), truncated: all.length > MAX_COMMITS }
+}
+
+interface CommitRange {
+  root: string
+  /** What the commit is compared with: its first parent, or the empty tree. */
+  from: string
+  to: string
+}
+
+/** Resolves a commit from the UI; only full or short hex hashes of existing commits are accepted. */
+async function commitRange(cwd: string, hash: string): Promise<CommitRange> {
+  if (!/^[0-9a-f]{7,40}$/.test(hash)) throw new GitError("Not a commit")
+  const top = await runRaw(cwd, ["rev-parse", "--show-toplevel"])
+  const root = top.ok ? top.stdout.trim() : ""
+  if (!root) throw new GitError("Not a git repository")
+  const commit = await runRaw(root, ["rev-parse", "--verify", "--quiet", `${hash}^{commit}`])
+  if (!commit.ok) throw new GitError("No such commit")
+  const to = commit.stdout.trim()
+  const parent = await runRaw(root, ["rev-parse", "--verify", "--quiet", `${to}^1`])
+  return { root, from: parent.ok ? parent.stdout.trim() : EMPTY_TREE, to }
+}
+
+/** The files a commit changed (against its first parent), with line counts. */
+export async function gitCommitFiles(cwd: string, hash: string): Promise<Changes> {
+  const { root, from, to } = await commitRange(cwd, hash)
+  const names = await runRaw(root, ["diff", "--no-renames", "--name-status", "-z", from, to])
+  if (!names.ok) throw new GitError(names.stderr.trim() || "Could not read the commit")
+  const counts = new Map<string, { added: number | null; removed: number | null }>()
+  const numstat = await runRaw(root, ["diff", "--no-renames", "--numstat", "-z", from, to])
+  for (const record of numstat.stdout.split("\0")) {
+    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(record)
+    if (match) {
+      const number = (value: string) => (value === "-" ? null : Number(value))
+      counts.set(match[3], { added: number(match[1]), removed: number(match[2]) })
+    }
+  }
+  const tokens = names.stdout.split("\0").filter(Boolean)
+  const all: ChangedFile[] = []
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    const letter = tokens[i][0]
+    const file = tokens[i + 1]
+    const status: ChangeStatus = letter === "A" ? "A" : letter === "D" ? "D" : "M"
+    all.push({ path: file, status, ...(counts.get(file) ?? { added: 0, removed: 0 }), mtime: null })
+  }
+  all.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  return { files: all.slice(0, MAX_FILES), truncated: all.length > MAX_FILES }
+}
+
+/** The diff of one file in a commit, with the whole file as context (a few lines when very large). */
+export async function gitCommitDiff(cwd: string, hash: string, file: string): Promise<FileDiff> {
+  const { root, from, to } = await commitRange(cwd, hash)
+  const diff = (context: number) =>
+    runRaw(root, ["diff", "--no-renames", `--unified=${context}`, from, to, "--", file], {
+      maxBuffer: MAX_DIFF_BYTES,
+    })
+  let result = await diff(FULL_CONTEXT)
+  let partial = false
+  if (result.overflow) {
+    result = await diff(5)
+    partial = true
+  }
+  if (!result.ok) throw new GitError(result.stderr.trim() || `Could not diff ${file}`)
+  const start = result.stdout.indexOf("\n@@")
+  if (start < 0) return { text: "", binary: /^Binary files |^GIT binary patch/m.test(result.stdout), partial }
+  return { text: result.stdout.slice(start + 1), binary: false, partial }
+}
