@@ -925,6 +925,22 @@ describe("agent socket", () => {
     assert.match((await c.until((m) => m.type === "commit_diff")).text, /\+1/)
     send(c, { type: "get_commit", hash: "nope" })
     assert.match((await c.until((m) => m.type === "commit_files" && m.error)).error, /Not a commit/)
+
+    // Stash: an answer, then the new stash list and the (now clean) changes.
+    await writeFile(path.join(repo, "a.txt"), "2\n")
+    send(c, { type: "stash", files: ["a.txt"], message: "wip" })
+    assert.equal((await c.until((m) => m.type === "stash_result")).message, "Stashed.")
+    const listed = await c.until((m) => m.type === "stashes" && m.stashes.length === 1)
+    assert.equal(listed.stashes[0].message, "wip")
+    c.messages.length = 0
+    send(c, { type: "stash_action", action: "drop", index: 0, hash: "0".repeat(40) })
+    assert.match((await c.until((m) => m.type === "stash_result")).error, /list has changed/)
+    send(c, { type: "stash_action", action: "drop", index: 0, hash: listed.stashes[0].hash })
+    assert.equal((await c.until((m) => m.type === "stash_result" && !m.error)).message, "Dropped.")
+    send(c, { type: "get_stashes" })
+    assert.deepEqual((await c.until((m) => m.type === "stashes" && m.stashes.length === 0)).stashes, [])
+    send(c, { type: "stash", files: "a.txt", message: "" })
+    await c.until((m) => m.type === "error" && /Expected/.test(m.message))
     c.socket.close()
     await rm(repo, { recursive: true, force: true })
   })

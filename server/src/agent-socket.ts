@@ -17,6 +17,9 @@ import {
   gitPush,
   gitRemoteBranches,
   gitSync,
+  gitStashAction,
+  gitStashList,
+  gitStashPush,
   gitStatus,
   gitSwitch,
 } from "./git.js"
@@ -49,6 +52,12 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "refresh_changes" }                send "changes" again (at once)
  *   { type: "get_log" }                        the latest commits of the current branch
  *                                              (answer "log"; at once, also while a reply runs)
+ *   { type: "get_stashes" }                    the stashes ("stashes"; at once, also while a reply runs)
+ *   { type: "stash", files, message }          stash exactly these changed files (paths as in
+ *                                              "changes"; new files too) under this message
+ *                                              (may be empty); the answer is "stash_result"
+ *   { type: "stash_action", action, index, hash }   apply | pop | drop the stash at index; hash
+ *                                              must be the one the UI saw there ("stash_result")
  *   { type: "get_commit", hash }               the files a commit changed ("commit_files")
  *   { type: "get_commit_diff", hash, path }    the diff of one of them ("commit_diff")
  *   { type: "commit", files, message }         commit exactly these changed files (paths as in
@@ -92,6 +101,14 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "log", commits, truncated }        answer to get_log: commits [{ hash, short, author,
  *                                              time (s), subject }], newest first, at most 100;
  *                                              or { error }
+ *   { type: "stashes", stashes }               answer to get_stashes, and after each stash change:
+ *                                              [{ index, hash, message, branch, time (s) }] newest
+ *                                              first; or { error }. Their files and diffs: get_commit
+ *                                              / get_commit_diff with the stash's hash
+ *   { type: "stash_result", action: "stash"|"apply"|"pop"|"drop", message }   it worked; or { action,
+ *                                              error } (conflict, changed list, ...): an answer, not
+ *                                              an "error" message; "stashes", "git" and "changes"
+ *                                              follow
  *   { type: "commit_files", hash, files, truncated }   answer to get_commit (files as in "changes",
  *                                              mtime null); or { hash, error }
  *   { type: "commit_diff", hash, path, text, binary, partial }   answer to get_commit_diff, like
@@ -137,6 +154,9 @@ export type ClientMessage =
   | { type: "get_diff"; path: string }
   | { type: "refresh_changes" }
   | { type: "get_log" }
+  | { type: "get_stashes" }
+  | { type: "stash"; files: string[]; message: string }
+  | { type: "stash_action"; action: "apply" | "pop" | "drop"; index: number; hash: string }
   | { type: "get_commit"; hash: string }
   | { type: "get_commit_diff"; hash: string; path: string }
   | { type: "commit"; files: string[]; message: string }
@@ -322,6 +342,20 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       if (!(error instanceof GitError)) throw error
       send({ type: "sync_result", action, error: error.message })
     } finally {
+      await sendGit()
+      await sendChanges()
+    }
+  }
+
+  /** A stash change: the answer is a stash_result (refusals too), then the new state. */
+  async function stashAnswer(action: string, run: () => Promise<string>) {
+    try {
+      send({ type: "stash_result", action, message: await run() })
+    } catch (error) {
+      if (!(error instanceof GitError)) throw error
+      send({ type: "stash_result", action, error: error.message })
+    } finally {
+      send({ type: "stashes", stashes: (await gitStashList(cwd)) ?? [] })
       await sendGit()
       await sendChanges()
     }
@@ -605,6 +639,23 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       await syncAction("fetch", gitFetch)
     },
 
+    async stash({ files, message }) {
+      if (!Array.isArray(files) || !files.every((f) => typeof f === "string") || typeof message !== "string") {
+        throw new UserError("Expected { type: 'stash', files, message }")
+      }
+      await stashAnswer("stash", async () => {
+        await gitStashPush(cwd, files as string[], message)
+        return "Stashed."
+      })
+    },
+
+    async stash_action({ action, index, hash }) {
+      if ((action !== "apply" && action !== "pop" && action !== "drop") || typeof index !== "number" || typeof hash !== "string") {
+        throw new UserError("Expected { type: 'stash_action', action, index, hash }")
+      }
+      await stashAnswer(action, () => gitStashAction(cwd, action, index, hash))
+    },
+
     async pull() {
       await syncAction("pull", gitPull)
     },
@@ -688,6 +739,14 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         const log = await gitLog(cwd)
         if (!log) throw new GitError("Not a git repository")
         return { ...log }
+      })
+      return
+    }
+    if (message?.type === "get_stashes") {
+      void answer({ type: "stashes" }, async () => {
+        const stashes = await gitStashList(cwd)
+        if (!stashes) throw new GitError("Not a git repository")
+        return { stashes }
       })
       return
     }

@@ -182,6 +182,31 @@ export interface SyncResultInfo {
   text?: string
 }
 
+/** One stash. */
+export interface StashInfo {
+  index: number
+  hash: string
+  message: string
+  branch: string
+  /** Seconds since 1970. */
+  time: number
+}
+
+/** The stash list (or why it could not be read). */
+export interface StashesInfo {
+  stashes: StashInfo[]
+  error?: string
+}
+
+/** What the last stash, apply, pop or drop answered. */
+export interface StashResultInfo {
+  status: "idle" | "working" | "done" | "error"
+  action?: "stash" | "apply" | "pop" | "drop"
+  text?: string
+  /** Stashes made so far, to start the commit form afresh after each. */
+  count: number
+}
+
 /** Where creating a branch (from the branch picker) stands. */
 export interface BranchCreateInfo {
   status: "idle" | "creating" | "done" | "error"
@@ -214,6 +239,8 @@ type ServerMessage =
   | { type: "changes"; files: ChangedFile[] | null; truncated: boolean }
   | { type: "branch_result"; branch?: string; error?: string }
   | { type: "commit_result"; hash?: string; subject?: string; error?: string }
+  | { type: "stashes"; stashes?: StashInfo[]; error?: string }
+  | { type: "stash_result"; action: "stash" | "apply" | "pop" | "drop"; message?: string; error?: string }
   | { type: "log"; commits?: CommitSummary[]; truncated?: boolean; error?: string }
   | { type: "commit_files"; hash: string; files?: ChangedFile[]; truncated?: boolean; error?: string }
   | { type: "commit_diff"; hash: string; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
@@ -339,6 +366,8 @@ export function useAgent() {
   /** The diff of the file last asked for. */
   const [diff, setDiff] = useState<FileDiffInfo | null>(null)
   const [branchCreate, setBranchCreate] = useState<BranchCreateInfo>({ status: "idle", count: 0 })
+  const [stashes, setStashes] = useState<StashesInfo | null>(null)
+  const [stashResult, setStashResult] = useState<StashResultInfo>({ status: "idle", count: 0 })
   /** The History tab: the commit list, the files of the commit last opened and its file diff. */
   const [log, setLog] = useState<LogInfo | null>(null)
   const [commitFilesInfo, setCommitFilesInfo] = useState<CommitFilesInfo | null>(null)
@@ -457,6 +486,21 @@ export function useAgent() {
               : { status: "done", hash: message.hash, subject: message.subject, count: prev.count + 1 }
           )
           break
+        case "stashes":
+          setStashes({ stashes: message.stashes ?? [], error: message.error })
+          break
+        case "stash_result":
+          setStashResult((prev) =>
+            message.error
+              ? { status: "error", action: message.action, text: message.error, count: prev.count }
+              : {
+                  status: "done",
+                  action: message.action,
+                  text: message.message,
+                  count: prev.count + (message.action === "stash" ? 1 : 0),
+                }
+          )
+          break
         case "log":
           setLog({ commits: message.commits ?? [], truncated: message.truncated ?? false, error: message.error })
           break
@@ -508,6 +552,7 @@ export function useAgent() {
           setTouched({})
           setDiff(null)
           setLog(null)
+          setStashes(null)
           setCommitFilesInfo(null)
           setCommitDiff(null)
           if (hasSessionRef.current) {
@@ -674,6 +719,26 @@ export function useAgent() {
   const requestCommit = useCallback((hash: string) => post({ type: "get_commit", hash }), [])
   const requestCommitDiff = useCallback((hash: string, path: string) => post({ type: "get_commit_diff", hash, path }), [])
 
+  /** The stash list; the reply arrives as "stashes". */
+  const requestStashes = useCallback(() => post({ type: "get_stashes" }), [])
+
+  /** Stashes exactly these changed files; the answer arrives as "stash_result". */
+  const stashFiles = useCallback((files: string[], message: string) => {
+    if (post({ type: "stash", files, message })) setStashResult((prev) => ({ status: "working", action: "stash", count: prev.count }))
+  }, [])
+
+  /** Applies, pops or drops one stash (the hash shows which one the user saw). */
+  const stashAction = useCallback((action: "apply" | "pop" | "drop", stash: StashInfo) => {
+    if (post({ type: "stash_action", action, index: stash.index, hash: stash.hash })) {
+      setStashResult((prev) => ({ status: "working", action, count: prev.count }))
+    }
+  }, [])
+
+  /** Forgets the last stash answer. */
+  const clearStashResult = useCallback(() => {
+    setStashResult((prev) => (prev.status === "idle" ? prev : { status: "idle", count: prev.count }))
+  }, [])
+
   /** Commits exactly these changed files; the answer arrives as "commit_result". */
   const commitFiles = useCallback((files: string[], message: string) => {
     if (post({ type: "commit", files, message })) {
@@ -748,6 +813,12 @@ export function useAgent() {
     commitFiles,
     clearCommit,
     requestDiff,
+    stashes,
+    stashResult,
+    requestStashes,
+    stashFiles,
+    stashAction,
+    clearStashResult,
     log,
     commitFilesInfo,
     commitDiff,

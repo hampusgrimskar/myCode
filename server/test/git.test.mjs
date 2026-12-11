@@ -17,6 +17,9 @@ import {
   gitPull,
   gitPush,
   gitRemoteBranches,
+  gitStashAction,
+  gitStashList,
+  gitStashPush,
   gitSync,
   gitStatus,
   gitSwitch,
@@ -472,5 +475,68 @@ describe("fetch and remote branches", () => {
     git(a, "branch", "--quiet", "-D", "feat/x")
     await gitFetch(a)
     assert.deepEqual(await gitRemoteBranches(a), [])
+  })
+})
+
+describe("stash", () => {
+  let dir, repo
+  before(async () => {
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-stash-")))
+    repo = path.join(dir, "repo")
+    await mkdir(repo)
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    await writeFile(path.join(repo, "a.txt"), "1\n")
+    await writeFile(path.join(repo, "b.txt"), "b\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "--quiet", "-m", "first")
+  })
+  after(() => rm(dir, { recursive: true, force: true }))
+
+  test("null outside a repository, empty without stashes", async () => {
+    assert.equal(await gitStashList(path.join(dir, "missing")), null)
+    assert.deepEqual(await gitStashList(repo), [])
+  })
+
+  test("stashes exactly the chosen files, new ones too; the others stay; the stash shows its files and diffs", async () => {
+    await writeFile(path.join(repo, "a.txt"), "1\n2\n")
+    await writeFile(path.join(repo, "b.txt"), "changed\n")
+    await writeFile(path.join(repo, "new.txt"), "new\n")
+    await gitStashPush(repo, ["a.txt", "new.txt"], "my work")
+    assert.equal(git(repo, "status", "--porcelain"), "M b.txt")
+    const [entry] = await gitStashList(repo)
+    assert.deepEqual({ index: entry.index, message: entry.message, branch: entry.branch }, { index: 0, message: "my work", branch: "main" })
+    const files = await gitCommitFiles(repo, entry.hash)
+    assert.deepEqual(files.files.map((f) => [f.path, f.status, f.added, f.removed]), [
+      ["a.txt", "M", 1, 0],
+      ["new.txt", "A", 1, 0],
+    ])
+    assert.match((await gitCommitDiff(repo, entry.hash, "new.txt")).text, /\+new/)
+    assert.match((await gitCommitDiff(repo, entry.hash, "a.txt")).text, /\+2/)
+  })
+
+  test("apply keeps the stash, pop removes it, a changed list is refused", async () => {
+    const [entry] = await gitStashList(repo)
+    await assert.rejects(gitStashAction(repo, "apply", 0, "0".repeat(40)), /list has changed/)
+    await assert.rejects(gitStashAction(repo, "drop", 5, entry.hash), /list has changed/)
+    assert.equal(await gitStashAction(repo, "apply", 0, entry.hash), "Applied.")
+    assert.equal((await gitStashList(repo)).length, 1)
+    assert.equal(git(repo, "status", "--porcelain").split("\n").length, 3)
+    // Applying again conflicts with what is there now: refused, the stash is kept.
+    await assert.rejects(gitStashAction(repo, "pop", 0, entry.hash), /./)
+    assert.equal((await gitStashList(repo)).length, 1)
+    git(repo, "checkout", "--quiet", "--", "a.txt")
+    await rm(path.join(repo, "new.txt"))
+    assert.equal(await gitStashAction(repo, "pop", 0, entry.hash), "Applied and removed.")
+    assert.deepEqual(await gitStashList(repo), [])
+  })
+
+  test("drop, a stash without a message, and nothing to stash", async () => {
+    await gitStashPush(repo, ["a.txt"], "")
+    const [entry] = await gitStashList(repo)
+    assert.match(entry.message, /^WIP: first/)
+    assert.equal(await gitStashAction(repo, "drop", 0, entry.hash), "Dropped.")
+    assert.deepEqual(await gitStashList(repo), [])
+    await assert.rejects(gitStashPush(repo, [], "x"), /Choose the files/)
+    await assert.rejects(gitStashPush(repo, ["a.txt"], "x"), /No longer changed/)
   })
 })

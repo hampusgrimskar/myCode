@@ -388,7 +388,7 @@ export function App() {
             {agent.changes && (
               <ChangesPanel
                 // A new form after each commit: its message and ticks are used up.
-                key={agent.commit.count}
+                key={`${agent.commit.count}-${agent.stashResult.count}`}
                 changes={agent.changes}
                 touched={agent.touched}
                 diff={agent.diff}
@@ -400,6 +400,19 @@ export function App() {
                 onWriteMessage={writeCommitMessage}
                 onCommit={commitFiles}
                 onCommitEdit={agent.clearCommit}
+                stashing={agent.stashResult.status === "working"}
+                onStash={agent.stashFiles}
+                stash={{
+                  stashes: agent.stashes,
+                  result: agent.stashResult,
+                  files: agent.commitFilesInfo,
+                  diff: agent.commitDiff,
+                  onRequestStashes: agent.requestStashes,
+                  onRequestCommit: agent.requestCommit,
+                  onRequestDiff: agent.requestCommitDiff,
+                  onAction: agent.stashAction,
+                  onClearResult: agent.clearStashResult,
+                }}
                 history={{
                   log: agent.log,
                   files: agent.commitFilesInfo,
