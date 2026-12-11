@@ -288,6 +288,9 @@ export function App() {
                     branches={agent.gitBranches}
                     disabled={!connected || running || pending}
                     onSwitch={agent.switchBranch}
+                    create={agent.branchCreate}
+                    onCreate={agent.createBranch}
+                    onCreateEdit={agent.clearBranchCreate}
                   />
                   {agent.changes && (
                     <Button

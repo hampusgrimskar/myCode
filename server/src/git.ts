@@ -51,6 +51,22 @@ export async function gitSwitch(cwd: string, branch: string) {
   if (!ok) throw new GitError(output || `Could not switch to "${branch}"`)
 }
 
+/**
+ * Creates the branch `name` at the current commit and switches to it (`git switch -c`): local
+ * changes come along. Refuses invalid names and names that are taken.
+ */
+export async function gitCreateBranch(cwd: string, name: string) {
+  const branch = name.trim()
+  if (!branch) throw new GitError("Write a branch name.")
+  if (!(await run(cwd, ["check-ref-format", "--branch", branch])).ok || branch.startsWith("-")) {
+    throw new GitError(`"${branch}" is not a valid branch name`)
+  }
+  if ((await gitBranches(cwd)).includes(branch)) throw new GitError(`A branch named "${branch}" already exists`)
+  const { ok, output } = await run(cwd, ["switch", "--quiet", "-c", branch])
+  if (!ok) throw new GitError(output || `Could not create "${branch}"`)
+  return branch
+}
+
 // --- Changed files (git status) and their diffs, for the Changes panel ----------------------
 
 /** git status and diff may take longer than a branch lookup in big repositories. */

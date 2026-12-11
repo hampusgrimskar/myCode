@@ -37,7 +37,10 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### New branch from the branch picker (branch `feat/new-branch`)
+- Why (user): step (b) of the git work.
+- Done so far: `git.ts` `gitCreateBranch` (`git switch -c` at the current commit; local changes come along; name checked with `check-ref-format`, taken names refused; works before the first commit); `/ws` `create_branch` → `branch_result` (refusals are answers), then `git` and `changes`. Web: "New branch…" entry at the end of the branch list opens a dialog (name, Create branch; error inline, closes on success). 92 tests; typecheck, lint, build clean. Verified in the browser (temp repo with a dirty file: invalid and taken names kept the dialog open, a valid one switched and kept the change).
+- Next step: user commits; then PR, and a Done entry.
 
 ## Next up
 
