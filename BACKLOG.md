@@ -33,7 +33,7 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 95 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 98 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -46,8 +46,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 1. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
    History tab, new branch. Next, in this order (user asked for stash, rebase, a history graph and
    remote branches on top of the original list): (c) ~~pull / push~~ (done; the ↓ count needs fetch, step d) with ahead/behind counts
-   (pull = `--ff-only`, push sets the upstream the first time, never force), (d) **remote
-   branches**: fetch, remote branches in the branch list (switching creates the local tracking
+   (pull = `--ff-only`, push sets the upstream the first time, never force), (d) ~~remote branches~~ (done): fetch, remote branches in the branch list (switching creates the local tracking
    branch), a search field, (e) **stash** (stash / list / apply / pop / drop), (f) **history as a
    graph** with merges (lanes drawn from the parents of each commit; also all branches),
    (g) **rebase** onto a branch, with conflict handling (state, abort, continue) built first;
@@ -144,6 +143,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: History tab in the Changes panel (tabs Changes | History): latest 100 commits of the branch, click one for its files and diffs (first commit too). 90 tests; verified in the browser. PR #35.
 - 2026-12-11: "New branch…" in the branch picker: dialog, branch created at the current commit and switched to (changes come along), refusals shown in the dialog. 92 tests; verified in the browser. PR #36.
 - 2026-12-11: Pull and push buttons (plain ↓ / ↑ arrows) with ↓ behind / ↑ ahead counts in the branch row: pull is fast-forward only, the first push sets the upstream, never forces, no password prompts. 95 tests; verified in the browser with a bare remote. PR #37.
+- 2026-12-11: Fetch button (manual), remote branches in the branch list (switching creates the tracking branch) and a search field: the branch picker is a combobox. 98 tests; verified in the browser with a bare remote. PR #39.
 
 ## Decisions
 
@@ -285,3 +285,4 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **"Write message" is a chat request in the real session** (knows its context; hidden behind a one-line note). Rejected: throwaway session (no context, Claude leaves session files), `session/fork` (Kiro 3.10.1 never answers), `session/load` in a second process (read-only).
 - **Panel commits are told to the agent** via a hidden `<my-code-context>` note in its next prompt, once, only for the session open at the commit.
 - **Pull / push icons are plain arrows (↓ behind, ↑ ahead, with the counts)**: the same as VS Code and JetBrains show. Tried and rejected by the user: Lucide arrow-with-dot, Codicons `repo-pull`/`repo-push` (arrows of different length and height look misaligned) and Octicons `repo-pull`/`repo-push` (arrows point in different directions).
+- **Fetch is manual** (user): only the fetch button and pull look at the remote; no background fetch, since it touches the network and can hang or fail on credentials. Remote branches shown are those from the last fetch.

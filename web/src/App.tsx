@@ -287,6 +287,7 @@ export function App() {
                   <BranchPicker
                     branch={agent.gitBranch}
                     branches={agent.gitBranches}
+                    remoteBranches={agent.gitRemoteBranches}
                     disabled={!connected || running || pending}
                     onSwitch={agent.switchBranch}
                     create={agent.branchCreate}

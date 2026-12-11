@@ -766,7 +766,7 @@ describe("agent socket", () => {
     assert.equal((await c.until((m) => m.type === "git")).branch, "main")
     c.messages.length = 0
     send(c, { type: "switch_branch", branch: "nope" })
-    await c.until((m) => m.type === "error" && /No local branch "nope"/.test(m.message))
+    await c.until((m) => m.type === "error" && /No branch "nope"/.test(m.message))
     assert.equal((await c.until((m) => m.type === "git")).branch, "main")
 
     // Creating a branch: the answer is a branch_result (refusals included), then the new state.
@@ -787,6 +787,9 @@ describe("agent socket", () => {
     assert.deepEqual((await c.until((m) => m.type === "git")).sync, { upstream: null, ahead: 0, behind: 0, hasRemote: false })
     send(c, { type: "pull" })
     assert.match((await c.until((m) => m.type === "sync_result" && m.action === "pull")).error, /no upstream/)
+    send(c, { type: "fetch" })
+    assert.match((await c.until((m) => m.type === "sync_result" && m.action === "fetch")).error, /no remote/)
+    assert.deepEqual((await c.until((m) => m.type === "git")).remoteBranches, [])
     c.socket.close()
     await rm(repo, { recursive: true, force: true })
   })

@@ -83,6 +83,14 @@ const message = (result: RawResult, fallback: string) =>
     .join("\n")
     .slice(-800) || fallback
 
+/** `git fetch --all --prune`: looks for new commits and branches on the remotes; changes nothing local. */
+export async function gitFetch(cwd: string): Promise<string> {
+  if (!(await git(cwd, ["remote"]))) throw new GitError("This repository has no remote.")
+  const result = await network(cwd, ["fetch", "--all", "--prune"])
+  if (!result.ok) throw new GitError(message(result, "git fetch failed"))
+  return "Fetched."
+}
+
 /** `git pull --ff-only`: only fast-forwards; never merges or rewrites. Returns a short report. */
 export async function gitPull(cwd: string): Promise<string> {
   const sync = await gitSync(cwd)
@@ -115,13 +123,41 @@ export async function gitPush(cwd: string): Promise<string> {
 /** Git refused to switch (e.g. local changes would be overwritten); `message` is git's. */
 export class GitError extends Error {}
 
+/** Branch names of refs/remotes ("origin/feat"), most recently committed first, without the HEAD pointers. */
+async function allRemoteBranches(cwd: string): Promise<string[]> {
+  const output = await git(cwd, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/remotes/"])
+  return (output ? output.split("\n") : [])
+    .filter((ref) => ref && !ref.endsWith("/HEAD"))
+    .map((ref) => ref.slice("refs/remotes/".length))
+}
+
+/** "origin/feat/x" -> "feat/x". */
+const localName = (remoteBranch: string) => remoteBranch.slice(remoteBranch.indexOf("/") + 1)
+
+/**
+ * Remote branches (as "origin/feat") that have no local branch of the same name yet: switching
+ * to one creates the local branch.
+ */
+export async function gitRemoteBranches(cwd: string): Promise<string[]> {
+  const local = new Set(await gitBranches(cwd))
+  return (await allRemoteBranches(cwd)).filter((branch) => !local.has(localName(branch)))
+}
+
 /**
  * Switches to the local branch `branch` (`git switch`, which refuses when local changes would
- * be lost). Only existing local branches are accepted.
+ * be lost). A remote branch ("origin/feat") becomes a local branch that tracks it, or, if that
+ * local branch exists, the switch goes there. Anything else is refused.
  */
 export async function gitSwitch(cwd: string, branch: string) {
-  if (!(await gitBranches(cwd)).includes(branch)) throw new GitError(`No local branch "${branch}"`)
-  const { ok, output } = await run(cwd, ["switch", "--quiet", branch])
+  const local = await gitBranches(cwd)
+  let args: string[]
+  if (local.includes(branch)) args = ["switch", "--quiet", branch]
+  else if ((await allRemoteBranches(cwd)).includes(branch)) {
+    args = local.includes(localName(branch))
+      ? ["switch", "--quiet", localName(branch)]
+      : ["switch", "--quiet", "--track", branch]
+  } else throw new GitError(`No branch "${branch}"`)
+  const { ok, output } = await run(cwd, args)
   if (!ok) throw new GitError(output || `Could not switch to "${branch}"`)
 }
 

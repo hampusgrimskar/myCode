@@ -11,9 +11,11 @@ import {
   gitCommitFiles,
   gitCreateBranch,
   gitDiff,
+  gitFetch,
   gitLog,
   gitPull,
   gitPush,
+  gitRemoteBranches,
   gitSync,
   gitStatus,
   gitSwitch,
@@ -32,12 +34,15 @@ import type { SessionStore } from "./session-store.js"
  *                                              continues there if the agent can open sessions,
  *                                              otherwise a new one starts ("conversation")
  *   { type: "new_session", connectorId }       start a new conversation (keeps the option values)
- *   { type: "switch_branch", branch }          git switch to a local branch of the directory
+ *   { type: "switch_branch", branch }          git switch to a local branch of the directory, or
+ *                                              to a remote one ("origin/feat"): a local branch
+ *                                              that tracks it is created
  *   { type: "create_branch", name }            create a branch at the current commit and switch to
  *                                              it; the answer is "branch_result", then "git"
  *                                              and "changes"
- *   { type: "pull" } / { type: "push" }        git pull --ff-only / git push (the first push sets
- *                                              the upstream; never forces); the answer is
+ *   { type: "fetch" } / { type: "pull" } / { type: "push" }   git fetch --all --prune / git pull
+ *                                              --ff-only / git push (the first push sets the
+ *                                              upstream; never forces); the answer is
  *                                              "sync_result", then "git" and "changes"
  *   { type: "get_diff", path }                 the diff of a changed file (handled at once, also
  *                                              while a reply runs)
@@ -92,13 +97,16 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "commit_diff", hash, path, text, binary, partial }   answer to get_commit_diff, like
  *                                              "diff"; or { hash, path, error }
  *   { type: "cwd", path }                      the directory changed; the session restarts there
- *   { type: "git", branch, branches }          git branch of the directory (short hash when
- *                                              detached, null outside a repo) and its local
- *                                              branches; after hello, each directory change, each
- *                                              turn and switch_branch
+ *   { type: "git", branch, branches, remoteBranches, sync }   git branch of the directory
+ *                                              (short hash when detached, null outside a repo),
+ *                                              its local branches, the remote branches without a
+ *                                              local one ("origin/feat") and the upstream state
+ *                                              { upstream, ahead, behind, hasRemote }; after
+ *                                              hello, each directory change, each turn and
+ *                                              switch_branch
  *   { type: "branch_result", branch }          the branch was created; or { error } (invalid or
  *                                              taken name, ...): an answer, not an "error" message
- *   { type: "sync_result", action: "pull"|"push", message }   it worked (git's last line); or
+ *   { type: "sync_result", action: "fetch"|"pull"|"push", message }   it worked (git's last line); or
  *                                              { action, error }: an answer, not an "error" message
  *   { type: "user_text", text }                user message chunk (only in a replay)
  *   { type: "agent_text", text }               streamed reply chunk
@@ -123,6 +131,7 @@ export type ClientMessage =
   | { type: "open_session"; connectorId: string; sessionId: string }
   | { type: "switch_branch"; branch: string }
   | { type: "create_branch"; name: string }
+  | { type: "fetch" }
   | { type: "pull" }
   | { type: "push" }
   | { type: "get_diff"; path: string }
@@ -232,8 +241,13 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   /** Sends the git branch of the working directory (the agent may switch it during a turn). */
   async function sendGit() {
     const folder = cwd
-    const [branch, branches, sync] = await Promise.all([gitBranch(folder), gitBranches(folder), gitSync(folder)])
-    if (folder === cwd) send({ type: "git", branch, branches, sync })
+    const [branch, branches, remoteBranches, sync] = await Promise.all([
+      gitBranch(folder),
+      gitBranches(folder),
+      gitRemoteBranches(folder),
+      gitSync(folder),
+    ])
+    if (folder === cwd) send({ type: "git", branch, branches, remoteBranches, sync })
   }
 
   /** The last "changes" message, so only differences are sent. */
@@ -301,7 +315,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   }
 
   /** pull or push; a refusal is an answer. */
-  async function syncAction(action: "pull" | "push", run: (folder: string) => Promise<string>) {
+  async function syncAction(action: "pull" | "push" | "fetch", run: (folder: string) => Promise<string>) {
     try {
       send({ type: "sync_result", action, message: await run(cwd) })
     } catch (error) {
@@ -585,6 +599,10 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         await sendGit() // the current state either way
         await sendChanges()
       }
+    },
+
+    async fetch() {
+      await syncAction("fetch", gitFetch)
     },
 
     async pull() {

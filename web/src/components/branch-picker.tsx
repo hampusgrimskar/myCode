@@ -3,6 +3,18 @@ import { GitBranchIcon, PlusIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import {
+  Combobox,
+  ComboboxCollection,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxLabel,
+  ComboboxList,
+  ComboboxTrigger,
+} from "@/components/ui/combobox"
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -11,14 +23,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import type { BranchCreateInfo } from "@/lib/agent"
 
 interface BranchPickerProps {
@@ -26,6 +30,8 @@ interface BranchPickerProps {
   branch: string
   /** Local branches to switch to. */
   branches: string[]
+  /** Remote branches without a local one ("origin/feat"): switching creates the local branch. */
+  remoteBranches: string[]
   /** True while a reply runs or a session starts. */
   disabled: boolean
   onSwitch: (branch: string) => void
@@ -36,22 +42,22 @@ interface BranchPickerProps {
   onCreateEdit: () => void
 }
 
-/** Not a branch name (git forbids spaces): marks the "New branch" entry in the list. */
-const NEW_BRANCH = "new branch"
-
 /**
- * The git branch of the working directory; picking another one runs `git switch`, and "New
+ * The git branch of the working directory; a list with a search field: picking a local branch
+ * runs `git switch`, picking a remote one creates a local branch that tracks it, and "New
  * branch…" creates one at the current commit and switches to it.
  */
 export function BranchPicker({
   branch,
   branches,
+  remoteBranches,
   disabled,
   onSwitch,
   create,
   onCreate,
   onCreateEdit,
 }: BranchPickerProps) {
+  const [listOpen, setListOpen] = useState(false)
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
   // The dialog closes when the branch it asked for has been made.
@@ -67,53 +73,75 @@ export function BranchPicker({
   const submit = () => {
     if (!creating && name.trim() && !disabled) onCreate(name.trim())
   }
-  // A detached HEAD (commit hash) is not a branch, but is still shown as the current value.
-  const items = branches.includes(branch) ? branches : [branch, ...branches]
+  const groups = [
+    { value: "Local branches", items: branches },
+    ...(remoteBranches.length > 0
+      ? [{ value: "Remote branches", items: remoteBranches }]
+      : []),
+  ]
   return (
     <>
-      <Select
-        items={items.map((b) => ({ value: b, label: b }))}
+      <Combobox
+        items={groups}
         value={branch}
+        open={listOpen}
+        onOpenChange={setListOpen}
         onValueChange={(next) => {
-          if (next === NEW_BRANCH) {
-            onCreateEdit()
-            setOpen(true)
-          } else if (
-            typeof next === "string" &&
-            next !== branch &&
-            branches.includes(next)
-          )
-            onSwitch(next)
+          if (typeof next === "string" && next !== branch) onSwitch(next)
         }}
         disabled={disabled}
       >
-        <SelectTrigger
-          size="sm"
+        <ComboboxTrigger
           aria-label={`Git branch: ${branch}. Switch branch`}
           title="Git branch: click to switch"
-          className="h-6 max-w-full min-w-0 gap-1 border-transparent px-1 font-mono text-xs text-muted-foreground shadow-none hover:text-foreground dark:bg-transparent"
+          className="inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-md px-1 font-mono text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
         >
           <GitBranchIcon className="size-3.5 shrink-0" aria-hidden />
-          <SelectValue className="truncate" />
-        </SelectTrigger>
-        <SelectContent className="max-h-80 w-auto max-w-96">
-          {items.map((b) => (
-            <SelectItem
-              key={b}
-              value={b}
-              disabled={!branches.includes(b)}
-              className="font-mono text-xs"
+          <span className="truncate">{branch}</span>
+        </ComboboxTrigger>
+        <ComboboxContent className="w-72 min-w-72">
+          <ComboboxInput
+            showTrigger={false}
+            placeholder="Search branches…"
+            aria-label="Search branches"
+          />
+          <ComboboxEmpty>No branches found.</ComboboxEmpty>
+          <ComboboxList>
+            {(group: (typeof groups)[number]) => (
+              <ComboboxGroup key={group.value} items={group.items}>
+                <ComboboxLabel>{group.value}</ComboboxLabel>
+                <ComboboxCollection>
+                  {(item: string) => (
+                    <ComboboxItem
+                      key={item}
+                      value={item}
+                      className="font-mono text-xs"
+                    >
+                      {item}
+                    </ComboboxItem>
+                  )}
+                </ComboboxCollection>
+              </ComboboxGroup>
+            )}
+          </ComboboxList>
+          <div className="border-t p-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="w-full justify-start"
+              onClick={() => {
+                setListOpen(false)
+                onCreateEdit()
+                setOpen(true)
+              }}
             >
-              {b}
-            </SelectItem>
-          ))}
-          <SelectSeparator />
-          <SelectItem value={NEW_BRANCH} className="text-xs">
-            <PlusIcon aria-hidden />
-            New branch…
-          </SelectItem>
-        </SelectContent>
-      </Select>
+              <PlusIcon aria-hidden />
+              New branch…
+            </Button>
+          </div>
+        </ComboboxContent>
+      </Combobox>
       <Dialog
         open={open}
         onOpenChange={(next) => {
