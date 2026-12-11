@@ -41,28 +41,30 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Installable web app (PWA) for Linux** instead of Electron there (user's idea; Electron does not
-   start on Ubuntu 24.04 without sudo, see "Electron install step"). Manifest with the 192/512 icons and
-   `display: standalone`, its own fixed port (3001 clashes with dev), optionally a systemd user
-   service so the backend runs at login, "Install on Linux" in the README. Chrome/Chromium/Edge only.
-2. **Plans** from `session/update` `plan`.
-3. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
-4. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
+1. **Plans** from `session/update` `plan`.
+2. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
+3. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
    above the reply. Kiro sends it for some models (seen with `claude-opus-4.6` at max effort).
-5. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+4. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-6. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+5. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-9. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+6. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+7. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+8. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
    500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-10. **Electron install step.** The Electron binary did not download during `npm install` on the
+9. **Electron install step.** The Electron binary did not download during `npm install` on the
    first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
    On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
    `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
    for `node_modules/electron/dist/electron`. Both need sudo.
+10. **Linux build of the Electron app** (user's choice instead of a PWA; not now, the user is on a
+    Mac). Package it (e.g. electron-builder): a `.deb` that sets up the sandbox helper at install
+    (one sudo), maybe an AppImage; build on Linux or in CI, since the Claude Code connector brings a
+    per-platform Claude binary. Test on Ubuntu 24.04. The "needs sudo" finding in the Electron
+    install step is about running Electron from `node_modules`, not a packaged build; nobody has
+    tried a packaged one yet.
 11. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
    launches get a minimal PATH), and optionally the native folder picker for the working directory.
 12. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
