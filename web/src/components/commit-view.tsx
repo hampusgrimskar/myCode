@@ -169,7 +169,7 @@ export function CommitView({
         ) : lines.length === 0 ? (
           <p className="p-3 text-muted-foreground">No lines to show.</p>
         ) : (
-          <DiffView lines={lines} />
+          <DiffView lines={lines} path={path} />
         )}
       </div>
     </>

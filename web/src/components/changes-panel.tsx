@@ -381,7 +381,7 @@ export function ChangesPanel({
                   No lines to show (for example, an empty file).
                 </p>
               ) : (
-                <DiffView lines={lines} />
+                <DiffView lines={lines} path={path} />
               )}
             </div>
             <form

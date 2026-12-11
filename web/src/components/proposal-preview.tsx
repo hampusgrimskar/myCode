@@ -77,7 +77,7 @@ export function ProposalPreview({ proposal }: { proposal: ProposalInfo }) {
           ref={scroller}
           className="relative max-h-72 overflow-auto rounded border bg-background"
         >
-          <DiffView lines={shown} />
+          <DiffView lines={shown} path={proposal.path} />
         </div>
       )}
       {proposal.note && (

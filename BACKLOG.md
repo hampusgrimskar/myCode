@@ -17,7 +17,7 @@ The UI can chat with Kiro CLI or Claude Code over ACP, in a working directory pi
 model and effort pickers in the prompt bar and a cogwheel for the agent's other
 settings (its own labels, e.g. Claude Code's Mode, Fast mode and Agent) in a dialog. Tool permission requests are
 answered inside the tool call entries that show each tool with its status and output, and a
-running reply can be stopped. Replies render as Markdown, with ```mermaid diagrams and ```html in a sandboxed frame. An empty conversation shows the agent
+running reply can be stopped. Replies render as Markdown with syntax-highlighted code, ```mermaid diagrams and ```html in a sandboxed frame; diffs are highlighted too. An empty conversation shows the agent
 choice (cards: Kiro CLI, Claude Code; the last one used is preselected, a start failure shows on its
 card) with the folder picker below it; the agent is fixed from the first prompt on, and the folder
 picker then moves to the top right. A left sidebar lists the sessions started in
@@ -50,60 +50,60 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    branch), a search field, (e) ~~stash~~ (done), (f) ~~history as a
    graph~~ (done),
    (g) **rebase** onto a branch, with conflict handling (state, abort, continue) built first;
-   rebasing published commits needs a warning and a force-push only after asking.
+   rebasing published commits needs a warning and a force-push only after asking (user: "enough
+   for now" after the graph; left for later).
    Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
    are known), and `MultiEdit` of Claude Code. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-2. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
-3. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
+2. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
    above the reply. Kiro sends it for some models (seen with `claude-opus-4.6` at max effort).
-4. **Background sessions**: keep a session running (and its permission prompts) while another
+3. **Background sessions**: keep a session running (and its permission prompts) while another
    is open; today switching is locked while a reply runs and only one agent process runs.
-5. **Subagents**: show the work an agent hands to its helper agents (user; a new item next to
+4. **Subagents**: show the work an agent hands to its helper agents (user; a new item next to
    background sessions). First find out how Kiro and Claude Code report them over ACP: Kiro has
    subagent sessions (leads: session relationships on disk, `GetSubagentSessions` /
    `SpawnOrchestratedSession` in the `kiro-cli` binary), Claude Code runs them as tool calls. Then
    show them in the parent's conversation, e.g. nested inside the tool call that started them.
-6. **Plans** from `session/update` `plan`.
-7. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+5. **Plans** from `session/update` `plan`.
+6. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-8. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+7. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-9. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-10. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-11. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+8. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+9. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+10. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
     500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-12. **Electron install step.** The Electron binary did not download during `npm install` on the
+11. **Electron install step.** The Electron binary did not download during `npm install` on the
     first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
     On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
     `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
     for `node_modules/electron/dist/electron`. Both need sudo.
-13. **Linux build of the Electron app** (user's choice instead of a PWA; not now, the user is on a
+12. **Linux build of the Electron app** (user's choice instead of a PWA; not now, the user is on a
     Mac). Package it (e.g. electron-builder): a `.deb` that sets up the sandbox helper at install
     (one sudo), maybe an AppImage; build on Linux or in CI, since the Claude Code connector brings a
     per-platform Claude binary. Test on Ubuntu 24.04. The "needs sudo" finding in the Electron
     install step is about running Electron from `node_modules`, not a packaged build; nobody has
     tried a packaged one yet.
-14. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
+13. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
     launches get a minimal PATH), and optionally the native folder picker for the working directory.
-15. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+14. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-16. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-17. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+15. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+16. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-18. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
-19. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+17. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
+18. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-20. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
+19. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
     no longer exists (opening them is an error).
-21. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+20. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
-22. **Show a lost connection**: since the "Backend: connected" text is gone, nothing shows when
+21. **Show a lost connection**: since the "Backend: connected" text is gone, nothing shows when
     the WebSocket closes; e.g. a small "Disconnected" note only then.
-23. Later: offer agents from the ACP Registry
+22. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -147,6 +147,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: Stash: Stash button next to Commit (ticked files, new ones too), Stash tab with list, files and diffs, Apply / Pop / Drop (confirm); shared `commit-view.tsx` with History. 102 tests; verified in the browser. PR #40.
 - 2026-12-11: History as a graph: lanes and merges drawn per commit, branch / tag / HEAD labels, "All branches and tags" toggle. 108 tests; verified in the browser. PR #41.
 - 2026-12-11: Right bar with Git and Terminal buttons; the terminal runs the user's login shell in a PTY (`node-pty` 1.1.0, xterm.js 6.0.0), always dark, shell kept while Git is shown; `/term` WebSocket with the same protection as `/ws`; Vite proxy for `/term`. 112 tests; verified in the browser, also through Vite. PR #42.
+- 2026-12-11: Syntax highlighting (Shiki 4.6.1, loaded on first use per language): fenced code blocks in replies and the diffs of the git panel and edit preview, coloured for light and dark. Verified in the browser. PR #43.
 
 ## Decisions
 

@@ -2,6 +2,7 @@ import { memo, type ComponentProps, type JSX } from "react"
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown"
 import remarkGfm from "remark-gfm"
 
+import { HighlightedCode } from "@/components/highlighted-code"
 import { HtmlBlock, MermaidBlock } from "@/components/rich-blocks"
 import { cn } from "@/lib/utils"
 
@@ -53,6 +54,14 @@ function Pre(props: ComponentProps<"pre"> & ExtraProps) {
   const source = fence?.source.replace(/\n$/, "") ?? ""
   if (fence?.language === "mermaid") return <MermaidBlock code={source} />
   if (fence?.language === "html") return <HtmlBlock code={source} />
+  // Other fenced blocks with a language are coloured (Shiki, loaded when first needed).
+  if (fence) {
+    return (
+      <CodeBlock {...props}>
+        <HighlightedCode code={source} language={fence.language} />
+      </CodeBlock>
+    )
+  }
   return <CodeBlock {...props} />
 }
 
