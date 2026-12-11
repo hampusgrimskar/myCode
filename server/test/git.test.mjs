@@ -12,9 +12,11 @@ import {
   gitCommitFiles,
   gitCreateBranch,
   gitDiff,
+  gitFetch,
   gitLog,
   gitPull,
   gitPush,
+  gitRemoteBranches,
   gitSync,
   gitStatus,
   gitSwitch,
@@ -68,8 +70,8 @@ describe("gitBranch", () => {
     assert.deepEqual((await gitBranches(repo)).sort(), ["main", "other"])
     await gitSwitch(repo, "main")
     assert.equal(await gitBranch(repo), "main")
-    await assert.rejects(gitSwitch(repo, "nope"), /No local branch "nope"/)
-    await assert.rejects(gitSwitch(repo, "--force"), /No local branch/)
+    await assert.rejects(gitSwitch(repo, "nope"), /No branch "nope"/)
+    await assert.rejects(gitSwitch(repo, "--force"), /No branch/)
     await writeFile(path.join(repo, "f.txt"), "local change\n") // would be overwritten
     await assert.rejects(gitSwitch(repo, "other"), /local changes|overwritten/)
     assert.equal(await gitBranch(repo), "main")
@@ -408,5 +410,67 @@ describe("pull and push", () => {
     // The push is refused too (not a fast-forward) and never forced.
     git(a, "fetch", "--quiet")
     await assert.rejects(gitPush(a), /./)
+  })
+})
+
+describe("fetch and remote branches", () => {
+  let dir, remote, a, b
+  before(async () => {
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-remote-")))
+    remote = path.join(dir, "remote.git")
+    a = path.join(dir, "a")
+    b = path.join(dir, "b")
+    execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", remote])
+    await mkdir(a)
+    git(a, "init", "--quiet", "--initial-branch=main")
+    await writeFile(path.join(a, "f.txt"), "1\n")
+    git(a, "add", ".")
+    git(a, "commit", "--quiet", "-m", "first")
+  })
+  after(() => rm(dir, { recursive: true, force: true }))
+
+  test("no remote: nothing to fetch, no remote branches", async () => {
+    await assert.rejects(gitFetch(a), /no remote/)
+    assert.deepEqual(await gitRemoteBranches(a), [])
+  })
+
+  test("fetch makes new remote branches and commits visible; switching creates a tracking branch", async () => {
+    git(a, "remote", "add", "origin", remote)
+    await gitPush(a)
+    execFileSync("git", ["clone", "--quiet", remote, b])
+    git(b, "switch", "--quiet", "-c", "feat/x")
+    await writeFile(path.join(b, "g.txt"), "g\n")
+    git(b, "add", ".")
+    git(b, "commit", "--quiet", "-m", "on feat/x")
+    git(b, "push", "--quiet", "-u", "origin", "feat/x")
+    git(b, "switch", "--quiet", "main")
+    await writeFile(path.join(b, "f.txt"), "2\n")
+    git(b, "commit", "--quiet", "-am", "second")
+    await gitPush(b)
+
+    assert.deepEqual(await gitRemoteBranches(a), [])
+    assert.equal((await gitSync(a)).behind, 0)
+    assert.equal(await gitFetch(a), "Fetched.")
+    assert.deepEqual(await gitRemoteBranches(a), ["origin/feat/x"]) // origin/main has a local branch
+    assert.equal((await gitSync(a)).behind, 1)
+
+    await gitSwitch(a, "origin/feat/x")
+    assert.equal(await gitBranch(a), "feat/x")
+    assert.equal(git(a, "rev-parse", "--abbrev-ref", "@{upstream}"), "origin/feat/x")
+    assert.deepEqual(await gitRemoteBranches(a), [])
+
+    // The local branch exists now: the remote one just leads there. Unknown names are refused.
+    git(a, "switch", "--quiet", "main")
+    await gitSwitch(a, "origin/feat/x")
+    assert.equal(await gitBranch(a), "feat/x")
+    await assert.rejects(gitSwitch(a, "origin/nope"), /No branch "origin\/nope"/)
+  })
+
+  test("a branch deleted on the remote is pruned by fetch", async () => {
+    git(b, "push", "--quiet", "origin", "--delete", "feat/x")
+    git(a, "switch", "--quiet", "main")
+    git(a, "branch", "--quiet", "-D", "feat/x")
+    await gitFetch(a)
+    assert.deepEqual(await gitRemoteBranches(a), [])
   })
 })

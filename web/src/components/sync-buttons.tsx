@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { ArrowDownIcon, ArrowUpIcon } from "lucide-react"
+import { ArrowDownIcon, ArrowUpIcon, RefreshCwIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -11,7 +11,7 @@ interface SyncButtonsProps {
   result: SyncResultInfo
   /** A reply is running or a session starting: git stays out of the way. */
   disabled: boolean
-  onSync: (action: "pull" | "push") => void
+  onSync: (action: "fetch" | "pull" | "push") => void
 }
 
 /** Pull and push, with how far the branch is ahead of / behind its upstream. */
@@ -26,6 +26,17 @@ export function SyncButtons({
   const pullable = sync.upstream !== null
   return (
     <>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        disabled={disabled || working}
+        title="Fetch: look for new commits and branches on the remote"
+        onClick={() => onSync("fetch")}
+        className="shrink-0 text-muted-foreground hover:text-foreground"
+      >
+        {working && result.action === "fetch" ? <Spinner /> : <RefreshCwIcon />}
+        <span className="sr-only">Fetch</span>
+      </Button>
       <Button
         variant="ghost"
         size="xs"

@@ -37,7 +37,10 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### Fetch and remote branches (branch `feat/remote-branches`)
+- Why (user): step (d). Fetch makes the ↓ count current; remote branches can be switched to.
+- Done so far: `git.ts` `gitFetch` (`fetch --all --prune`, no prompts, 120 s), `gitRemoteBranches` (remote branches without a local one of the same name), `gitSwitch` also takes a remote branch (`switch --track`, or the existing local one); `/ws` `fetch` → `sync_result`, `git` carries `remoteBranches`. Web: fetch button (refresh icon) left of ↓ ↑; the branch picker is now a Base UI Combobox (shadcn `combobox.tsx`) with a search field, groups "Local branches" / "Remote branches" and "New branch…" at the bottom. 98 tests; verified in the browser (fetch showed the new remote branches, search, switching created the tracking branch).
+- Next step: user's go; then PR, and a Done entry.
 
 ## Next up
 
@@ -285,3 +288,4 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **"Write message" is a chat request in the real session** (knows its context; hidden behind a one-line note). Rejected: throwaway session (no context, Claude leaves session files), `session/fork` (Kiro 3.10.1 never answers), `session/load` in a second process (read-only).
 - **Panel commits are told to the agent** via a hidden `<my-code-context>` note in its next prompt, once, only for the session open at the commit.
 - **Pull / push icons are plain arrows (↓ behind, ↑ ahead, with the counts)**: the same as VS Code and JetBrains show. Tried and rejected by the user: Lucide arrow-with-dot, Codicons `repo-pull`/`repo-push` (arrows of different length and height look misaligned) and Octicons `repo-pull`/`repo-push` (arrows point in different directions).
+- **Fetch is manual** (user): only the fetch button and pull look at the remote; no background fetch, since it touches the network and can hang or fail on credentials. Remote branches shown are those from the last fetch.

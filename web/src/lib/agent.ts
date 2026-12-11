@@ -178,7 +178,7 @@ export interface SyncInfo {
 /** Where a pull or push stands, and what git said. */
 export interface SyncResultInfo {
   status: "idle" | "working" | "done" | "error"
-  action?: "pull" | "push"
+  action?: "fetch" | "pull" | "push"
   text?: string
 }
 
@@ -209,8 +209,8 @@ type ServerMessage =
   | { type: "sessions"; sessions: SavedSession[] }
   | { type: "conversation"; sessionId: string | null }
   | { type: "cwd"; path: string }
-  | { type: "git"; branch: string | null; branches: string[]; sync?: SyncInfo | null }
-  | { type: "sync_result"; action: "pull" | "push"; message?: string; error?: string }
+  | { type: "git"; branch: string | null; branches: string[]; remoteBranches?: string[]; sync?: SyncInfo | null }
+  | { type: "sync_result"; action: "fetch" | "pull" | "push"; message?: string; error?: string }
   | { type: "changes"; files: ChangedFile[] | null; truncated: boolean }
   | { type: "branch_result"; branch?: string; error?: string }
   | { type: "commit_result"; hash?: string; subject?: string; error?: string }
@@ -317,6 +317,8 @@ export function useAgent() {
   const [gitBranch, setGitBranch] = useState<string | null>(null)
   /** Local branches of the repository, to switch to. */
   const [gitBranches, setGitBranches] = useState<string[]>([])
+  /** Remote branches without a local one ("origin/feat"). */
+  const [gitRemoteBranches, setGitRemoteBranches] = useState<string[]>([])
   const [gitSync, setGitSync] = useState<SyncInfo | null>(null)
   const [syncResult, setSyncResult] = useState<SyncResultInfo>({ status: "idle" })
   const [entries, setEntries] = useState<ChatEntry[]>([])
@@ -407,6 +409,7 @@ export function useAgent() {
         case "git":
           setGitBranch(message.branch)
           setGitBranches(message.branches)
+          setGitRemoteBranches(message.remoteBranches ?? [])
           setGitSync(message.sync ?? null)
           break
         case "sync_result":
@@ -693,8 +696,8 @@ export function useAgent() {
     post({ type: "switch_branch", branch })
   }, [])
 
-  /** git pull --ff-only / git push; the answer arrives as "sync_result". */
-  const sync = useCallback((action: "pull" | "push") => {
+  /** git fetch / pull --ff-only / push; the answer arrives as "sync_result". */
+  const sync = useCallback((action: "fetch" | "pull" | "push") => {
     if (post({ type: action })) setSyncResult({ status: "working", action })
   }, [])
   const clearSync = useCallback(() => setSyncResult({ status: "idle" }), [])
@@ -729,6 +732,7 @@ export function useAgent() {
     setCwd,
     gitBranch,
     gitBranches,
+    gitRemoteBranches,
     switchBranch,
     gitSync,
     syncResult,
