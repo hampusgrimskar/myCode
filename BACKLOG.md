@@ -24,7 +24,8 @@ picker then moves to the top right. A left sidebar lists the sessions started in
 MyCode, of all agents and folders, from `~/.my-code/sessions.json`, each with its agent's name; one
 can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. The git branch of the folder is shown above the
 prompt box and can be switched there. A Changes panel on the right lists the files that differ from
-the last commit, live while the agent works, with their diffs.
+the last commit, live while the agent works, with their diffs. A file edit that asks permission shows
+its change in context above Allow/Deny.
 
 | Area | State |
 |---|---|
@@ -32,34 +33,11 @@ the last commit, live while the agent works, with their diffs.
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 67 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 77 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
-### Review before accepting: the change in the permission request (branch `feat/review-before-accept`)
-- Why (user): approve edits knowing the change in context, not a snippet. Checked what the
-  agents send before the user answers: Kiro V3's permission request has an empty diff
-  (`content: []`; the diff only comes after the answer) but the tool call before it has the
-  parameters (`path` + `oldStr`/`newStr`/`replace_all`, or `path` + `text`); Claude Code in
-  Manual mode sends only the changed lines as diff, plus `file_path` + `old_string`/`new_string`/
-  `replace_all` or `file_path` + `content`. In Claude's Auto (the default here) and Accept edits
-  modes it does not ask for edits at all.
-- Done so far: `server/src/proposal.ts` `proposeChange()`: applies those parameters to the file
-  as it is on disk and diffs the result (`gitDiffTexts` in `git.ts`, whole file as context) into a
-  `proposal` on the `permission_request` message (`displayPath`, `isNew`, `text`, +/- counts, a
-  `note` when the text occurs more than once, an `error` when it is not in the file, binary or
-  too large). Web: `components/diff-view.tsx` (moved out of the Changes panel, plus
-  `withContext`), `components/proposal-preview.tsx` (3 lines of context, "Show whole file"),
-  shown in the tool call entry above Allow/Deny while it waits. 10 new tests, `npm test` 77/77
-  (3 runs). Build, lint, typecheck clean.
-- Verified with real `kiro-cli` in a temp repo (browser): "Replace in File" showed "Change to
-  a.txt +1 −1" with lines 12-18 and "11 / 12 unchanged lines"; whole file = 31 rows scrolled to the
-  change; the file stayed unchanged until Allow, then the preview was gone and the edit was made;
-  "Write File" showed "New file notes.md +3 −0"; console 0 errors. Claude Code, checked over the
-  real `/ws` with its mode set to Manual: the permission request carried the proposal
-  (`displayPath` "a.txt" although Claude names the file `/private/tmp/...`, +1 −1, whole file),
-  and after "No" the file on disk was unchanged. Test sessions and Claude's test folder deleted.
-- Next step: commit and open a PR.
+_Nothing in progress._
 
 ## Next up
 
@@ -156,6 +134,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: Fix: a new conversation with Kiro skipped the agent cards (Kiro V3's own "Fetching your cloud config" tool call after `session/new` became a chat entry). Tool calls are forwarded only during a prompt or a replay; Kiro's `fetch_cloud_config` is also hidden in replays. 61 tests; verified with real `kiro-cli` and Claude Code. PR #28.
 - 2026-12-11: Theme toggle (one icon button, light/dark) at the bottom of the sessions panel, and the panel has its own shade (full window height, slides with the panel; light shade darkened so it shows). Verified in the browser in both themes. PR #30.
 - 2026-12-11: Changes panel: the files that differ from the last commit, live while the agent works (after each finished tool call, every 1.5 s during a reply), with the diff of the selected file (whole file as context, scrolled to the first change); "N changed" button next to the branch; opens by itself the first time the agent changes files in a conversation; resizable and remembered; 24 px gap between the sessions panel and the chat. 67 tests; verified with real `kiro-cli` (changes appeared mid-reply). PR #32.
+- 2026-12-11: Review before accepting: a file edit that asks permission shows its change as a diff (3 lines of context, "Show whole file") above Allow/Deny, computed from the tool's parameters and the file on disk (Kiro V3 and Claude Code in Manual mode; nothing is written). 77 tests; verified with real `kiro-cli` in the browser and Claude Code over `/ws`. PR #33.
 
 ## Decisions
 
@@ -287,3 +266,9 @@ Record decisions here so they are not re-discussed. Include the reason.
   width is dragged and remembered (the first time about 45% of the window). `get_diff` and
   `refresh_changes` bypass the message queue, and a failed diff is part of the answer, not an
   `error` message (that one stops a running reply in the UI).
+- **The change of an edit is computed by the server, not taken from the agent's diff**: the agent's
+  diff is empty (Kiro V3) or only a few lines (Claude Code) when it asks. The server applies the
+  parameters of the edit to the file on disk (Kiro `path`/`oldStr`/`newStr`/`replace_all`/`text`,
+  Claude `file_path`/`old_string`/`new_string`/`replace_all`/`content`) and diffs the result with
+  `git diff --no-index`; it never writes. Claude's Auto and Accept edits modes do not ask, so the
+  Changes panel is the review there.
