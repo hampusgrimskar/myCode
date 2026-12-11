@@ -3,6 +3,7 @@ import { FolderIcon, PlusIcon } from "lucide-react"
 import { AgentIcon } from "@/components/agent-icon"
 import { ThemeSwitch } from "@/components/theme-switch"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import type { ConnectorInfo, SavedSession } from "@/lib/agent"
 import { cn } from "@/lib/utils"
 
@@ -14,7 +15,7 @@ interface SessionSidebarProps {
   current: { connectorId: string; sessionId: string } | null
   /** The current folder; its sessions come first. */
   cwd: string | null
-  /** True while a reply runs or a session starts: switching is not possible then. */
+  /** True without a connection to the server. */
   disabled: boolean
   onNew: () => void
   onOpen: (connectorId: string, sessionId: string) => void
@@ -113,6 +114,25 @@ export function SessionSidebar({
                         {title}
                       </span>
                       <span className="sr-only">({agentName})</span>
+                      {session.state === "running" && (
+                        <span title="Working" className="shrink-0">
+                          <Spinner
+                            className="size-3.5 text-muted-foreground motion-reduce:animate-none"
+                            aria-hidden
+                          />
+                          <span className="sr-only">(working)</span>
+                        </span>
+                      )}
+                      {session.state === "waiting" && (
+                        <span
+                          title="Waiting for your answer"
+                          className="size-2 shrink-0 rounded-full bg-amber-500"
+                        >
+                          <span className="sr-only">
+                            (waiting for your answer)
+                          </span>
+                        </span>
+                      )}
                     </button>
                   </li>
                 )

@@ -61,6 +61,8 @@ export interface SavedSession {
   title: string | null
   /** ISO 8601 time of the last turn. */
   updatedAt: string
+  /** Live: replying, or waiting for an answer to a permission request (also in the background). */
+  state?: "running" | "waiting" | null
 }
 
 /** A tool call as the server reports it (server/src/tool-calls.ts). */
@@ -274,6 +276,10 @@ type ServerMessage =
   | ({ type: "permission_request" } & PermissionInfo)
   | { type: "permission_closed"; id: string }
   | { type: "turn_end"; stopReason: string }
+  /** The session shown again is still replying. */
+  | { type: "turn_start" }
+  /** How a replayed permission request was answered (when a session is shown again). */
+  | { type: "permission_answered"; id: string; optionId: string }
   /** connectorId: that connector could not start. */
   | { type: "error"; message: string; connectorId?: string }
 
@@ -570,6 +576,9 @@ export function useAgent() {
           setEntries([])
           setConversation((n) => n + 1)
           setChangesSeen(false)
+          // The session left may still be replying, in the background: that is not this one.
+          setRunning(false)
+          setStopping(false)
           break
         case "cwd":
           // The session restarts in the new folder (the same one, or a new one after a
@@ -655,6 +664,18 @@ export function useAgent() {
           })
           break
         }
+        case "turn_start":
+          setRunning(true)
+          break
+        case "permission_answered":
+          setEntries((prev) =>
+            setPermissionAnswer(
+              prev,
+              message.id,
+              (request) => request.options.find((o) => o.id === message.optionId)?.name ?? message.optionId
+            )
+          )
+          break
         case "permission_closed":
           setEntries((prev) => setPermissionAnswer(prev, message.id, () => "withdrawn"))
           break

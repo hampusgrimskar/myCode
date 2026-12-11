@@ -22,7 +22,7 @@ choice (cards: Kiro CLI, Claude Code; the last one used is preselected, a start 
 card) with the folder picker below it; the agent is fixed from the first prompt on, and the folder
 picker then moves to the top right. A left sidebar lists the sessions started in
 MyCode, of all agents and folders, from `~/.my-code/sessions.json`, each with its agent's name; one
-can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. The git branch of the folder is shown above the
+can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. A session left while it replies or waits for an answer works on in the background (spinner / amber dot in the sidebar) and can be opened again mid-reply. The git branch of the folder is shown above the
 prompt box and can be switched there, or a new one created; pull and push buttons with ahead/behind counts sit at the right end of that row. A Changes panel on the right lists the files that differ from
 the last commit, live while the agent works, with their diffs; a History tab next to it shows the commit graph (all branches or the current one, with labels) and the files and diffs of a commit, and a Stash tab the stashes (apply / pop / drop); the commit box has a Stash button. A bar at the right edge opens the Git panel or a Terminal (a real shell, always dark) in the same place. A file edit that asks permission shows
 its change in context above Allow/Deny. The Changes panel also has a commit box (tick files, message, Commit; "Write message" asks the agent in the chat).
@@ -55,53 +55,51 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
    are known), and `MultiEdit` of Claude Code. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-2. **Background sessions** (part 1, "don't wait for the agent", done in PR #46): keep a session running (and its permission prompts) while another
-   is open; today switching is locked while a reply runs and only one agent process runs.
-3. **Subagents**: show the work an agent hands to its helper agents (user; a new item next to
+2. **Subagents**: show the work an agent hands to its helper agents (user; a new item next to
    background sessions). First find out how Kiro and Claude Code report them over ACP: Kiro has
    subagent sessions (leads: session relationships on disk, `GetSubagentSessions` /
    `SpawnOrchestratedSession` in the `kiro-cli` binary), Claude Code runs them as tool calls. Then
    show them in the parent's conversation, e.g. nested inside the tool call that started them.
-4. **Plans** from `session/update` `plan`.
-5. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+3. **Plans** from `session/update` `plan`.
+4. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-6. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+5. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-9. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+6. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+7. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+8. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
     500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-10. **Electron install step.** The Electron binary did not download during `npm install` on the
+9. **Electron install step.** The Electron binary did not download during `npm install` on the
     first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
     On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
     `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
     for `node_modules/electron/dist/electron`. Both need sudo.
-11. **Linux build of the Electron app** (user's choice instead of a PWA; not now, the user is on a
+10. **Linux build of the Electron app** (user's choice instead of a PWA; not now, the user is on a
     Mac). Package it (e.g. electron-builder): a `.deb` that sets up the sandbox helper at install
     (one sudo), maybe an AppImage; build on Linux or in CI, since the Claude Code connector brings a
     per-platform Claude binary. Test on Ubuntu 24.04. The "needs sudo" finding in the Electron
     install step is about running Electron from `node_modules`, not a packaged build; nobody has
     tried a packaged one yet.
-12. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
+11. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
     launches get a minimal PATH), and optionally the native folder picker for the working directory.
-13. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+12. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-14. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-15. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+13. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+14. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-16. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
-17. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+15. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
+16. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-18. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
+17. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
     no longer exists (opening them is an error).
-19. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+18. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
-20. **Show a lost connection**: since the "Backend: connected" text is gone, nothing shows when
+19. **Show a lost connection**: since the "Backend: connected" text is gone, nothing shows when
     the WebSocket closes; e.g. a small "Disconnected" note only then.
-21. Later: offer agents from the ACP Registry
+20. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -149,6 +147,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: Diffs fold unchanged lines: 10 lines around each change, folds reveal 50 lines per click, "Show whole file" toggle (remembered; back to changes folds again); the edit preview keeps 3 lines. Verified in the browser. PR #44.
 - 2026-12-11: The model's reasoning: `agent_thought` forwarded, shown folded above the reply ("Thinking…", "Thought for N s"); Claude Code connector sets `CLAUDE_CODE_THINKING_DISPLAY=summarized`. 113 tests; verified with real `kiro-cli` in the browser and both agents over `/ws`. PR #45.
 - 2026-12-11: Don't wait for the agent: git actions have their own queue (never behind a reply or a start), an agent start is called off when another agent / session / folder is chosen (a folder change restarts it there), the UI stays usable while an agent starts. 116 tests; checked with real Kiro and Claude Code over `/ws`. PR #46.
+- 2026-12-11: Background sessions: a replying (or waiting) session works on when another is opened, is shown again mid-reply from what it kept, and closes when its reply ends; prompts no longer block the agent queue; sidebar shows working / waiting. 119 tests; verified with the fake agent and real `kiro-cli`. PR #47.
 
 ## Decisions
 
@@ -293,3 +292,4 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **Fetch is manual** (user): only the fetch button and pull look at the remote; no background fetch, since it touches the network and can hang or fail on credentials. Remote branches shown are those from the last fetch.
 - **Terminal = real PTY via `node-pty`** (user: yes to the native module): full terminal behaviour (vim, `git rebase -i`, password prompts). It is N-API with prebuilds, so it loads in Electron without a rebuild. The shell is the user's `$SHELL` as a login shell; `/term` has the same local-origin + token protection as `/ws`, no extra folder restrictions (the app runs locally only).
 - **No message broker (Kafka etc.)** for concurrency: one local Node process, nothing has to survive a restart; plain promise queues per lane (agent, git, later per session) and AbortController do it.
+- **Background sessions stay alive only while busy** (replying or waiting for a permission answer); an idle one is closed when left and reopened with `session/load` (fewer agent processes; proposed, not objected to). Git writes (commit, stash, branch switch, pull) stay locked while the reply on screen runs.

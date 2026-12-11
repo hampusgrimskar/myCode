@@ -775,6 +775,85 @@ describe("agent socket", () => {
     await rm(two, { recursive: true, force: true })
   })
 
+  describe("background sessions", () => {
+    let folder
+    before(async () => {
+      folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-background-")))
+    })
+    after(() => rm(folder, { recursive: true, force: true }))
+    const state = (list, id) => list.sessions.find((s) => s.id === id)?.state ?? null
+
+    /** A V3 session in the folder that has been prompted (so it is stored), and its id. */
+    async function started(c, text) {
+      send(c, { type: "set_cwd", path: folder })
+      await c.until((m) => m.type === "cwd")
+      send(c, { type: "start", connectorId: "v3" })
+      const { sessionId } = await c.until((m) => m.type === "session")
+      c.messages.length = 0
+      c.prompt(text, "v3")
+      return sessionId
+    }
+
+    test("a replying session works on while another is open, and ends with its reply", async () => {
+      const c = await open(server)
+      const first = await started(c, "slow") // 2 s of chunks
+      await c.until((m) => m.type === "agent_text")
+      assert.equal(state(await c.until((m) => m.type === "sessions" && state(m, first)), first), "running")
+      // A new session while it replies; nothing of the first one is sent any more.
+      c.messages.length = 0
+      send(c, { type: "new_session", connectorId: "v3" })
+      await c.until((m) => m.type === "session" && m.sessionId !== first)
+      const shown = c.messages.length
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      assert.ok(!c.messages.slice(shown).some((m) => m.type === "agent_text"), "the background reply is not shown")
+      // When its reply ends it is closed (not live any more).
+      const done = await c.until((m) => m.type === "sessions" && m.sessions.some((s) => s.id === first) && state(m, first) === null && c.messages.indexOf(m) >= shown, 5000)
+      assert.equal(state(done, first), null)
+      assert.ok(!c.messages.some((m) => m.type === "turn_end"), "its turn_end is not shown either")
+      c.socket.close()
+    })
+
+    test("coming back while it replies shows what happened and goes on live", async () => {
+      const c = await open(server)
+      const first = await started(c, "slow")
+      await c.until((m) => m.type === "agent_text")
+      send(c, { type: "new_session", connectorId: "v3" })
+      await c.until((m) => m.type === "session" && m.sessionId !== first)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      c.messages.length = 0
+      send(c, { type: "open_session", connectorId: "v3", sessionId: first })
+      assert.equal((await c.until((m) => m.type === "conversation")).sessionId, first)
+      await c.until((m) => m.type === "turn_start")
+      const before = c.messages.slice(0, c.messages.findIndex((m) => m.type === "session"))
+      assert.deepEqual(before.filter((m) => m.type === "user_text").map((m) => m.text), ["slow"])
+      const replayed = before.filter((m) => m.type === "agent_text").length
+      assert.ok(replayed > 5, `the chunks so far are shown again (${replayed})`)
+      // It was not loaded again: the same agent goes on and finishes live.
+      await c.until((m) => m.type === "turn_end", 5000)
+      assert.match(textOf(c.messages), /chunk 1 .*chunk 40 $/)
+      c.socket.close()
+    })
+
+    test("a permission request waits in the background for the user to come back", async () => {
+      const c = await open(server)
+      const first = await started(c, "permission")
+      const asked = await c.until((m) => m.type === "permission_request")
+      send(c, { type: "new_session", connectorId: "v3" })
+      await c.until((m) => m.type === "session" && m.sessionId !== first)
+      assert.ok(!c.messages.some((m) => m.type === "permission_closed"), "the question stays open")
+      await c.until((m) => m.type === "sessions" && state(m, first) === "waiting")
+      c.messages.length = 0
+      send(c, { type: "open_session", connectorId: "v3", sessionId: first })
+      const again = await c.until((m) => m.type === "permission_request")
+      assert.equal(again.id, asked.id)
+      await c.until((m) => m.type === "turn_start")
+      send(c, { type: "permission_response", id: asked.id, optionId: "allow_once" })
+      await c.until((m) => m.type === "turn_end")
+      assert.match(textOf(c.messages), /selected allow_once/)
+      c.socket.close()
+    })
+  })
+
   test("open_session: an unknown id, a missing folder or a bad message is an error", async () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "v3" })
