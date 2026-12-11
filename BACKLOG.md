@@ -17,7 +17,7 @@ The UI can chat with Kiro CLI or Claude Code over ACP, in a working directory pi
 model and effort pickers in the prompt bar and a cogwheel for the agent's other
 settings (its own labels, e.g. Claude Code's Mode, Fast mode and Agent) in a dialog. Tool permission requests are
 answered inside the tool call entries that show each tool with its status and output, and a
-running reply can be stopped. Replies render as Markdown with syntax-highlighted code, ```mermaid diagrams and ```html in a sandboxed frame; diffs are highlighted too. An empty conversation shows the agent
+running reply can be stopped. Replies render as Markdown with syntax-highlighted code (the model's reasoning, when it sends one, folded above), ```mermaid diagrams and ```html in a sandboxed frame; diffs are highlighted too. An empty conversation shows the agent
 choice (cards: Kiro CLI, Claude Code; the last one used is preselected, a start failure shows on its
 card) with the folder picker below it; the agent is fixed from the first prompt on, and the folder
 picker then moves to the top right. A left sidebar lists the sessions started in
@@ -37,10 +37,7 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-### Show the model's reasoning (branch `feat/reasoning`)
-- Why: "Next up" item 2.
-- Done so far: server forwards ACP `agent_thought_chunk` as `agent_thought` (also in replays). Web: a `thought` entry (chunks of one stretch joined), `thought-entry.tsx`: one line "Thinking…" (shimmer) while it is the newest entry of a running reply, then "Thought for N s" (first to last chunk), "Thought" in a replay (no times); a click shows the text (Markdown, muted, left border); the general "Thinking…" indicator is hidden while a thought is shown. Claude Code: the adapter leaves the reasoning out unless `CLAUDE_CODE_THINKING_DISPLAY=summarized` (recent models default to "omitted"), so the connector sets it (the user's own value wins); checked: with "omitted" no thought came, with "summarized" 277 chunks. Kiro sends it as it is (95 chunks with claude-sonnet-5.5, high effort). Easy questions get no reasoning (adaptive thinking), then nothing is shown. 113 tests (1 new, fake agent "think"); verified in the browser with real `kiro-cli`: "Thinking…" live, "Thought for 9 s" after, "Thought" in the reopened session; 0 console errors. Test sessions deleted.
-- Next step: user's go; then PR, and a Done entry.
+_Nothing in progress._
 
 ## Next up
 
@@ -58,55 +55,53 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
    are known), and `MultiEdit` of Claude Code. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-2. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
-   above the reply. Kiro sends it for some models (seen with `claude-opus-4.6` at max effort).
-3. **Background sessions**: keep a session running (and its permission prompts) while another
+2. **Background sessions**: keep a session running (and its permission prompts) while another
    is open; today switching is locked while a reply runs and only one agent process runs.
-4. **Subagents**: show the work an agent hands to its helper agents (user; a new item next to
+3. **Subagents**: show the work an agent hands to its helper agents (user; a new item next to
    background sessions). First find out how Kiro and Claude Code report them over ACP: Kiro has
    subagent sessions (leads: session relationships on disk, `GetSubagentSessions` /
    `SpawnOrchestratedSession` in the `kiro-cli` binary), Claude Code runs them as tool calls. Then
    show them in the parent's conversation, e.g. nested inside the tool call that started them.
-5. **Plans** from `session/update` `plan`.
-6. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+4. **Plans** from `session/update` `plan`.
+5. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-7. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+6. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-8. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-9. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-10. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+9. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
     500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-11. **Electron install step.** The Electron binary did not download during `npm install` on the
+10. **Electron install step.** The Electron binary did not download during `npm install` on the
     first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
     On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
     `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
     for `node_modules/electron/dist/electron`. Both need sudo.
-12. **Linux build of the Electron app** (user's choice instead of a PWA; not now, the user is on a
+11. **Linux build of the Electron app** (user's choice instead of a PWA; not now, the user is on a
     Mac). Package it (e.g. electron-builder): a `.deb` that sets up the sandbox helper at install
     (one sudo), maybe an AppImage; build on Linux or in CI, since the Claude Code connector brings a
     per-platform Claude binary. Test on Ubuntu 24.04. The "needs sudo" finding in the Electron
     install step is about running Electron from `node_modules`, not a packaged build; nobody has
     tried a packaged one yet.
-13. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
+12. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
     launches get a minimal PATH), and optionally the native folder picker for the working directory.
-14. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+13. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-15. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-16. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+14. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+15. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-17. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
-18. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+16. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
+17. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-19. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
+18. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
     no longer exists (opening them is an error).
-20. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+19. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
-21. **Show a lost connection**: since the "Backend: connected" text is gone, nothing shows when
+20. **Show a lost connection**: since the "Backend: connected" text is gone, nothing shows when
     the WebSocket closes; e.g. a small "Disconnected" note only then.
-22. Later: offer agents from the ACP Registry
+21. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -152,6 +147,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: Right bar with Git and Terminal buttons; the terminal runs the user's login shell in a PTY (`node-pty` 1.1.0, xterm.js 6.0.0), always dark, shell kept while Git is shown; `/term` WebSocket with the same protection as `/ws`; Vite proxy for `/term`. 112 tests; verified in the browser, also through Vite. PR #42.
 - 2026-12-11: Syntax highlighting (Shiki 4.6.1, loaded on first use per language): fenced code blocks in replies and the diffs of the git panel and edit preview, coloured for light and dark. Verified in the browser. PR #43.
 - 2026-12-11: Diffs fold unchanged lines: 10 lines around each change, folds reveal 50 lines per click, "Show whole file" toggle (remembered; back to changes folds again); the edit preview keeps 3 lines. Verified in the browser. PR #44.
+- 2026-12-11: The model's reasoning: `agent_thought` forwarded, shown folded above the reply ("Thinking…", "Thought for N s"); Claude Code connector sets `CLAUDE_CODE_THINKING_DISPLAY=summarized`. 113 tests; verified with real `kiro-cli` in the browser and both agents over `/ws`. PR #45.
 
 ## Decisions
 
