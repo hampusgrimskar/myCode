@@ -1,4 +1,11 @@
+import { useMemo } from "react"
+
+import { languageForPath, type HighlightedToken } from "@/lib/highlight"
+import { useHighlight } from "@/lib/use-highlight"
 import { cn } from "@/lib/utils"
+
+/** Wait this long after the diff last changed before colouring it (it updates while the agent works). */
+const HIGHLIGHT_DELAY_MS = 100
 
 export interface DiffLine {
   kind: "add" | "del" | "ctx" | "gap" | "note"
@@ -54,7 +61,55 @@ const MARK: Record<DiffLine["kind"], string> = {
   note: "",
 }
 
-export function DiffView({ lines }: { lines: DiffLine[] }) {
+/**
+ * The two sides of a diff as text: the new file (unchanged and added lines) and the old one
+ * (unchanged and removed lines), and where each diff line is in them. Each side is coloured as
+ * a whole, so comments and strings that span lines come out right.
+ */
+function sides(lines: DiffLine[]) {
+  const after: string[] = []
+  const before: string[] = []
+  const at = lines.map((line) => {
+    if (line.kind === "add")
+      return { side: "after" as const, index: after.push(line.text) - 1 }
+    if (line.kind === "del")
+      return { side: "before" as const, index: before.push(line.text) - 1 }
+    if (line.kind === "ctx") {
+      before.push(line.text)
+      return { side: "after" as const, index: after.push(line.text) - 1 }
+    }
+    return null
+  })
+  return { after: after.join("\n"), before: before.join("\n"), at }
+}
+
+/** The tokens of a line if they still spell its text (the diff may have changed since). */
+function tokensFor(
+  lines: HighlightedToken[][] | undefined,
+  index: number,
+  text: string
+) {
+  const tokens = lines?.[index]
+  if (!tokens) return null
+  return tokens.map((t) => t.content).join("") === text ? tokens : null
+}
+
+export function DiffView({
+  lines,
+  path,
+}: {
+  lines: DiffLine[]
+  /** The file, to pick the language for the colours; none: no colours. */
+  path?: string
+}) {
+  const language = path ? languageForPath(path) : null
+  const { after, before, at } = useMemo(() => sides(lines), [lines])
+  const newSide = useHighlight(after, language, HIGHLIGHT_DELAY_MS)
+  const oldSide = useHighlight(
+    before,
+    before ? language : null,
+    HIGHLIGHT_DELAY_MS
+  )
   return (
     <div className="min-w-max py-1 font-mono text-xs leading-5">
       {lines.map((line, index) => {
@@ -68,6 +123,14 @@ export function DiffView({ lines }: { lines: DiffLine[] }) {
             </div>
           )
         }
+        const where = at[index]
+        const tokens = where
+          ? tokensFor(
+              (where.side === "after" ? newSide : oldSide)?.lines,
+              where.index,
+              line.text
+            )
+          : null
         return (
           <div
             key={index}
@@ -80,7 +143,17 @@ export function DiffView({ lines }: { lines: DiffLine[] }) {
             <span className="w-4 shrink-0 text-muted-foreground select-none">
               {MARK[line.kind]}
             </span>
-            <span className="pr-4 whitespace-pre">{line.text || " "}</span>
+            {tokens && line.text ? (
+              <span className="shiki-code pr-4 whitespace-pre">
+                {tokens.map((token, i) => (
+                  <span key={i} style={token.style}>
+                    {token.content}
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span className="pr-4 whitespace-pre">{line.text || " "}</span>
+            )}
           </div>
         )
       })}

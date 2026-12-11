@@ -166,3 +166,12 @@
     animation: none;
   }
 }
+
+/* Syntax highlighting (components/highlighted-code.tsx): Shiki gives each token its colour for
+   both themes as CSS variables; the page picks the one that fits. */
+.shiki-code span {
+  color: var(--shiki-light);
+}
+.dark .shiki-code span {
+  color: var(--shiki-dark);
+}

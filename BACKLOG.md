@@ -37,7 +37,12 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### Syntax highlighting (branch `feat/syntax-highlighting`)
+- Why: item 2 of "Next up".
+- Done so far: Shiki 4.6.1 (pinned) with the JavaScript regex engine (no WebAssembly), loaded on first use together with only the grammar a block needs (`lib/highlight.ts`: about fifty common languages and their usual aliases; unknown languages and blocks without a language stay plain; code over 60,000 characters stays plain). Themes github-light / github-dark: Shiki gives each token both colours as CSS variables and `index.css` picks one by the `dark` class, so a theme change needs no re-highlighting. `components/highlighted-code.tsx` is used for fenced blocks by `markdown.tsx` (not for mermaid / html, which are rendered); while a reply streams in, the already coloured part stays coloured and the new end is plain until the next pass (150 ms after the last chunk). The full set of 700 grammars would add 10 MB to the build; this list adds about 3 MB, downloaded per language. Verified in the browser with a fake agent streaming python, typescript, bash, json, diff, an unknown language and a block without one: coloured in light and dark mode, only the needed grammars were fetched, 0 console errors.
+- Diffs too (user): `DiffView` colours the lines by the file's language (`languageForPath`: extension, or names like Dockerfile / Makefile / .env), in the Changes tab, the History and Stash diffs and the edit preview of a permission request. Each side of the diff is coloured as a whole file (unchanged + added lines, unchanged + removed lines), so comments and strings over several lines come out right; a line only gets colours whose tokens spell its text, so a diff that changed since stays plain until it is coloured again. Shared hook `lib/use-highlight.ts`. Verified in the browser: Python with a docstring over two lines, TypeScript with a block comment, removed lines coloured, a Dockerfile in History; light and dark; 0 console errors.
+- Not done: tool-call output (shell output) is not highlighted.
+- Next step: user's go; then PR, and a Done entry.
 
 ## Next up
 
