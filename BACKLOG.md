@@ -37,7 +37,12 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### Right bar and terminal (branch `feat/terminal`)
+- Why (user): a vertical bar at the right edge with a button for the git panel and one for a terminal (for manual / more complex git work). The terminal opens in the right panel in place of Git (user's choice); real PTY via `node-pty` (user: yes).
+- Done so far: `node-pty` 1.1.0 (pinned; N-API with prebuilds for macOS and Windows, builds from source on Linux). Checked: it loads and runs a shell under Electron 45's Node (ELECTRON_RUN_AS_NODE) without a rebuild. npm unpacks its `spawn-helper` without the execute bit (macOS "posix_spawnp failed"): `terminal.ts` makes it executable on first use. Server: `/term` WebSocket (own upgrade routing in `index.ts` with `noServer`, same local-origin + token check as `/ws`, 1 MB message limit), `terminal.ts` (one login shell per connection, `$SHELL -l`, folder from the UI, `npm_*` / `INIT_CWD` / `MY_CODE_*` left out of the environment, messages start / input / resize → started / output / exit / error). Web: `right-bar.tsx` (the bar on its own shade like the left one, large 28 px icons: Git (the "source-branch" icon from Material Design Icons, Apache 2.0, in `git-icon.tsx`; the git logo `mdiGit` was tried and not chosen) with a badge of changed files, Terminal), `terminal-panel.tsx` (xterm.js 6.0.0 + fit addon, always dark (user's choice): near-black in dark mode, a dark grey `#2b2d31` in light mode (user: black was too dark there), with a palette readable on both, New terminal / close, "The shell ended. Start a new shell"); the shell keeps running while Git is shown (the panel stays mounted); the layout reserves 80 px on the right for the bar. 112 tests (4 new for `/term`); verified in the browser (typed commands, size follows the panel, switching to Git and back kept the shell, exit + restart, dark mode, 0 console errors).
+- Dev server: Vite must proxy `/term` like `/ws` (`web/vite.config.ts`); without it the terminal connects to nothing and shows a blinking cursor (found by the user; the terminal now says "The terminal did not start…" after 5 s). Checked: through Vite with the proxy the shell starts, without it there is no answer.
+- Not done: the shell does not follow a folder change (it starts in the folder current when it is opened); a page reload ends the shell (no reattach); not tried in the packaged Electron app (there is none yet: `spawn-helper` must then be unpacked from the asar archive).
+- Next step: user's go; then PR, and a Done entry.
 
 ## Next up
 

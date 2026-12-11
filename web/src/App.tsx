@@ -11,7 +11,9 @@ import { Markdown } from "@/components/markdown"
 import { PermissionCard } from "@/components/permission-card"
 import { PromptInput } from "@/components/prompt-input"
 import { ResizeHandle } from "@/components/resize-handle"
+import { RightBar, type RightPanel } from "@/components/right-bar"
 import { SessionSidebar } from "@/components/session-sidebar"
+import { TerminalPanel } from "@/components/terminal-panel"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
 import { ToolCallEntry } from "@/components/tool-call-entry"
 import { Button } from "@/components/ui/button"
@@ -29,8 +31,10 @@ const CHANGES_WIDTH_KEY = "my-code.changesWidth"
 const CHANGES_MIN_WIDTH = 320
 /** The chat keeps at least this much room when the Changes panel is made wide. */
 const CHAT_MIN_WIDTH = 320
-/** Page padding on both sides plus the gap between the chat and the panel. */
-const PAGE_SPACING = 72
+/** Page padding on the left (24), the bar on the right (56) and its padding (24), plus the gap between the chat and the panel (24). */
+const PAGE_SPACING = 24 + 80 + 24
+/** The panel ends this far from the right edge of the window (the bar and its padding). */
+const PANEL_RIGHT_EDGE = 80
 /** The sessions panel (240 px) and the gap after it. */
 const SESSIONS_SPACE = 288
 
@@ -96,15 +100,23 @@ export function App() {
   )
   // Open by default on wide windows only.
   const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia("(min-width: 1024px)").matches)
-  // The Changes panel opens by itself when the agent first changes files in a conversation (on
-  // wide windows); once the user opens or closes it, that stays for the conversation.
-  const [changesChoice, setChangesChoice] = useState<{ conversation: number; open: boolean } | null>(null)
-  const userChoice = changesChoice?.conversation === agent.conversation ? changesChoice.open : null
+  // The right panel (Git or Terminal): the git panel opens by itself when the agent first changes
+  // files in a conversation (on wide windows); once the user opens or closes a panel, that stays
+  // for the conversation.
+  const [panelChoice, setPanelChoice] = useState<{ conversation: number; value: RightPanel | null } | null>(null)
+  const userPanel = panelChoice?.conversation === agent.conversation ? panelChoice.value : undefined
   const wideWindow = window.matchMedia("(min-width: 1280px)").matches
-  const changesOpen = Boolean(agent.changes) && (userChoice ?? (agent.changesSeen && wideWindow))
-  const toggleChanges = () => {
-    if (!changesOpen) agent.refreshChanges()
-    setChangesChoice({ conversation: agent.conversation, open: !changesOpen })
+  const autoPanel: RightPanel | null = agent.changes && agent.changesSeen && wideWindow ? "git" : null
+  const requestedPanel = userPanel !== undefined ? userPanel : autoPanel
+  // The git panel needs a repository.
+  const activePanel = requestedPanel === "git" && !agent.changes ? null : requestedPanel
+  const panelOpen = activePanel !== null
+  // The terminal is started when first opened and then kept (its shell runs while it is hidden).
+  const [terminalUsed, setTerminalUsed] = useState(false)
+  const togglePanel = (panel: RightPanel) => {
+    if (activePanel !== panel && panel === "git") agent.refreshChanges()
+    if (panel === "terminal") setTerminalUsed(true)
+    setPanelChoice({ conversation: agent.conversation, value: activePanel === panel ? null : panel })
   }
   // The width of the Changes panel: wide enough to read code (about 45% of the window the first
   // time), then what the user dragged it to.
@@ -158,7 +170,7 @@ export function App() {
   }, [entries, running])
 
   return (
-    <div className="relative isolate flex h-svh flex-col gap-4 p-6 text-sm">
+    <div className="relative isolate flex h-svh flex-col gap-4 py-6 pr-20 pl-6 text-sm">
       {/* The shade behind the sessions panel, the full height of the window (the logo and the
           panel button sit on it). It is as wide as the panel plus the page padding on both sides
           and slides out with it. */}
@@ -168,6 +180,17 @@ export function App() {
           "pointer-events-none absolute inset-y-0 left-0 -z-10 w-72 border-r border-sidebar-border bg-sidebar transition-transform duration-200 ease-out motion-reduce:transition-none",
           !sidebarOpen && "-translate-x-full"
         )}
+      />
+      {/* The shade behind the bar on the right (Git, Terminal), like the one on the left. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-14 border-l border-sidebar-border bg-sidebar"
+      />
+      <RightBar
+        active={activePanel}
+        hasGit={Boolean(agent.changes)}
+        changed={agent.changes?.files.length ?? 0}
+        onToggle={togglePanel}
       />
       {/* The header spans the window; the conversation stays a readable column. */}
       <header className="flex items-center justify-between gap-4">
@@ -225,14 +248,14 @@ export function App() {
         <div
           className={cn(
             "flex min-h-0 min-w-0 flex-1 flex-col gap-4 transition-[margin,padding] duration-200 ease-out motion-reduce:transition-none",
-            !changesOpen && "-mr-6",
+            !panelOpen && "-mr-6",
             // The shade of the sessions panel ends where the chat starts: leave a gap, like the one
             // before the Changes panel.
             sidebarOpen && "pl-6"
           )}
         >
           {status === "no token" && (
-            <p className={cn("mx-auto w-full max-w-3xl text-muted-foreground", !changesOpen && "pr-6")}>
+            <p className={cn("mx-auto w-full max-w-3xl text-muted-foreground", !panelOpen && "pr-6")}>
               Open the link with <span className="font-mono">#token=</span> that the server prints
               on startup.
             </p>
@@ -247,7 +270,7 @@ export function App() {
             aria-label="Conversation"
             className={cn(
               "min-h-0 flex-1 overflow-y-auto transition-[padding] duration-200 motion-reduce:transition-none",
-              !changesOpen && "pr-6"
+              !panelOpen && "pr-6"
             )}
           >
             {/* A new, empty conversation: choose its agent (fixed from the first prompt on). */}
@@ -278,7 +301,7 @@ export function App() {
           <div
             className={cn(
               "transition-[padding] duration-200 motion-reduce:transition-none",
-              !changesOpen && "pr-6"
+              !panelOpen && "pr-6"
             )}
           >
             <div className="mx-auto w-full max-w-3xl">
@@ -298,9 +321,9 @@ export function App() {
                     <Button
                       variant="ghost"
                       size="xs"
-                      aria-expanded={changesOpen}
+                      aria-expanded={activePanel === "git"}
                       title="Show the files that differ from the last commit"
-                      onClick={toggleChanges}
+                      onClick={() => togglePanel("git")}
                       className="shrink-0 font-mono text-muted-foreground hover:text-foreground"
                     >
                       <FileDiffIcon />
@@ -344,7 +367,7 @@ export function App() {
         {/* The changed files and their diffs; slides in from the right like the sessions panel
             from the left. The gap before it is taken back while it is closed. */}
         <div
-          inert={!changesOpen}
+          inert={!panelOpen}
           style={
             {
               "--changes-w": `min(${changesWidth}px, calc(100vw - ${changesReserved}px))`,
@@ -354,18 +377,18 @@ export function App() {
             "relative shrink-0 overflow-hidden",
             !resizingChanges &&
               "transition-[width,margin-left,opacity] duration-200 ease-out motion-reduce:transition-none",
-            changesOpen ? "w-[var(--changes-w)] opacity-100" : "-ml-6 w-0 opacity-0"
+            panelOpen ? "w-[var(--changes-w)] opacity-100" : "-ml-6 w-0 opacity-0"
           )}
         >
-          {changesOpen && (
+          {panelOpen && (
             <ResizeHandle
               label="Resize the changes panel"
               value={Math.min(changesWidth, maxChangesWidth())}
               min={CHANGES_MIN_WIDTH}
               max={maxChangesWidth()}
               onDragStart={() => setResizingChanges(true)}
-              // The panel ends 24 px (the page padding) from the right edge of the window.
-              onDrag={(x) => setChangesWidth(clampChangesWidth(window.innerWidth - 24 - x))}
+              // The panel ends 80 px (the bar and its padding) from the right edge of the window.
+              onDrag={(x) => setChangesWidth(clampChangesWidth(window.innerWidth - PANEL_RIGHT_EDGE - x))}
               onDragEnd={() => {
                 setResizingChanges(false)
                 saveChangesWidth(changesWidth)
@@ -382,9 +405,10 @@ export function App() {
               "h-full w-[var(--changes-w)]",
               !resizingChanges &&
                 "transition-transform duration-200 ease-out motion-reduce:transition-none",
-              !changesOpen && "translate-x-full"
+              !panelOpen && "translate-x-full"
             )}
           >
+            <div className={cn("h-full", activePanel === "terminal" && "hidden")}>
             {agent.changes && (
               <ChangesPanel
                 // A new form after each commit: its message and ticks are used up.
@@ -422,8 +446,18 @@ export function App() {
                   onRequestCommit: agent.requestCommit,
                   onRequestDiff: agent.requestCommitDiff,
                 }}
-                onClose={toggleChanges}
+                onClose={() => togglePanel("git")}
               />
+            )}
+            </div>
+            {terminalUsed && (
+              <div className={cn("h-full", activePanel !== "terminal" && "hidden")}>
+                <TerminalPanel
+                  cwd={cwd ?? ""}
+                  visible={activePanel === "terminal"}
+                  onClose={() => togglePanel("terminal")}
+                />
+              </div>
             )}
           </div>
         </div>
