@@ -143,7 +143,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: Commit box in the Changes panel: tick files (partial commits, new and deleted files, hooks run and their output is the error), message field, Commit; "Write message" asks the agent in the real session (one-line note in the chat, reply's ```commit block fills the box, box disabled meanwhile); the agent is told of panel commits in its next prompt. 85 tests; verified with real `kiro-cli` and Claude Code. PR #34.
 - 2026-12-11: History tab in the Changes panel (tabs Changes | History): latest 100 commits of the branch, click one for its files and diffs (first commit too). 90 tests; verified in the browser. PR #35.
 - 2026-12-11: "New branch…" in the branch picker: dialog, branch created at the current commit and switched to (changes come along), refusals shown in the dialog. 92 tests; verified in the browser. PR #36.
-- 2026-12-11: Pull and push buttons (Codicons icons) with ↓ behind / ↑ ahead counts in the branch row: pull is fast-forward only, the first push sets the upstream, never forces, no password prompts. 95 tests; verified in the browser with a bare remote. PR #37.
+- 2026-12-11: Pull and push buttons (plain ↓ / ↑ arrows) with ↓ behind / ↑ ahead counts in the branch row: pull is fast-forward only, the first push sets the upstream, never forces, no password prompts. 95 tests; verified in the browser with a bare remote. PR #37.
 
 ## Decisions
 
@@ -284,3 +284,4 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **Commit box lives in the Changes panel**, not a separate "Source control" tab (duplicate file list). A History tab comes later; branch ops go in the branch picker, pull/push next to Commit.
 - **"Write message" is a chat request in the real session** (knows its context; hidden behind a one-line note). Rejected: throwaway session (no context, Claude leaves session files), `session/fork` (Kiro 3.10.1 never answers), `session/load` in a second process (read-only).
 - **Panel commits are told to the agent** via a hidden `<my-code-context>` note in its next prompt, once, only for the session open at the commit.
+- **Pull / push icons are plain arrows (↓ behind, ↑ ahead, with the counts)**: the same as VS Code and JetBrains show. Tried and rejected by the user: Lucide arrow-with-dot, Codicons `repo-pull`/`repo-push` (arrows of different length and height look misaligned) and Octicons `repo-pull`/`repo-push` (arrows point in different directions).

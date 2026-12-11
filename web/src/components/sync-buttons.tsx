@@ -1,6 +1,6 @@
 import { useEffect } from "react"
+import { ArrowDownIcon, ArrowUpIcon } from "lucide-react"
 
-import { RepoPullIcon, RepoPushIcon } from "@/components/git-icons"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import type { SyncInfo, SyncResultInfo } from "@/lib/agent"
@@ -38,7 +38,7 @@ export function SyncButtons({
         onClick={() => onSync("pull")}
         className="shrink-0 gap-1 px-1.5 font-mono text-muted-foreground hover:text-foreground"
       >
-        {working && result.action === "pull" ? <Spinner /> : <RepoPullIcon />}
+        {working && result.action === "pull" ? <Spinner /> : <ArrowDownIcon />}
         {pullable && sync.behind > 0 ? sync.behind : null}
         <span className="sr-only">Pull</span>
       </Button>
@@ -54,7 +54,7 @@ export function SyncButtons({
         onClick={() => onSync("push")}
         className="shrink-0 gap-1 px-1.5 font-mono text-muted-foreground hover:text-foreground"
       >
-        {working && result.action === "push" ? <Spinner /> : <RepoPushIcon />}
+        {working && result.action === "push" ? <Spinner /> : <ArrowUpIcon />}
         {sync.ahead > 0 ? sync.ahead : null}
         <span className="sr-only">Push</span>
       </Button>
