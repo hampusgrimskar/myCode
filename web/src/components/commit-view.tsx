@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import { STATUS } from "@/components/change-status"
-import { DiffView, parseDiff } from "@/components/diff-view"
+import {
+  DIFF_CONTEXT,
+  DiffView,
+  WholeFileToggle,
+  hidesLines,
+  parseDiff,
+  useWholeFile,
+} from "@/components/diff-view"
 import type { CommitDiffInfo, CommitFilesInfo } from "@/lib/agent"
 import { cn } from "@/lib/utils"
 
@@ -46,12 +53,14 @@ export function CommitView({
     if (hash && path) onRequestDiff(hash, path)
   }, [hash, path, onRequestDiff])
 
+  const [whole, setWhole] = useWholeFile()
   const shown =
     diff && hash && diff.hash === hash && diff.path === path ? diff : null
   const lines = useMemo(
     () => (shown && !shown.error ? parseDiff(shown.text) : []),
     [shown]
   )
+  const folds = useMemo(() => hidesLines(lines, DIFF_CONTEXT), [lines])
 
   // The first change comes into view when a file is opened.
   const scroller = useRef<HTMLDivElement>(null)
@@ -59,15 +68,16 @@ export function CommitView({
   useEffect(() => {
     const el = scroller.current
     if (!el || !shown || shown.error) return
-    const key = `${shown.hash}:${shown.path}`
+    const key = `${shown.hash}:${shown.path}:${whole}`
     if (scrolledFor.current === key) return
     scrolledFor.current = key
-    const first = el.querySelector<HTMLElement>("[data-change]")
+    // Folded, the first change is near the top already: start there, with the fold above it.
+    const first = whole ? el.querySelector<HTMLElement>("[data-change]") : null
     el.scrollTop = first
       ? Math.max(0, first.offsetTop - el.clientHeight / 3)
       : 0
     el.scrollLeft = 0
-  }, [shown, lines])
+  }, [shown, lines, whole])
 
   if (!hash) return <p className="p-3 text-muted-foreground">{hint}</p>
   if (!shownFiles) return <p className="p-3 text-muted-foreground">Loading…</p>
@@ -156,6 +166,9 @@ export function CommitView({
         {shown?.partial && (
           <span className="shrink-0">Large file: parts only</span>
         )}
+        {!shown?.partial && (whole || folds) && (
+          <WholeFileToggle whole={whole} onChange={setWhole} />
+        )}
       </div>
       <div ref={scroller} className="relative min-h-0 flex-1 overflow-auto">
         {!shown ? (
@@ -169,7 +182,11 @@ export function CommitView({
         ) : lines.length === 0 ? (
           <p className="p-3 text-muted-foreground">No lines to show.</p>
         ) : (
-          <DiffView lines={lines} path={path} />
+          <DiffView
+            lines={lines}
+            path={path}
+            context={whole ? null : DIFF_CONTEXT}
+          />
         )}
       </div>
     </>

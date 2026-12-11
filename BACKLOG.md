@@ -148,6 +148,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: History as a graph: lanes and merges drawn per commit, branch / tag / HEAD labels, "All branches and tags" toggle. 108 tests; verified in the browser. PR #41.
 - 2026-12-11: Right bar with Git and Terminal buttons; the terminal runs the user's login shell in a PTY (`node-pty` 1.1.0, xterm.js 6.0.0), always dark, shell kept while Git is shown; `/term` WebSocket with the same protection as `/ws`; Vite proxy for `/term`. 112 tests; verified in the browser, also through Vite. PR #42.
 - 2026-12-11: Syntax highlighting (Shiki 4.6.1, loaded on first use per language): fenced code blocks in replies and the diffs of the git panel and edit preview, coloured for light and dark. Verified in the browser. PR #43.
+- 2026-12-11: Diffs fold unchanged lines: 10 lines around each change, folds reveal 50 lines per click, "Show whole file" toggle (remembered; back to changes folds again); the edit preview keeps 3 lines. Verified in the browser. PR #44.
 
 ## Decisions
 
