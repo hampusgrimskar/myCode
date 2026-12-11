@@ -17,6 +17,8 @@ import { Readable, Writable } from "node:stream"
 import * as acp from "@agentclientprotocol/sdk"
 
 const plain = process.argv.includes("--plain")
+// --slow-start=<ms>: answers initialize only after this long (like Kiro, which takes seconds).
+const slowStart = Number(process.argv.find((a) => a.startsWith("--slow-start="))?.slice("--slow-start=".length) ?? 0)
 // --v3: like Kiro CLI V3, agents/models/effort as standard config options (session/set_config_option,
 // config_option_update) instead of modes/models/Kiro metadata. Also like V3, saves sessions
 // (in --store=<file>, default .fake-agent-sessions.json in its working directory) for
@@ -74,7 +76,8 @@ function sendMetadata(client, sessionId) {
 
 const app = acp
   .agent({ name: "fake-agent" })
-  .onRequest(acp.methods.agent.initialize, () => ({
+  .onRequest(acp.methods.agent.initialize, async () => ({
+    ...(slowStart ? await sleep(slowStart) : {}),
     protocolVersion: acp.PROTOCOL_VERSION,
     agentCapabilities: v3 ? { loadSession: true, sessionCapabilities: { list: {} } } : {},
     authMethods: [],

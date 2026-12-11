@@ -96,10 +96,12 @@ export function App() {
   const waitingForAnswer = isWaitingForAnswer(entries)
   // A new, empty conversation: its agent and folder are chosen in the middle of the page.
   const isNew = connected && entries.length === 0 && !running && !agent.opening
+  // While an agent starts (pending) the folder, the sessions and git stay usable: the server
+  // calls the start off when something else is chosen. Only a running reply locks them.
   const folderPicker = (variant: "ghost" | "outline") => (
     <DirectoryPicker
       cwd={cwd}
-      disabled={!connected || running || pending}
+      disabled={!connected || running}
       onChange={setCwd}
       variant={variant}
       className={variant === "outline" ? "w-full" : undefined}
@@ -242,7 +244,7 @@ export function App() {
               connectors={agent.connectors}
               current={session}
               cwd={cwd}
-              disabled={!connected || running || pending}
+              disabled={!connected || running}
               onNew={agent.newSession}
               onOpen={agent.openSession}
             />
@@ -323,7 +325,7 @@ export function App() {
                     branch={agent.gitBranch}
                     branches={agent.gitBranches}
                     remoteBranches={agent.gitRemoteBranches}
-                    disabled={!connected || running || pending}
+                    disabled={!connected || running}
                     onSwitch={agent.switchBranch}
                     create={agent.branchCreate}
                     onCreate={agent.createBranch}
@@ -353,7 +355,7 @@ export function App() {
                       <SyncButtons
                         sync={agent.gitSync}
                         result={agent.syncResult}
-                        disabled={!connected || running || pending}
+                        disabled={!connected || running}
                         onSync={agent.sync}
                       />
                     </div>
@@ -429,7 +431,7 @@ export function App() {
                 touched={agent.touched}
                 diff={agent.diff}
                 commit={agent.commit}
-                locked={!connected || running || pending}
+                locked={!connected || running}
                 onRequestDiff={agent.requestDiff}
                 writtenMessage={writtenMessage}
                 writeState={writeState}
