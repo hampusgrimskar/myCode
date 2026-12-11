@@ -41,55 +41,60 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Plans** from `session/update` `plan`.
+1. **More integrated git features** (user; scope to decide together). Ideas: create a branch,
+   remote branches, search in the branch list, changed-file count / status next to the branch,
+   a diff view of the agent's changes, commit, pull/push. Keep using plain `git` via
+   `server/src/git.ts` and never force anything without asking.
 2. **Syntax highlighting** in Markdown code blocks (e.g. Shiki), possibly lazy-loaded.
 3. **Show the model's reasoning** (`agent_thought_chunk`), e.g. a collapsible "Thought for 2 s"
    above the reply. Kiro sends it for some models (seen with `claude-opus-4.6` at max effort).
-4. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+4. **Background sessions**: keep a session running (and its permission prompts) while another
+   is open; today switching is locked while a reply runs and only one agent process runs.
+5. **Subagents**: show the work an agent hands to its helper agents (user; a new item next to
+   background sessions). First find out how Kiro and Claude Code report them over ACP: Kiro has
+   subagent sessions (leads: session relationships on disk, `GetSubagentSessions` /
+   `SpawnOrchestratedSession` in the `kiro-cli` binary), Claude Code runs them as tool calls. Then
+   show them in the parent's conversation, e.g. nested inside the tool call that started them.
+6. **Plans** from `session/update` `plan`.
+7. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-5. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+8. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-6. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-7. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-8. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
-   500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-9. **Electron install step.** The Electron binary did not download during `npm install` on the
-   first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
-   On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
-   `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
-   for `node_modules/electron/dist/electron`. Both need sudo.
-10. **Linux build of the Electron app** (user's choice instead of a PWA; not now, the user is on a
+9. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+10. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+11. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+    500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
+12. **Electron install step.** The Electron binary did not download during `npm install` on the
+    first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
+    On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
+    `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
+    for `node_modules/electron/dist/electron`. Both need sudo.
+13. **Linux build of the Electron app** (user's choice instead of a PWA; not now, the user is on a
     Mac). Package it (e.g. electron-builder): a `.deb` that sets up the sandbox helper at install
     (one sudo), maybe an AppImage; build on Linux or in CI, since the Claude Code connector brings a
     per-platform Claude binary. Test on Ubuntu 24.04. The "needs sudo" finding in the Electron
     install step is about running Electron from `node_modules`, not a packaged build; nobody has
     tried a packaged one yet.
-11. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
-   launches get a minimal PATH), and optionally the native folder picker for the working directory.
-12. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+14. **Desktop: `kiro-cli` on PATH** when the app is started outside a terminal (Finder/Dock
+    launches get a minimal PATH), and optionally the native folder picker for the working directory.
+15. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-13. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-14. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+16. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+17. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-15. **Background sessions**: keep a session running (and its permission prompts) while another
-    is open; today switching is locked while a reply runs and only one agent process runs.
-16. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
-17. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+18. **Delete / rename sessions** in the sidebar (V3 offers `session/delete`; titles come from Kiro).
+19. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-18. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
+20. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
     no longer exists (opening them is an error).
-19. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+21. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
-20. **More integrated git features** (user; scope to decide together). Ideas: create a branch,
-    remote branches, search in the branch list, changed-file count / status next to the branch,
-    a diff view of the agent's changes, commit, pull/push. Keep using plain `git` via
-    `server/src/git.ts` and never force anything without asking.
-21. **Show a lost connection**: since the "Backend: connected" text is gone, nothing shows when
+22. **Show a lost connection**: since the "Backend: connected" text is gone, nothing shows when
     the WebSocket closes; e.g. a small "Disconnected" note only then.
-22. Later: offer agents from the ACP Registry
+23. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -244,3 +249,6 @@ Record decisions here so they are not re-discussed. Include the reason.
   A local title model (node-llama-cpp + small Qwen) was discussed and left for later.
 - **The agent is chosen per conversation** (user's choice): in the empty conversation, not in the
   prompt bar; fixed after the first message.
+- **Priorities (user, 2026-12-11)**: what makes the product usable, in this order: more integrated
+  git features, syntax highlighting, showing the model's reasoning, background sessions, subagents;
+  then Plans and the rest of "Next up" in their old order.
