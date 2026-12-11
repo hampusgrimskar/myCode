@@ -37,10 +37,7 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-### Don't wait for the agent (branch `feat/no-waiting`), part 1 of "Background sessions"
-- Why (user): the app hangs while an agent starts or a reply runs (one queue for everything on the server; the UI locks while "pending"). Agreed plan: PR 1 (this) = git off the agent queue + calling off a start; PR 2 = background sessions. A message broker (Kafka) was considered and rejected: one local process, nothing to survive a restart; plain queues per lane do it.
-- Done so far: server: git actions (switch / create branch, fetch, pull, push, stash, stash actions, commit) have their own queue next to the agent's, so they never wait for a reply or a start; `AgentSession.start` takes an AbortSignal (kills the process, rejects with `StartCancelled`); a start still under way is called off when another agent, a new / opened session or a folder is chosen (a prompt or a start of the same agent waits for it); a folder change during a start starts that agent again in the new folder; called-off starts report nothing. Web: while an agent starts, the folder picker, sessions, branch picker, pull / push and the Changes panel stay usable (only a running reply locks them; the model / effort pickers still wait for the session). 116 tests (3 new: git during a reply, another agent during a slow start, a folder change during a slow start; fake agent `--slow-start=ms`). Checked against the real agents over `/ws`: Kiro start then Claude Code 0.3 s later -> Claude Code's session 0.6 s after the first click, Kiro never reported and its process ended; Kiro start then a folder change -> Kiro started in the new folder, the fetch answered at once; in the browser no errors. Test sessions deleted.
-- Next step: user's go; then PR, then PR 2 (background sessions; open question: keep only busy sessions alive, as proposed).
+_Nothing in progress._
 
 ## Next up
 
@@ -58,7 +55,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
    are known), and `MultiEdit` of Claude Code. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-2. **Background sessions**: keep a session running (and its permission prompts) while another
+2. **Background sessions** (part 1, "don't wait for the agent", done in PR #46): keep a session running (and its permission prompts) while another
    is open; today switching is locked while a reply runs and only one agent process runs.
 3. **Subagents**: show the work an agent hands to its helper agents (user; a new item next to
    background sessions). First find out how Kiro and Claude Code report them over ACP: Kiro has
@@ -151,6 +148,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: Syntax highlighting (Shiki 4.6.1, loaded on first use per language): fenced code blocks in replies and the diffs of the git panel and edit preview, coloured for light and dark. Verified in the browser. PR #43.
 - 2026-12-11: Diffs fold unchanged lines: 10 lines around each change, folds reveal 50 lines per click, "Show whole file" toggle (remembered; back to changes folds again); the edit preview keeps 3 lines. Verified in the browser. PR #44.
 - 2026-12-11: The model's reasoning: `agent_thought` forwarded, shown folded above the reply ("Thinking…", "Thought for N s"); Claude Code connector sets `CLAUDE_CODE_THINKING_DISPLAY=summarized`. 113 tests; verified with real `kiro-cli` in the browser and both agents over `/ws`. PR #45.
+- 2026-12-11: Don't wait for the agent: git actions have their own queue (never behind a reply or a start), an agent start is called off when another agent / session / folder is chosen (a folder change restarts it there), the UI stays usable while an agent starts. 116 tests; checked with real Kiro and Claude Code over `/ws`. PR #46.
 
 ## Decisions
 
@@ -294,3 +292,4 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **Pull / push icons are plain arrows (↓ behind, ↑ ahead, with the counts)**: the same as VS Code and JetBrains show. Tried and rejected by the user: Lucide arrow-with-dot, Codicons `repo-pull`/`repo-push` (arrows of different length and height look misaligned) and Octicons `repo-pull`/`repo-push` (arrows point in different directions).
 - **Fetch is manual** (user): only the fetch button and pull look at the remote; no background fetch, since it touches the network and can hang or fail on credentials. Remote branches shown are those from the last fetch.
 - **Terminal = real PTY via `node-pty`** (user: yes to the native module): full terminal behaviour (vim, `git rebase -i`, password prompts). It is N-API with prebuilds, so it loads in Electron without a rebuild. The shell is the user's `$SHELL` as a login shell; `/term` has the same local-origin + token protection as `/ws`, no extra folder restrictions (the app runs locally only).
+- **No message broker (Kafka etc.)** for concurrency: one local Node process, nothing has to survive a restart; plain promise queues per lane (agent, git, later per session) and AbortController do it.
