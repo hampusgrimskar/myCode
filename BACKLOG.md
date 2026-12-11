@@ -3,7 +3,7 @@
 The single source of truth for where this project stands. Read it at the start of every
 session and update it before you finish (see "Working with the backlog" in AGENTS.md).
 
-Last updated: 2026-12-10
+Last updated: 2026-12-11
 
 ## Project goal
 
@@ -25,7 +25,7 @@ MyCode, of all agents and folders, from `~/.my-code/sessions.json`, each with it
 can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. The git branch of the folder is shown above the
 prompt box and can be switched there. A Changes panel on the right lists the files that differ from
 the last commit, live while the agent works, with their diffs. A file edit that asks permission shows
-its change in context above Allow/Deny.
+its change in context above Allow/Deny. The Changes panel also has a commit box (tick files, message, Commit; "Write message" asks the agent in the chat).
 
 | Area | State |
 |---|---|
@@ -33,69 +33,11 @@ its change in context above Allow/Deny.
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 77 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 85 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
-### Commit box in the Changes panel (branch `feat/commit-box`)
-- Why (user): step 1 of the git work: commit from the panel, files ticked by default, a plain
-  message field. Agreed order: commit box, then a History tab (the tab bar appears with it), then
-  branches / pull / push. "Changes" and "Source control" as two tabs was rejected: the commit box
-  belongs with the file list.
-- Done so far: `git.ts` `gitCommit()`: `git add -A -- files` then `git commit --only -m message --
-  files` (only the chosen files, new and deleted ones too; other staged work stays staged; works
-  before the first commit, checked); files must be listed as changed; hooks run normally and their
-  output is the error (nothing is committed), 120 s limit. `/ws` `commit { files, message }` →
-  `commit_result { hash, subject }` or `{ error }` (an answer, not an `error` message, which would
-  stop a running reply in the UI), then `git` and `changes` again. Web (`changes-panel.tsx`): a
-  checkbox per file and a select-all with "N of M selected for commit" (indeterminate), a message
-  field (Cmd/Ctrl+Enter commits), "Commit N files", the result below ("Committed 09fc2ac Test
-  commit" or the error), disabled with a hint while a reply runs; the form starts afresh after each
-  commit. 6 new tests, `npm test` 83/83 (3 runs). Build, lint, typecheck clean.
-- Verified in the browser (temp repo with a modified, two deleted, a new and a separately staged
-  file): unticking one file gave "Commit 4 files"; HEAD contained exactly those four (deletions
-  included), the unticked new file stayed, the message cleared and the note showed the hash; with
-  a failing pre-commit hook the hook's output was shown, the message was kept and no commit was
-  made; the button was disabled while Kiro waited for approval and enabled after; console 0
-  errors. Test sessions deleted.
-- "Write message" button (user, before the PR): the agent of the conversation writes the message,
-  visibly in the chat. First built as a throwaway session of the same agent (no conversation
-  context, only the diff; Claude Code left a session file behind each time); replaced after the
-  user's idea of using the real session, which knows what it did. The button sends a normal chat
-  message ("Write a git commit message for these changed files: - modified a.txt (+2 -2) …",
-  asks for the message in a fenced `commit` block, "Do not commit anything"). The request is
-  wrapped in `<my-code-request kind="commit-message" files="N">…</my-code-request>`: the agent gets
-  all of it, but the chat (and a replay of the session) shows only "Asked for a commit message
-  (N files)" (user's wish; `commitMessageNotice()`), and the sidebar title skips the marker
-  (`promptTitle`). The agent's reply with the block stays visible. Once the agent's
-  reply holds a complete block (`web/src/lib/commit-message.ts`), it fills the message field:
-  text the user typed wins, "Write message" again replaces it, committing clears it, no block
-  gives a note to copy it from the chat. No server change (the throwaway-session code is gone; the
-  `rawDiff` / `listedEntries` refactor in `git.ts` stays). Price: the exchange stays in the
-  conversation and its context. 84 tests.
-- Verified with real `kiro-cli`: Kiro changed greet.js and added a test (two Allows), the panel
-  opened by itself; "Write message" showed "Writing…" and 2.5 s later the box held "Add name
-  parameter to greet" + body, with the request and the reply visible in the chat and no
-  permission prompt (the agent used what it knew); typed text stayed while the agent wrote;
-  asking again replaced it; the commit had subject and body, the panel said "Committed a1edfae …",
-  and a new file started with an empty box; the finder handles a block still being written,
-  several blocks, other fences and none; console 0 errors. With the one-line note: the chat showed
-  one user bubble and "Asked for a commit message (1 file)", Kiro ran `git diff` (Allow) and the
-  box filled; after a reload and reopening the session the replay showed the same note and none of
-  the request text; the sidebar title was Kiro's. Test sessions deleted.
-- While the agent writes the message (user): the message box is disabled, with the placeholder "The
-  agent is writing a message…", instead of a "Wait for the reply to finish." text; the Commit button
-  only has that as a tooltip. A normal reply leaves the box usable. Checked with real `kiro-cli`
-  (box disabled 0.0-3.3 s, then filled and enabled; no hint text at any time).
-- The commit itself is told to the agent (user): the app runs `git commit` outside the session, so
-  the next message of that session gets a hidden `<my-code-context>` note in front ("Since your last
-  message the user committed with git; the app did it, not you: - a1edfae "subject" (files)"),
-  once, only for the session that was open at the commit (compared as objects, not ids), several
-  commits in one note; `commitNote()` in `agent-socket.ts`, hidden in replays together with the
-  folder note (the web strips several notes now). 85 tests. Verified with real `kiro-cli`: after a
-  commit from the panel Kiro, asked without tools, answered with the exact hash (4f68afd); the chat
-  showed only what was typed, and the replay of the reopened session showed no note.
-- Next step: commit and open a PR.
+_Nothing in progress._
 
 ## Next up
 
@@ -194,6 +136,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: Theme toggle (one icon button, light/dark) at the bottom of the sessions panel, and the panel has its own shade (full window height, slides with the panel; light shade darkened so it shows). Verified in the browser in both themes. PR #30.
 - 2026-12-11: Changes panel: the files that differ from the last commit, live while the agent works (after each finished tool call, every 1.5 s during a reply), with the diff of the selected file (whole file as context, scrolled to the first change); "N changed" button next to the branch; opens by itself the first time the agent changes files in a conversation; resizable and remembered; 24 px gap between the sessions panel and the chat. 67 tests; verified with real `kiro-cli` (changes appeared mid-reply). PR #32.
 - 2026-12-11: Review before accepting: a file edit that asks permission shows its change as a diff (3 lines of context, "Show whole file") above Allow/Deny, computed from the tool's parameters and the file on disk (Kiro V3 and Claude Code in Manual mode; nothing is written). 77 tests; verified with real `kiro-cli` in the browser and Claude Code over `/ws`. PR #33.
+- 2026-12-11: Commit box in the Changes panel: tick files (partial commits, new and deleted files, hooks run and their output is the error), message field, Commit; "Write message" asks the agent in the real session (one-line note in the chat, reply's ```commit block fills the box, box disabled meanwhile); the agent is told of panel commits in its next prompt. 85 tests; verified with real `kiro-cli` and Claude Code. PR #34.
 
 ## Decisions
 
@@ -331,3 +274,6 @@ Record decisions here so they are not re-discussed. Include the reason.
   Claude `file_path`/`old_string`/`new_string`/`replace_all`/`content`) and diffs the result with
   `git diff --no-index`; it never writes. Claude's Auto and Accept edits modes do not ask, so the
   Changes panel is the review there.
+- **Commit box lives in the Changes panel**, not a separate "Source control" tab (duplicate file list). A History tab comes later; branch ops go in the branch picker, pull/push next to Commit.
+- **"Write message" is a chat request in the real session** (knows its context; hidden behind a one-line note). Rejected: throwaway session (no context, Claude leaves session files), `session/fork` (Kiro 3.10.1 never answers), `session/load` in a second process (read-only).
+- **Panel commits are told to the agent** via a hidden `<my-code-context>` note in its next prompt, once, only for the session open at the commit.
