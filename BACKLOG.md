@@ -37,7 +37,10 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### Stash (branch `feat/stash`)
+- Why (user): step (e). Stash the ticked files, list, apply / pop / drop.
+- Done so far: `git.ts` `gitStashList`, `gitStashPush` (`stash push --include-untracked -m msg -- files`, only listed files, "Nothing to stash." when git says nothing), `gitStashAction` (apply / pop / drop at an index; the stash's hash must match, so a changed list is refused; a conflict keeps the stash and shows git's complaint without its status dump); `gitCommitFiles` / `gitCommitDiff` also show a stash's new files (kept in the stash commit's third parent). `/ws` `get_stashes`, `stash`, `stash_action` → `stashes`, `stash_result` (refusals are answers). Web: a Stash tab (list, Apply / Pop / Drop with a confirm for drop, files and diffs of the selected stash via the new shared `commit-view.tsx`, also used by History), a Stash button next to Commit in the commit box (the message field names the stash). 102 tests; verified in the browser (stash of two of three files, apply, pop refused on overlap with the stash kept, drop with confirm; 0 console errors).
+- Next step: user's go; then PR, and a Done entry.
 
 ## Next up
 

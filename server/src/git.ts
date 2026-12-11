@@ -537,6 +537,8 @@ interface CommitRange {
   /** What the commit is compared with: its first parent, or the empty tree. */
   from: string
   to: string
+  /** A stash commit keeps its new (untracked) files in a commit of their own. */
+  untracked: string | null
 }
 
 /** Resolves a commit from the UI; only full or short hex hashes of existing commits are accepted. */
@@ -549,12 +551,16 @@ async function commitRange(cwd: string, hash: string): Promise<CommitRange> {
   if (!commit.ok) throw new GitError("No such commit")
   const to = commit.stdout.trim()
   const parent = await runRaw(root, ["rev-parse", "--verify", "--quiet", `${to}^1`])
-  return { root, from: parent.ok ? parent.stdout.trim() : EMPTY_TREE, to }
+  let untracked: string | null = null
+  if ((await stashHashes(root)).includes(to)) {
+    const third = await runRaw(root, ["rev-parse", "--verify", "--quiet", `${to}^3`])
+    if (third.ok) untracked = third.stdout.trim()
+  }
+  return { root, from: parent.ok ? parent.stdout.trim() : EMPTY_TREE, to, untracked }
 }
 
-/** The files a commit changed (against its first parent), with line counts. */
-export async function gitCommitFiles(cwd: string, hash: string): Promise<Changes> {
-  const { root, from, to } = await commitRange(cwd, hash)
+/** The files that differ between two trees/commits, with line counts. */
+async function rangeFiles(root: string, from: string, to: string): Promise<ChangedFile[]> {
   const names = await runRaw(root, ["diff", "--no-renames", "--name-status", "-z", from, to])
   if (!names.ok) throw new GitError(names.stderr.trim() || "Could not read the commit")
   const counts = new Map<string, { added: number | null; removed: number | null }>()
@@ -574,25 +580,132 @@ export async function gitCommitFiles(cwd: string, hash: string): Promise<Changes
     const status: ChangeStatus = letter === "A" ? "A" : letter === "D" ? "D" : "M"
     all.push({ path: file, status, ...(counts.get(file) ?? { added: 0, removed: 0 }), mtime: null })
   }
+  return all
+}
+
+/** The files a commit changed (against its first parent), with line counts; a stash includes its new files. */
+export async function gitCommitFiles(cwd: string, hash: string): Promise<Changes> {
+  const { root, from, to, untracked } = await commitRange(cwd, hash)
+  const all = [
+    ...(await rangeFiles(root, from, to)),
+    ...(untracked ? await rangeFiles(root, EMPTY_TREE, untracked) : []),
+  ]
   all.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   return { files: all.slice(0, MAX_FILES), truncated: all.length > MAX_FILES }
 }
 
 /** The diff of one file in a commit, with the whole file as context (a few lines when very large). */
 export async function gitCommitDiff(cwd: string, hash: string, file: string): Promise<FileDiff> {
-  const { root, from, to } = await commitRange(cwd, hash)
-  const diff = (context: number) =>
-    runRaw(root, ["diff", "--no-renames", `--unified=${context}`, from, to, "--", file], {
-      maxBuffer: MAX_DIFF_BYTES,
-    })
-  let result = await diff(FULL_CONTEXT)
-  let partial = false
-  if (result.overflow) {
-    result = await diff(5)
-    partial = true
+  const { root, from, to, untracked } = await commitRange(cwd, hash)
+  const diffOf = async (a: string, b: string) => {
+    const diff = (context: number) =>
+      runRaw(root, ["diff", "--no-renames", `--unified=${context}`, a, b, "--", file], {
+        maxBuffer: MAX_DIFF_BYTES,
+      })
+    let result = await diff(FULL_CONTEXT)
+    let partial = false
+    if (result.overflow) {
+      result = await diff(5)
+      partial = true
+    }
+    if (!result.ok) throw new GitError(result.stderr.trim() || `Could not diff ${file}`)
+    return { result, partial }
   }
-  if (!result.ok) throw new GitError(result.stderr.trim() || `Could not diff ${file}`)
+  let { result, partial } = await diffOf(from, to)
+  if (!result.stdout && untracked) ({ result, partial } = await diffOf(EMPTY_TREE, untracked))
   const start = result.stdout.indexOf("\n@@")
   if (start < 0) return { text: "", binary: /^Binary files |^GIT binary patch/m.test(result.stdout), partial }
   return { text: result.stdout.slice(start + 1), binary: false, partial }
+}
+
+// --- Stash ------------------------------------------------------------------------------------
+
+export interface StashEntry {
+  /** Position in `git stash list` (0 = newest). */
+  index: number
+  /** The stash commit; the UI sends it back with the index so a changed list is noticed. */
+  hash: string
+  /** The message the stash was made with, or what git made of it ("WIP: subject"). */
+  message: string
+  /** The branch it was made on. */
+  branch: string
+  /** Seconds since 1970. */
+  time: number
+}
+
+async function stashHashes(root: string): Promise<string[]> {
+  const result = await runRaw(root, ["stash", "list", "--format=%H"])
+  return result.ok ? result.stdout.split("\n").filter(Boolean) : []
+}
+
+/** The stashes of the repository `cwd` is in, newest first; null outside a repository. */
+export async function gitStashList(cwd: string): Promise<StashEntry[] | null> {
+  const top = await runRaw(cwd, ["rev-parse", "--show-toplevel"])
+  if (!top.ok) return null
+  const result = await runRaw(top.stdout.trim(), ["stash", "list", "--format=%H%x1f%ct%x1f%gs%x1e"])
+  if (!result.ok) return []
+  return result.stdout
+    .split("\x1e")
+    .map((record) => record.trim())
+    .filter(Boolean)
+    .map((record, index): StashEntry => {
+      const [hash = "", time = "0", subject = ""] = record.split("\x1f")
+      // "On main: my message" or "WIP on main: 1a2b3c4 last commit subject"
+      const match = /^(WIP on|On) ([^:]*): ([\s\S]*)$/.exec(subject)
+      const branch = match?.[2] ?? ""
+      const message = !match ? subject : match[1] === "On" ? match[3] : `WIP: ${match[3].replace(/^[0-9a-f]+ /, "")}`
+      return { index, hash, message, branch, time: Number(time) }
+    })
+}
+
+/**
+ * Stashes exactly the given files (relative to the repository root, as listed by gitStatus),
+ * new files too, and restores them in the working tree as they were at the last commit.
+ */
+export async function gitStashPush(cwd: string, files: string[], message: string) {
+  if (files.length === 0) throw new GitError("Choose the files to stash.")
+  const repo = await repoStatus(cwd)
+  if (!repo) throw new GitError("Not a git repository")
+  listedEntries(repo, files)
+  const before = (await stashHashes(repo.root)).length
+  const text = message.trim()
+  const args = ["stash", "push", "--include-untracked", ...(text ? ["-m", text] : []), "--", ...files]
+  const result = await runRaw(repo.root, args, { timeout: COMMIT_TIMEOUT_MS })
+  if (!result.ok) throw new GitError(tail(result) || "git stash failed")
+  // Git exits 0 and says "No local changes to save" when there was nothing to stash.
+  if ((await stashHashes(repo.root)).length === before) throw new GitError("Nothing to stash.")
+}
+
+/** The stash at `index`, if it is still the one the UI saw (`hash`). */
+async function stashAt(cwd: string, index: number, hash: string) {
+  const top = await runRaw(cwd, ["rev-parse", "--show-toplevel"])
+  if (!top.ok) throw new GitError("Not a git repository")
+  const root = top.stdout.trim()
+  if (!Number.isInteger(index) || index < 0 || (await stashHashes(root))[index] !== hash) {
+    throw new GitError("The stash list has changed. Look at it again.")
+  }
+  return { root, ref: `stash@{${index}}` }
+}
+
+/** apply: put the changes back and keep the stash; pop: put them back and remove the stash; drop: remove it. */
+export async function gitStashAction(
+  cwd: string,
+  action: "apply" | "pop" | "drop",
+  index: number,
+  hash: string
+): Promise<string> {
+  const { root, ref } = await stashAt(cwd, index, hash)
+  const result = await runRaw(root, ["stash", action, ref], { timeout: COMMIT_TIMEOUT_MS })
+  if (!result.ok) {
+    const kept = action === "drop" ? "" : "\nThe stash is kept."
+    // Git follows its complaint with the whole `git status`: not needed here.
+    const complaint = tail(result)
+      .split(/\n(?=On branch |HEAD detached |Changes not staged|Untracked files)/)[0]
+      .split("\n")
+      .filter((line) => !line.startsWith("The stash entry is kept"))
+      .join("\n")
+      .trim()
+    throw new GitError((complaint || `git stash ${action} failed`) + kept)
+  }
+  return action === "apply" ? "Applied." : action === "pop" ? "Applied and removed." : "Dropped."
 }

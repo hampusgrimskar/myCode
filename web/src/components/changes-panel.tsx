@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { SparklesIcon, XIcon } from "lucide-react"
+import { ArchiveIcon, SparklesIcon, XIcon } from "lucide-react"
 
 import { STATUS } from "@/components/change-status"
 import { DiffView, parseDiff } from "@/components/diff-view"
 import { HistoryTab, type HistoryProps } from "@/components/history-tab"
+import { StashTab, type StashProps } from "@/components/stash-tab"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
@@ -118,6 +119,11 @@ interface ChangesPanelProps {
   /** The user is writing the next message: forget the result of the last commit. */
   onCommitEdit: () => void
   history: HistoryProps
+  stash: StashProps
+  /** A stash, apply, pop or drop is under way. */
+  stashing: boolean
+  /** Stashes exactly these files, under this message (may be empty). */
+  onStash: (files: string[], message: string) => void
   onClose: () => void
 }
 
@@ -164,9 +170,18 @@ export function ChangesPanel({
   onCommit,
   onCommitEdit,
   history,
+  stash,
+  stashing,
+  onStash,
   onClose,
 }: ChangesPanelProps) {
-  const [tab, setTab] = useState<"changes" | "history">("changes")
+  const [tab, setTab] = useState<"changes" | "history" | "stash">("changes")
+  // The stash list (for the tab's count): read again when the files change, which a stash,
+  // apply or pop does.
+  const { onRequestStashes } = stash
+  useEffect(() => {
+    onRequestStashes()
+  }, [changes, onRequestStashes])
   const [selected, setSelected] = useState<string | null>(null)
   // What goes into the next commit: everything, except what the user unticked.
   const [unticked, setUntickedState] = useState<Set<string>>(() => new Set())
@@ -194,6 +209,11 @@ export function ChangesPanel({
     if (!canWrite) return
     setTyped(null)
     onWriteMessage(changes.files.filter((f) => !unticked.has(f.path)))
+  }
+  const canStash =
+    !locked && !stashing && commit.status !== "committing" && ticked.length > 0
+  const stashTicked = () => {
+    if (canStash) onStash(ticked, message)
   }
   const tick = (path: string) =>
     setUntickedState((prev) => {
@@ -247,7 +267,7 @@ export function ChangesPanel({
     >
       <header className="flex items-center justify-between gap-2 border-b py-1 pr-1 pl-1.5">
         <div role="tablist" aria-label="Panel" className="flex gap-1">
-          {(["changes", "history"] as const).map((name) => (
+          {(["changes", "history", "stash"] as const).map((name) => (
             <button
               key={name}
               type="button"
@@ -261,10 +281,16 @@ export function ChangesPanel({
                 tab === name ? "bg-muted" : "text-muted-foreground"
               )}
             >
-              {name === "changes" ? "Changes" : "History"}
-              {name === "changes" && (
+              {name === "changes"
+                ? "Changes"
+                : name === "history"
+                  ? "History"
+                  : "Stash"}
+              {(name === "changes" || (name === "stash" && stash.stashes)) && (
                 <span className="ml-1.5 font-normal text-muted-foreground">
-                  {changes.files.length}
+                  {name === "changes"
+                    ? changes.files.length
+                    : stash.stashes?.stashes.length}
                 </span>
               )}
             </button>
@@ -288,6 +314,8 @@ export function ChangesPanel({
       >
         {tab === "history" ? (
           <HistoryTab {...history} changes={changes} />
+        ) : tab === "stash" ? (
+          <StashTab {...stash} locked={locked} />
         ) : changes.files.length === 0 ? (
           <>
             <p className="p-3 text-muted-foreground">
@@ -414,16 +442,29 @@ export function ChangesPanel({
                   )}
                   {writeState === "writing" ? "Writing…" : "Write message"}
                 </Button>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={!canCommit}
-                  title={locked ? "Wait for the reply to finish" : undefined}
-                >
-                  {commit.status === "committing"
-                    ? "Committing…"
-                    : `Commit ${ticked.length} file${ticked.length === 1 ? "" : "s"}`}
-                </Button>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={!canStash}
+                    title="Put the ticked files aside (in Stash); the message above names the stash, if there is one"
+                    onClick={stashTicked}
+                  >
+                    <ArchiveIcon aria-hidden />
+                    Stash
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={!canCommit}
+                    title={locked ? "Wait for the reply to finish" : undefined}
+                  >
+                    {commit.status === "committing"
+                      ? "Committing…"
+                      : `Commit ${ticked.length} file${ticked.length === 1 ? "" : "s"}`}
+                  </Button>
+                </div>
               </div>
             </form>
             <CommitNote commit={commit} />
