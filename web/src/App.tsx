@@ -3,6 +3,7 @@ import { FileDiffIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
 import { ChatEntry, type SubagentLinks } from "@/components/chat-entry"
+import { PinnedPrompt, TurnRail, useConversationNav } from "@/components/conversation-nav"
 import { BranchPicker } from "@/components/branch-picker"
 import { SyncButtons, SyncNote } from "@/components/sync-buttons"
 import { ChangesPanel } from "@/components/changes-panel"
@@ -188,6 +189,8 @@ export function App() {
     return () => observer.disconnect()
   }, [])
   const atBottomRef = useRef(true)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const nav = useConversationNav(conversationRef, contentRef, entries, running)
   useEffect(() => {
     const el = conversationRef.current
     if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
@@ -306,6 +309,8 @@ export function App() {
             </div>
           )}
 
+          {/* The rail with the prompts sits over the conversation's right edge, outside its scroll. */}
+          <div className="relative flex min-h-0 flex-1 flex-col">
           <main
             ref={conversationRef}
             onScroll={(event) => {
@@ -314,10 +319,12 @@ export function App() {
             }}
             aria-label="Conversation"
             className={cn(
+              // pr-6 / pr-4: room for the rail of prompts.
               "min-h-0 flex-1 overflow-y-auto transition-[padding] duration-200 motion-reduce:transition-none",
-              !panelOpen && "pr-6"
+              panelOpen ? "pr-4" : "pr-6"
             )}
           >
+            <PinnedPrompt nav={nav} />
             {/* A new, empty conversation: choose its agent (fixed from the first prompt on). */}
             {isNew && (
               <div className="mx-auto flex min-h-full w-full max-w-3xl items-center justify-center">
@@ -332,10 +339,11 @@ export function App() {
                 />
               </div>
             )}
-            <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3">
+            <div ref={contentRef} className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3">
               {entries.map((entry, index) => (
                 <ChatEntry
                   key={index}
+                  anchor
                   entry={entry}
                   active={running && index === entries.length - 1}
                   onAnswerPermission={agent.answerPermission}
@@ -348,6 +356,8 @@ export function App() {
               )}
             </div>
           </main>
+          <TurnRail nav={nav} />
+          </div>
 
           <div
             className={cn(

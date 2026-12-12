@@ -43,14 +43,11 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Check the installable apps** (follow-up of PR #59): install the `.deb` on Ubuntu 24.04 and
-   start it from the launcher (agents found on PATH?), try the AppImage, run the "Desktop apps"
-   workflow and try the `.dmg` on the Mac. Decide on macOS signing / notarization.
-2. **Maybe** (offered, not decided): a muted per-reply line ("+18k tokens · $0.04") under each
+1. **Maybe** (offered, not decided): a muted per-reply line ("+18k tokens · $0.04") under each
    finished reply; Kiro's `/recap` and `/context` (methods exist, see Decisions); Kiro plan credits
    through a short-lived V2 process (`/usage`), left out for now.
 
-3. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
+2. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
    History tab, new branch. Next, in this order (user asked for stash, rebase, a history graph and
    remote branches on top of the original list): (c) ~~pull / push~~ (done; the ↓ count needs fetch, step d) with ahead/behind counts
    (pull = `--ff-only`, push sets the upstream the first time, never force), (d) ~~remote branches~~ (done): fetch, remote branches in the branch list (switching creates the local tracking
@@ -62,43 +59,46 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
    are known), and `MultiEdit` of Claude Code. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-4. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
+3. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
    that outlive the turn; check Kiro on the Mac (does it send ACP subagents, or need its own
    handling); report upstream that claude-agent-acp passes the background-launch acknowledgment on
    as the subagent's message. Maybe: running subagents under their session in the sidebar.
    Separate idea (user asked, not decided): delegate work to a new session, in its own worktree.
-5. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+4. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-6. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+5. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-9. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+6. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+7. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+8. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
     500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-10. **Electron install step.** The Electron binary did not download during `npm install` on the
+9. **Electron install step.** The Electron binary did not download during `npm install` on the
     first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
     On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
     `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
     for `node_modules/electron/dist/electron`. Both need sudo.
-11. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+10. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-12. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-13. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+11. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+12. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-14. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+13. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-15. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
+14. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
     no longer exists (opening them is an error).
-16. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+15. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
-17. Later: offer agents from the ACP Registry
+16. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
+17. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
 
 ## Done
 
+- 2026-12-12: Conversation navigation: a vertical timeline at the right edge of the chat (one circle per prompt; amber = waiting for you, red = finished with no reply, blue = edited files, filled = being read), tooltip with the prompt, the first sentence of the last reply (italic, grey) and counts (edits, failed tools), click to jump, current prompt pinned at the top, Alt+↑/↓ between prompts. ACP has no per-turn summary, hence the first sentence. Verified with Playwright (light + dark, no console errors). PR #61. Later: the full ReUI timeline as an Outline tab in the right panel.
+- 2026-12-12: Linux desktop app checked by the user: the `.deb` installs, starts from the launcher and works.
 - 2026-12-12: No default menu bar (File, Edit, View, Window) on Linux/Windows: `Menu.setApplicationMenu(null)` except on macOS; F12 / Ctrl+Shift+I toggles DevTools in dev. Verified by the user in the built `.deb`. PR #60.
 - 2026-12-10: Agent choice in the empty conversation (cards; last agent remembered; start error on its card; not in the prompt bar any more; placeholder "Ask <agent>…"; agent logos on the cards and in the sidebar, `components/agent-icon.tsx` from the shadcn `@svgl` registry; the folder picker sits under the cards in a new conversation and moves to the header once it starts); own session store `~/.my-code/sessions.json` (replaces `session-folders.json`): sidebar lists MyCode sessions of all agents with the agent's name, titles from the agents' events, no agent started to draw it; "not installed" start message. 60 tests; verified with Playwright and the real Claude Code (prompt, title "Pong", new session, reopen, reload). PR #27.
 - 2026-12-10: Monorepo scaffold: web (shadcn/ui), server, desktop (Electron). PR #1.
@@ -162,6 +162,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 Record decisions here so they are not re-discussed. Include the reason.
 
 - **No application menu on Linux/Windows** (2026-12-12): the user found Electron's default bar ugly; macOS keeps the default menu because Cmd+C/V/Q depend on it.
+- **Conversation timeline: own component, not ReUI's** (2026-12-12): the user tried ReUI's Timeline (hollow circles, roadmap dots) and preferred the hand-made thin line with small circles placed by position as more subtle. ReUI's fits a list with text (e.g. a later Outline tab).
 - **Vite, not Next.js**: the desktop app loads static files; no server rendering needed.
 - **Electron, not Tauri**: one language (TypeScript) for UI, backend and desktop shell.
 - **shadcn/ui with Base UI**, nova preset; uses shadcn's `cn` package instead of clsx + tailwind-merge.

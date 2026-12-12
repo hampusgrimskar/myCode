@@ -23,14 +23,16 @@ interface ChatEntryProps {
   active: boolean
   onAnswerPermission: (id: string, optionId: string | null) => void
   links: SubagentLinks
+  /** Mark a user prompt for the conversation's navigation (conversation-nav.tsx). */
+  anchor?: boolean
 }
 
 /** One entry of a conversation: the session's own, or a subagent's in the right panel. */
-export function ChatEntry({ entry, active, onAnswerPermission, links }: ChatEntryProps) {
+export function ChatEntry({ entry, active, onAnswerPermission, links, anchor }: ChatEntryProps) {
   switch (entry.role) {
     case "user":
       return (
-        <div className="self-end max-w-[80%] rounded-lg bg-muted px-3 py-2">
+        <div data-turn={anchor ? "" : undefined} className="self-end max-w-[80%] rounded-lg bg-muted px-3 py-2">
           {entry.target && <div className="text-xs text-muted-foreground">To {entry.target}</div>}
           {entry.images && (
             <div className="my-1 flex flex-wrap gap-2">
