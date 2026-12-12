@@ -447,6 +447,12 @@ function inSubagents(
   )
 }
 
+/** Waits between attempts to reconnect: doubled each time, up to the maximum. */
+const RETRY_MS = 500
+const RETRY_MAX_MS = 5000
+
+const CUT_OFF_NOTICE = "The connection was lost while the agent was replying; the reply was cut off."
+
 /** One WebSocket to the backend = one conversation at a time (new or opened from `sessions`). */
 export function useAgent() {
   const socketRef = useRef<WebSocket | null>(null)
@@ -535,14 +541,19 @@ export function useAgent() {
 
   useEffect(() => {
     if (!token) return
-    const socket = new WebSocket(wsUrl("/ws"))
-    socketRef.current = socket
-    socket.onopen = () => setStatus("connected")
-    socket.onclose = () => {
-      setStatus("offline")
-      setRunning(false)
-      setPending(false)
-    }
+    let socket: WebSocket
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let delay = RETRY_MS
+    let disposed = false
+    // What was on screen, to bring it back after the connection is lost.
+    type Open = { connectorId: string; sessionId: string }
+    let current: Open | null = null
+    let saved: SavedSession[] = []
+    let folder: string | null = null
+    let connected = false
+    let resume: { session: Open | null; cwd: string | null; cutOff: boolean } | null = null
+    /** Say after the reopened history that the reply was cut off. */
+    let sayCutOff = false
     /** The subagents of the conversation on screen that already have a card. */
     const knownSubagents = new Set<string>()
     /** Changes the session's conversation, or the subagent's when `subagent` is set. */
@@ -556,23 +567,46 @@ export function useAgent() {
         return known ? { ...prev, [subagent]: { ...known, entries: update(known.entries) } } : prev
       })
     }
-    socket.onmessage = (event) => {
+    const onMessage = (event: MessageEvent<string>) => {
       const message = JSON.parse(event.data) as ServerMessage
       switch (message.type) {
-        case "hello":
+        case "hello": {
           setConnectors(message.connectors)
           setCwdState(message.cwd)
-          {
-            const last = localStorage.getItem(CONNECTOR_KEY)
-            const first = message.connectors.find((c) => c.id === last) ?? message.connectors[0]
-            if (first) selectConnector(first.id)
+          folder = message.cwd
+          const before = resume
+          resume = null
+          // A saved session on screen is opened again (its history is sent, in its folder).
+          if (before?.session) {
+            const { connectorId, sessionId } = before.session
+            sayCutOff = before.cutOff
+            chooseConnector(connectorId)
+            setPending(true)
+            post({ type: "open_session", connectorId, sessionId })
+            break
           }
+          if (before) {
+            // Nothing saved to show again: a new conversation, in the folder chosen before.
+            setEntries([])
+            setSubagents({})
+            knownSubagents.clear()
+            if (before.cwd && before.cwd !== message.cwd) post({ type: "set_cwd", path: before.cwd })
+          }
+          const last = before ? connectorIdRef.current : localStorage.getItem(CONNECTOR_KEY)
+          const first = message.connectors.find((c) => c.id === last) ?? message.connectors[0]
+          if (first) selectConnector(first.id)
           break
+        }
         case "session": {
           // Ignore a late reply for a connector that is no longer selected.
           if (message.connectorId !== connectorIdRef.current) break
           const { connectorId, sessionId, options } = message
           hasSessionRef.current = true
+          current = { connectorId, sessionId }
+          if (sayCutOff) {
+            sayCutOff = false
+            setEntries((prev) => [...prev, { role: "notice", text: CUT_OFF_NOTICE }])
+          }
           setSession({ connectorId, sessionId, options })
           setPending(false)
           setOpening(false)
@@ -676,10 +710,15 @@ export function useAgent() {
           })
           break
         case "sessions":
+          saved = message.sessions
           setSessions(message.sessions)
           break
         case "conversation":
           // A new or opened session follows; an opened one replays its history first.
+          current =
+            message.sessionId && connectorIdRef.current
+              ? { connectorId: connectorIdRef.current, sessionId: message.sessionId }
+              : null
           setSession(null)
           setPending(true)
           setOpening(message.sessionId !== null)
@@ -696,6 +735,7 @@ export function useAgent() {
           // The session restarts in the new folder (the same one, or a new one after a
           // "conversation" message).
           setCwdState(message.path)
+          folder = message.path
           // Another repository: its changes are reported next.
           changesRef.current = null
           setTouched({})
@@ -805,7 +845,48 @@ export function useAgent() {
         }
       }
     }
-    return () => socket.close()
+    const onClose = () => {
+      if (disposed) return
+      // Only the first loss counts: later failed attempts have nothing new to remember.
+      if (connected) {
+        connected = false
+        // Only a session the server has saved (one that got a prompt) can be opened again.
+        const stored = saved.some(
+          (s) => s.connectorId === current?.connectorId && s.id === current.sessionId
+        )
+        resume = { session: stored ? current : null, cwd: folder, cutOff: runningRef.current }
+      }
+      setStatus("offline")
+      setRunning(false)
+      setStopping(false)
+      setPending(false)
+      setOpening(false)
+      // Answers that will never come.
+      setSyncResult((prev) => (prev.status === "working" ? { status: "idle" } : prev))
+      setCommit((prev) => (prev.status === "committing" ? { status: "idle", count: prev.count } : prev))
+      setStashResult((prev) => (prev.status === "working" ? { status: "idle", count: prev.count } : prev))
+      setBranchCreate((prev) => (prev.status === "creating" ? { status: "idle", count: prev.count } : prev))
+      retry = setTimeout(connect, delay)
+      delay = Math.min(delay * 2, RETRY_MAX_MS)
+    }
+    function connect() {
+      socket = new WebSocket(wsUrl("/ws"))
+      socketRef.current = socket
+      socket.onopen = () => {
+        connected = true
+        delay = RETRY_MS
+        changesRef.current = null
+        setStatus("connected")
+      }
+      socket.onclose = onClose
+      socket.onmessage = onMessage
+    }
+    connect()
+    return () => {
+      disposed = true
+      clearTimeout(retry)
+      socket.close()
+    }
   }, [selectConnector])
 
   const connector = connectors.find((c) => c.id === connectorId)
