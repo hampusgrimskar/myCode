@@ -149,6 +149,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: Don't wait for the agent: git actions have their own queue (never behind a reply or a start), an agent start is called off when another agent / session / folder is chosen (a folder change restarts it there), the UI stays usable while an agent starts. 116 tests; checked with real Kiro and Claude Code over `/ws`. PR #46.
 - 2026-12-11: Background sessions: a replying (or waiting) session works on when another is opened, is shown again mid-reply from what it kept, and closes when its reply ends; prompts no longer block the agent queue; sidebar shows working / waiting. 119 tests; verified with the fake agent and real `kiro-cli`. PR #47.
 - 2026-12-12: Subagents (agent-started): card in the conversation, transcript in the right panel with Stop and a switcher, via ACP subagent sessions (`clientCapabilities.subagents`). 123 tests; verified with the fake agent and real Claude Code. PR #48.
+- 2026-12-12: Lighter right bar (user): Lucide icons at 20 px, no shade behind it. PR #49.
 
 ## Decisions
 
