@@ -223,6 +223,8 @@ export function App() {
               disabled={!connected}
               onNew={agent.newSession}
               onOpen={agent.openSession}
+              onRename={agent.renameSession}
+              onDelete={agent.deleteSession}
             />
           </div>
         </div>

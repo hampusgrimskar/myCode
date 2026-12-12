@@ -95,7 +95,7 @@ const app = acp
       protocolVersion: acp.PROTOCOL_VERSION,
       agentCapabilities: {
         promptCapabilities: { image: true },
-        ...(v3 ? { loadSession: true, sessionCapabilities: { list: {} } } : {}),
+        ...(v3 ? { loadSession: true, sessionCapabilities: { list: {}, delete: {} } } : {}),
       },
       authMethods: [],
     }
@@ -226,6 +226,12 @@ const app = acp
       return { success: true, message: `Effort set to ${value}` }
     }
   )
+  .onRequest(acp.methods.agent.session.delete, async ({ params }) => {
+    const store = loadStore()
+    delete store[params.sessionId]
+    writeFileSync(STORE, JSON.stringify(store))
+    return {}
+  })
   .onNotification(acp.methods.agent.session.cancel, ({ params }) => {
     if (params.sessionId.startsWith("child-")) cancelledChildren.add(params.sessionId)
     else cancelled = true

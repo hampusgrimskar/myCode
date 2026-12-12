@@ -1031,6 +1031,13 @@ export function useAgent() {
     post({ type: "open_session", connectorId, sessionId })
   }, [])
 
+  const renameSession = useCallback((connectorId: string, sessionId: string, title: string) => {
+    post({ type: "rename_session", connectorId, sessionId, title })
+  }, [])
+  const deleteSession = useCallback((connectorId: string, sessionId: string) => {
+    post({ type: "delete_session", connectorId, sessionId })
+  }, [])
+
   /** Asks for the diff of a changed file; the reply arrives as "diff". */
   const requestDiff = useCallback((path: string) => {
     post({ type: "get_diff", path })
@@ -1153,6 +1160,8 @@ export function useAgent() {
     sessions,
     newSession,
     openSession,
+    renameSession,
+    deleteSession,
     entries,
     commands,
     plan,

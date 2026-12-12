@@ -1,8 +1,18 @@
-import { FolderIcon, PlusIcon } from "lucide-react"
+import { useState } from "react"
+import { FolderIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
 import { AgentIcon } from "@/components/agent-icon"
 import { ThemeSwitch } from "@/components/theme-switch"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import type { ConnectorInfo, SavedSession } from "@/lib/agent"
 import { cn } from "@/lib/utils"
@@ -19,6 +29,8 @@ interface SessionSidebarProps {
   disabled: boolean
   onNew: () => void
   onOpen: (connectorId: string, sessionId: string) => void
+  onRename: (connectorId: string, sessionId: string, title: string) => void
+  onDelete: (connectorId: string, sessionId: string) => void
 }
 
 /** The last part of a path ("/a/b/" → "b"). */
@@ -38,10 +50,32 @@ export function SessionSidebar({
   disabled,
   onNew,
   onOpen,
+  onRename,
+  onDelete,
 }: SessionSidebarProps) {
+  const [search, setSearch] = useState("")
+  /** The session whose name is being edited, and the one asked to be deleted. */
+  const [renaming, setRenaming] = useState<SavedSession | null>(null)
+  const [deleting, setDeleting] = useState<SavedSession | null>(null)
+  const [name, setName] = useState("")
+  const query = search.trim().toLowerCase()
+  const matching = sessions.filter((s) =>
+    [s.title ?? "", folderName(s.cwd), connectors.find((c) => c.id === s.connectorId)?.name ?? ""]
+      .join(" ")
+      .toLowerCase()
+      .includes(query)
+  )
+  const sameSession = (a: SavedSession | null, b: SavedSession) =>
+    a?.id === b.id && a.connectorId === b.connectorId
+  const saveName = () => {
+    if (renaming && name.trim() && name.trim() !== renaming.title) {
+      onRename(renaming.connectorId, renaming.id, name.trim())
+    }
+    setRenaming(null)
+  }
   const groups = new Map<string, SavedSession[]>()
-  if (cwd && sessions.some((s) => s.cwd === cwd)) groups.set(cwd, [])
-  const sorted = [...sessions].sort((a, b) =>
+  if (cwd && matching.some((s) => s.cwd === cwd)) groups.set(cwd, [])
+  const sorted = [...matching].sort((a, b) =>
     b.updatedAt.localeCompare(a.updatedAt)
   )
   for (const session of sorted) {
@@ -65,9 +99,19 @@ export function SessionSidebar({
           <PlusIcon />
           New session
         </Button>
-        {sessions.length === 0 && (
+        {sessions.length > 0 && (
+          <Input
+            type="search"
+            aria-label="Search sessions"
+            placeholder="Search sessions"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            className="h-7 shrink-0 md:text-xs"
+          />
+        )}
+        {matching.length === 0 && (
           <p className="px-2 text-xs text-muted-foreground">
-            No saved sessions.
+            {sessions.length === 0 ? "No saved sessions." : "No session matches."}
           </p>
         )}
         {[...groups].map(([folder, items]) => (
@@ -89,7 +133,21 @@ export function SessionSidebar({
                   session.id === current?.sessionId &&
                   session.connectorId === current.connectorId
                 return (
-                  <li key={`${session.connectorId}/${session.id}`}>
+                  <li key={`${session.connectorId}/${session.id}`} className="group relative">
+                    {sameSession(renaming, session) ? (
+                      <Input
+                        autoFocus
+                        aria-label="Session name"
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        onBlur={saveName}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") saveName()
+                          if (event.key === "Escape") setRenaming(null)
+                        }}
+                        className="h-8"
+                      />
+                    ) : (
                     <button
                       type="button"
                       title={`${title} (${agentName})`}
@@ -134,6 +192,33 @@ export function SessionSidebar({
                         </span>
                       )}
                     </button>
+                    )}
+                    {/* Over the end of the row, on hover or when reached with the keyboard. */}
+                    {!sameSession(renaming, session) && !disabled && (
+                      <span className="absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded-md bg-sidebar-accent group-focus-within:flex group-hover:flex">
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={`Rename ${title}`}
+                          title="Rename"
+                          onClick={() => {
+                            setName(session.title ?? "")
+                            setRenaming(session)
+                          }}
+                        >
+                          <PencilIcon />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={`Delete ${title}`}
+                          title="Delete"
+                          onClick={() => setDeleting(session)}
+                        >
+                          <Trash2Icon />
+                        </Button>
+                      </span>
+                    )}
                   </li>
                 )
               })}
@@ -142,6 +227,32 @@ export function SessionSidebar({
         ))}
       </div>
       <ThemeSwitch />
+      <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete this session?</DialogTitle>
+            <DialogDescription>
+              “{deleting?.title || "New session"}” is removed from the list and, where the agent
+              supports it, from the agent's own history. A reply it is working on is stopped. This
+              cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleting(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (deleting) onDelete(deleting.connectorId, deleting.id)
+                setDeleting(null)
+              }}
+            >
+              Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </nav>
   )
 }

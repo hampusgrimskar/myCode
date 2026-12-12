@@ -693,6 +693,50 @@ export class AgentSession {
     }
   }
 
+  /**
+   * Removes a saved session from the agent's own history (ACP `session/delete`), with a process
+   * of its own. Returns false if the agent cannot delete sessions.
+   */
+  static async deleteSaved(connector: Connector, cwd: string, sessionId: string) {
+    const child = spawn(connector.command, connector.args, {
+      cwd,
+      env: connector.env ? { ...process.env, ...connector.env } : process.env,
+      stdio: ["pipe", "pipe", "ignore"],
+    })
+    const failed = new Promise<never>((_, reject) => {
+      child.once("error", reject)
+      child.once("exit", () => reject(new Error(`${connector.name} exited`)))
+    })
+    failed.catch(() => {})
+    const connection = acp
+      .client({ name: CLIENT_INFO.name })
+      .connect(
+        acp.ndJsonStream(
+          Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
+          Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>
+        )
+      )
+    try {
+      const init = (await Promise.race([
+        connection.agent.request(acp.methods.agent.initialize, {
+          protocolVersion: acp.PROTOCOL_VERSION,
+          clientCapabilities: {},
+          clientInfo: CLIENT_INFO,
+        }),
+        failed,
+      ])) as acp.InitializeResponse
+      if (!init.agentCapabilities?.sessionCapabilities?.delete) return false
+      await Promise.race([
+        connection.agent.request(acp.methods.agent.session.delete, { sessionId }),
+        failed,
+      ])
+      return true
+    } finally {
+      connection.close()
+      child.kill()
+    }
+  }
+
   /** Takes the agent's config options as the new state; returns true if anything changed. */
   private applyConfigOptions(options: acp.SessionConfigOption[]) {
     const before = JSON.stringify(this.standard)

@@ -20,6 +20,8 @@ export interface StoredSession {
   title: string | null
   /** ISO 8601 time of the last turn. */
   updatedAt: string
+  /** The user named it: the agent's titles no longer replace it. */
+  renamed?: boolean
 }
 
 const key = (connectorId: string, sessionId: string) => `${connectorId}\u0000${sessionId}`
@@ -81,12 +83,20 @@ export class SessionStore {
   async update(
     connectorId: string,
     sessionId: string,
-    changes: Partial<Pick<StoredSession, "cwd" | "title" | "updatedAt">>
+    changes: Partial<Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed">>
   ) {
     const sessions = await this.load()
     const stored = sessions.get(key(connectorId, sessionId))
     if (!stored) return false
     Object.assign(stored, changes)
+    await this.save(sessions)
+    return true
+  }
+
+  /** Forgets a session; returns false if it is not stored. */
+  async remove(connectorId: string, sessionId: string) {
+    const sessions = await this.load()
+    if (!sessions.delete(key(connectorId, sessionId))) return false
     await this.save(sessions)
     return true
   }

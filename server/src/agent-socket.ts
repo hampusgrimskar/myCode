@@ -69,6 +69,10 @@ import type { SessionStore } from "./session-store.js"
  *                                              "commit_result", then "git" and "changes"
  *   { type: "open_session", connectorId, sessionId }   open a saved session from "sessions", in
  *                                              its folder ("cwd" first if that differs)
+ *   { type: "rename_session", connectorId, sessionId, title }   the user's own name for it
+ *   { type: "delete_session", connectorId, sessionId }   remove it from the list and, if the agent
+ *                                              can, from the agent's history; a reply it runs is
+ *                                              stopped; the one on screen is replaced by a new one
  *   { type: "permission_response", id, optionId }   answer a permission_request (null = cancel);
  *                                              handled at once, not after the running prompt
  *   { type: "cancel" }                         stop the running prompt (handled at once); it
@@ -186,6 +190,8 @@ export type ClientMessage =
   | { type: "set_cwd"; path: string }
   | { type: "new_session"; connectorId: string }
   | { type: "open_session"; connectorId: string; sessionId: string }
+  | { type: "rename_session"; connectorId: string; sessionId: string; title: string }
+  | { type: "delete_session"; connectorId: string; sessionId: string }
   | { type: "switch_branch"; branch: string }
   | { type: "create_branch"; name: string }
   | { type: "fetch" }
@@ -656,7 +662,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
 
   async function storeTitle(connectorId: string, sessionId: string, title: string) {
     const stored = await sessionStore.get(connectorId, sessionId)
-    if (!stored || stored.title === title) return
+    if (!stored || stored.renamed || stored.title === title) return
     await sessionStore.update(connectorId, sessionId, { title })
     await sendSessions()
   }
@@ -815,6 +821,40 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       const next = await ensureSession(connectorId)
       if (previous && previous.connector.id === next.connector.id) {
         await restoreSelection(previous, next)
+      }
+    },
+
+    async rename_session({ connectorId, sessionId, title }) {
+      if (typeof connectorId !== "string" || typeof sessionId !== "string" || typeof title !== "string" || !title.trim()) {
+        throw new UserError("Expected { type: 'rename_session', connectorId, sessionId, title }")
+      }
+      await sessionStore.update(connectorId, sessionId, { title: title.trim().slice(0, 200), renamed: true })
+      await sendSessions()
+    },
+
+    async delete_session({ connectorId, sessionId }) {
+      const stored =
+        typeof connectorId === "string" && typeof sessionId === "string"
+          ? await sessionStore.get(connectorId, sessionId)
+          : undefined
+      if (!stored) throw new UserError("Unknown session")
+      const is = (slot: Slot) =>
+        slot.session?.connector.id === stored.connectorId && slot.session.id === stored.sessionId
+      await sessionStore.remove(stored.connectorId, stored.sessionId)
+      const onScreen = view !== undefined && is(view)
+      for (const slot of [...background, ...(view ? [view] : [])].filter(is)) closeSlot(slot)
+      const connector = connectors.find((c) => c.id === stored.connectorId)
+      // Not waited for: an agent can take seconds to start.
+      if (connector) {
+        void resolveDirectory(stored.cwd)
+          .catch(() => cwd)
+          .then((folder) => AgentSession.deleteSaved(connector, folder, stored.sessionId))
+          .catch((error) => console.error(`Could not delete the session from ${connector.name}:`, error))
+      }
+      await sendSessions()
+      if (onScreen) {
+        send({ type: "conversation", sessionId: null })
+        await ensureSession(stored.connectorId)
       }
     },
 
