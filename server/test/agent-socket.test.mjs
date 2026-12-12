@@ -661,6 +661,23 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
+  test("Kiro gets /compact in its commands, run with its own compact method", async () => {
+    const c = await open(server)
+    c.prompt("skills", "v3")
+    const { commands } = await c.until((m) => m.type === "commands")
+    assert.deepEqual(
+      commands.map((x) => x.name),
+      ["a-skill", "compact"]
+    )
+    await c.until((m) => m.type === "turn_end")
+    c.messages.length = 0
+    c.prompt("/compact", "v3")
+    await c.until((m) => m.type === "turn_end")
+    // Not sent as a prompt (the fake agent would echo it).
+    assert.equal(textOf(c.messages), "Compacted: the conversation goes on from a summary.")
+    c.socket.close()
+  })
+
   test("attached images go to the agent; other files are refused", async () => {
     const c = await open(server)
     const prompt = (images) =>

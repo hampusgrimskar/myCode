@@ -95,7 +95,14 @@ const app = acp
       protocolVersion: acp.PROTOCOL_VERSION,
       agentCapabilities: {
         promptCapabilities: { image: true },
-        ...(v3 ? { loadSession: true, sessionCapabilities: { list: {}, delete: {} } } : {}),
+        ...(v3
+          ? {
+              loadSession: true,
+              sessionCapabilities: { list: {}, delete: {} },
+              // Like Kiro V3: its own compact method.
+              _meta: { kiro: { extensionMethods: ["_kiro/session/compact"] } },
+            }
+          : {}),
       },
       authMethods: [],
     }
@@ -226,6 +233,11 @@ const app = acp
       return { success: true, message: `Effort set to ${value}` }
     }
   )
+  .onRequest(
+    "_kiro/session/compact",
+    (params) => params,
+    () => ({ success: true })
+  )
   .onRequest(acp.methods.agent.session.delete, async ({ params }) => {
     const store = loadStore()
     delete store[params.sessionId]
@@ -317,6 +329,18 @@ const app = acp
       for (const on of [child, root]) await message(on, `result-${child}`, child, root, "It is read in config.ts.")
       await update(root, { sessionUpdate: "subagent_update", sessionId: child, state: { state: "idle", stopReason: "end_turn" } })
       await say("The helper found it.")
+      return { stopReason: "end_turn" }
+    }
+
+    if (text === "skills") {
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "a-skill", description: "A skill" }],
+        },
+      })
+      await say("Skills.")
       return { stopReason: "end_turn" }
     }
 

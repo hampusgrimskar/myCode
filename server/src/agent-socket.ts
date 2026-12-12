@@ -721,15 +721,23 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     try {
       let next: { text: string; images: Image[] } | undefined = first
       while (next) {
-        const note = slot.folderNote
-        // Commits of the user, told to this session only (a new one never saw those changes).
-        const commits = pendingCommits?.session === active ? pendingCommits.commits : []
-        pendingCommits = null
-        const stopReason = await active.prompt(
-          (note ? folderNote(note) : "") + (commits.length > 0 ? commitNote(commits) : "") + next.text,
-          next.images
-        )
-        if (slot.folderNote === note) slot.folderNote = null
+        let stopReason: string
+        if (active.canCompact && next.text.trim() === "/compact" && next.images.length === 0) {
+          // Kiro runs its built-in commands only through their own methods.
+          await active.compact()
+          emit(slot, { type: "agent_text", text: "Compacted: the conversation goes on from a summary." })
+          stopReason = "end_turn"
+        } else {
+          const note = slot.folderNote
+          // Commits of the user, told to this session only (a new one never saw those changes).
+          const commits = pendingCommits?.session === active ? pendingCommits.commits : []
+          pendingCommits = null
+          stopReason = await active.prompt(
+            (note ? folderNote(note) : "") + (commits.length > 0 ? commitNote(commits) : "") + next.text,
+            next.images
+          )
+          if (slot.folderNote === note) slot.folderNote = null
+        }
         emit(slot, { type: "turn_end", stopReason })
         if (stopReason === "cancelled") returnQueue(slot)
         next = slot.queue.shift()

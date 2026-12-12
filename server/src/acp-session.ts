@@ -236,6 +236,17 @@ interface KiroMetadata {
   reasoning?: { support?: string; effort?: string | null; effortLevels?: string[] } | null
 }
 
+// Kiro V3 extension request: compacts the session (Kiro's `/compact`). Kiro's built-in commands
+// are not in `available_commands_update` (that lists its skills), and a "/compact" prompt goes to
+// the model as text; this method is listed in `agentCapabilities._meta.kiro.extensionMethods`.
+const KIRO_COMPACT = "_kiro/session/compact"
+/** The command added to Kiro's list for it. */
+const KIRO_COMPACT_COMMAND: Command = {
+  name: "compact",
+  description: "Summarize the conversation to free up the context window",
+  hint: null,
+}
+
 // Kiro extension request: runs a slash command. Used for `/effort <level>`.
 const KIRO_EXECUTE_COMMAND = "_kiro.dev/commands/execute"
 interface KiroCommandResult {
@@ -329,6 +340,8 @@ export class AgentSession {
   canLoad = false
   /** The agent takes images in prompts. */
   canImage = false
+  /** "/compact" is run with Kiro's compact method instead of being sent as a prompt. */
+  canCompact = false
 
   private constructor(
     readonly connector: Connector,
@@ -407,6 +420,8 @@ export class AgentSession {
     let rootId = openId
     /** Kiro's context use and credits come one at a time; the latest of both is reported. */
     const kiroUsage: Usage = { percent: 0, used: null, size: null, cost: null }
+    /** Kiro can compact the session (KIRO_COMPACT); known once `initialize` answered. */
+    let kiroCompact = false
 
     const app = acp
       .client({ name: CLIENT_INFO.name })
@@ -496,14 +511,13 @@ export class AgentSession {
           const percent = update.size > 0 ? (update.used / update.size) * 100 : 0
           onEvent({ type: "usage", percent, used: update.used, size: update.size, cost })
         } else if (update.sessionUpdate === "available_commands_update") {
-          onEvent({
-            type: "commands",
-            commands: update.availableCommands.map((c) => ({
-              name: c.name,
-              description: c.description,
-              hint: c.input && "hint" in c.input ? String(c.input.hint) : null,
-            })),
-          })
+          const commands: Command[] = update.availableCommands.map((c) => ({
+            name: c.name,
+            description: c.description,
+            hint: c.input && "hint" in c.input ? String(c.input.hint) : null,
+          }))
+          if (kiroCompact && !commands.some((c) => c.name === "compact")) commands.push(KIRO_COMPACT_COMMAND)
+          onEvent({ type: "commands", commands })
         } else if (update.sessionUpdate === "session_info_update") {
           if (update.title) onEvent({ type: "title", title: update.title })
           // Kiro has no usage_update: it puts the same into the session's info.
@@ -641,6 +655,10 @@ export class AgentSession {
       if (openId !== undefined && !init.agentCapabilities?.loadSession) {
         throw new UserError(`${connector.name} cannot open saved sessions`)
       }
+      const extensions = (
+        init.agentCapabilities?._meta as { kiro?: { extensionMethods?: unknown } } | null | undefined
+      )?.kiro?.extensionMethods
+      kiroCompact = Array.isArray(extensions) && extensions.includes(KIRO_COMPACT)
       const response =
         openId === undefined
           ? await Promise.race([
@@ -664,6 +682,7 @@ export class AgentSession {
       rootId = response.sessionId
       session.canLoad = Boolean(init.agentCapabilities?.loadSession)
       session.canImage = Boolean(init.agentCapabilities?.promptCapabilities?.image)
+      session.canCompact = kiroCompact
       if (response.modes) {
         session.legacy.agents = response.modes.availableModes.map((m) =>
           choice(m.id, m.name, m.description)
@@ -829,6 +848,14 @@ export class AgentSession {
       this.legacy.currentEffortId = value
       await this.whenEffortsKnown()
     }
+  }
+
+  /** Kiro's `/compact`: the agent goes on from a summary of the conversation. */
+  async compact() {
+    const result = await this.connection.agent.request<{ success?: boolean }>(KIRO_COMPACT, {
+      sessionId: this.sessionId,
+    })
+    if (!result?.success) throw new UserError(`${this.connector.name} could not compact the conversation`)
   }
 
   /** Sends one prompt; resolves when the agent ends its turn. */
