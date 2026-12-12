@@ -40,6 +40,9 @@ export const DEFAULT_CONNECTORS: Connector[] = [
       // adapter sends a summary of it (agent_thought_chunk), shown folded above the reply.
       // A value of the user's own environment wins.
       CLAUDE_CODE_THINKING_DISPLAY: process.env.CLAUDE_CODE_THINKING_DISPLAY ?? "summarized",
+      // Recent models also get no task-list tool in these sessions unless asked; the list is
+      // what the UI shows as the plan.
+      CLAUDE_CODE_ENABLE_TODO_TOOLS: process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS ?? "1",
     },
   },
 ]
