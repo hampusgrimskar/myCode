@@ -24,6 +24,7 @@ import {
   useAgent,
   type ChangedFile,
 } from "@/lib/agent"
+import { allowNotifications, useNotifications } from "@/lib/notifications"
 import { commitMessagePrompt, extractCommitMessage } from "@/lib/commit-message"
 import { cn } from "@/lib/utils"
 
@@ -43,6 +44,7 @@ export function App() {
   const agent = useAgent()
   const { status, cwd, setCwd, entries, running, session, pending } = agent
   const connected = status === "connected"
+  useNotifications(agent.sessions, agent.openSession)
   const subagentList = Object.values(agent.subagents)
   // A subagent's question holds up the reply too.
   const waitingForAnswer = isWaitingForAnswer(entries) || subagentList.some(subagentWaiting)
@@ -359,7 +361,10 @@ export function App() {
                 running={running}
                 stopping={agent.stopping}
                 onStop={agent.stop}
-                onSubmit={agent.send}
+                onSubmit={(text, images) => {
+                  allowNotifications()
+                  return agent.send(text, images)
+                }}
               />
             </div>
           </div>
