@@ -71,6 +71,9 @@ import type { SessionStore } from "./session-store.js"
  *                                              handled at once, not after the running prompt
  *   { type: "cancel" }                         stop the running prompt (handled at once); it
  *                                              ends with turn_end { stopReason: "cancelled" }
+ *   { type: "cancel_subagent", id }            stop one subagent of the session on screen (handled
+ *                                              at once; only when its "subagent" has canCancel);
+ *                                              the reply goes on
  * Server → UI:
  *   { type: "hello", connectors: [{ id, name }], cwd }
  *   { type: "session", connectorId, sessionId,
@@ -143,8 +146,19 @@ import type { SessionStore } from "./session-store.js"
  *                                              some models send it; also in a replay)
  *   { type: "tool_call", id, title, kind, status, command, output, exitCode, diffs, truncated }
  *                                              a tool call started or changed (whole state)
+ *   { type: "subagent", id, parent, title, description, state, stopReason, error, canCancel,
+ *     task, result }                           a subagent (helper agent the agent started) was
+ *                                              announced or changed (whole state): parent = the
+ *                                              subagent that started it, or null; description =
+ *                                              its agent type (Claude Code); state = "running" |
+ *                                              "idle" (+ stopReason, error) | "requires_action" |
+ *                                              "unknown" | null; task / result = the latest message
+ *                                              to / from it. Its own work comes as agent_text,
+ *                                              agent_thought, user_text, tool_call and
+ *                                              permission_request messages with `subagent: id`;
+ *                                              without it they are the session's own agent's
  *   { type: "permission_request", id, toolCallId, title, kind, command, proposal,
- *     options: [{ id, name, kind }] }
+ *     options: [{ id, name, kind }], subagent }
  *                                              proposal (file edits): the change as a diff against
  *                                              the file now { path, displayPath, isNew, text,
  *                                              partial, added, removed, note, error }, or null
@@ -179,6 +193,7 @@ export type ClientMessage =
   | { type: "commit"; files: string[]; message: string }
   | { type: "permission_response"; id: string; optionId: string | null }
   | { type: "cancel" }
+  | { type: "cancel_subagent"; id: string }
 
 export interface AgentSocketOptions {
   connectors: Connector[]
@@ -271,6 +286,7 @@ const LOGGED = new Set([
   "agent_text",
   "agent_thought",
   "tool_call",
+  "subagent",
   "permission_request",
   "permission_closed",
   "turn_end",
@@ -564,8 +580,10 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           if (quiet && !started && event.type !== "config_changed") return
           if (event.type === "config_changed") {
             if (started && slot === view) sendSession(started)
+          } else if (event.type === "subagent") {
+            emit(slot, { type: "subagent", ...event.info })
           } else if (event.type === "tool_call") {
-            emit(slot, { type: "tool_call", ...event.call })
+            emit(slot, { type: "tool_call", ...event.call, ...(event.subagent ? { subagent: event.subagent } : {}) })
             // A finished tool call may have changed files.
             const done = event.call.status === "completed" || event.call.status === "failed"
             if (done && slot === view) scheduleChanges()
@@ -945,6 +963,12 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
     if (message?.type === "cancel") {
       void cancel()
+      return
+    }
+    if (message?.type === "cancel_subagent") {
+      if (typeof message.id !== "string") {
+        send({ type: "error", message: "Expected { type: 'cancel_subagent', id }" })
+      } else void view?.session?.cancelSubagent(message.id).catch(() => {})
       return
     }
     if (message?.type === "permission_response") {

@@ -2,27 +2,26 @@ import { useEffect, useRef, useState } from "react"
 import { FileDiffIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
+import { ChatEntry, type SubagentLinks } from "@/components/chat-entry"
 import { BranchPicker } from "@/components/branch-picker"
 import { SyncButtons, SyncNote } from "@/components/sync-buttons"
 import { ChangesPanel } from "@/components/changes-panel"
 import { DirectoryPicker } from "@/components/directory-picker"
 import { Logo } from "@/components/logo"
-import { Markdown } from "@/components/markdown"
-import { PermissionCard } from "@/components/permission-card"
 import { PromptInput } from "@/components/prompt-input"
 import { ResizeHandle } from "@/components/resize-handle"
 import { RightBar, type RightPanel } from "@/components/right-bar"
 import { SessionSidebar } from "@/components/session-sidebar"
+import { SubagentPanel } from "@/components/subagent-panel"
 import { TerminalPanel } from "@/components/terminal-panel"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
-import { ThoughtEntry } from "@/components/thought-entry"
-import { ToolCallEntry } from "@/components/tool-call-entry"
 import { Button } from "@/components/ui/button"
 import {
+  isSubagentActive,
   isWaitingForAnswer,
+  subagentWaiting,
   useAgent,
   type ChangedFile,
-  type ChatEntry,
 } from "@/lib/agent"
 import { commitMessagePrompt, extractCommitMessage } from "@/lib/commit-message"
 import { cn } from "@/lib/utils"
@@ -39,61 +38,13 @@ const PANEL_RIGHT_EDGE = 80
 /** The sessions panel (240 px) and the gap after it. */
 const SESSIONS_SPACE = 288
 
-interface EntryProps {
-  entry: ChatEntry
-  /** The newest entry of a running reply (a thought is then still going on). */
-  active: boolean
-  onAnswerPermission: (id: string, optionId: string | null) => void
-}
-
-function Entry({ entry, active, onAnswerPermission }: EntryProps) {
-  switch (entry.role) {
-    case "user":
-      return (
-        <div className="self-end max-w-[80%] rounded-lg bg-muted px-3 py-2">
-          {entry.target && <div className="text-xs text-muted-foreground">To {entry.target}</div>}
-          <div className="whitespace-pre-wrap">{entry.text}</div>
-        </div>
-      )
-    case "agent":
-      return <Markdown text={entry.text} />
-    case "thought":
-      return (
-        <ThoughtEntry text={entry.text} started={entry.started} updated={entry.updated} active={active} />
-      )
-    case "permission":
-      return (
-        <PermissionCard
-          request={entry.request}
-          answer={entry.answer}
-          onAnswer={(optionId) => onAnswerPermission(entry.request.id, optionId)}
-        />
-      )
-    case "tool":
-      return (
-        <ToolCallEntry call={entry.call} permission={entry.permission} onAnswer={onAnswerPermission} />
-      )
-    case "notice":
-    case "error":
-      return (
-        <div
-          role={entry.role === "error" ? "alert" : "status"}
-          className={cn(
-            "text-xs",
-            entry.role === "error" ? "text-destructive" : "text-muted-foreground"
-          )}
-        >
-          {entry.text}
-        </div>
-      )
-  }
-}
-
 export function App() {
   const agent = useAgent()
   const { status, cwd, setCwd, entries, running, session, pending } = agent
   const connected = status === "connected"
-  const waitingForAnswer = isWaitingForAnswer(entries)
+  const subagentList = Object.values(agent.subagents)
+  // A subagent's question holds up the reply too.
+  const waitingForAnswer = isWaitingForAnswer(entries) || subagentList.some(subagentWaiting)
   // A new, empty conversation: its agent and folder are chosen in the middle of the page.
   const isNew = connected && entries.length === 0 && !running && !agent.opening
   // While an agent starts (pending) the folder, the sessions and git stay usable: the server
@@ -117,15 +68,36 @@ export function App() {
   const wideWindow = window.matchMedia("(min-width: 1280px)").matches
   const autoPanel: RightPanel | null = agent.changes && agent.changesSeen && wideWindow ? "git" : null
   const requestedPanel = userPanel !== undefined ? userPanel : autoPanel
-  // The git panel needs a repository.
-  const activePanel = requestedPanel === "git" && !agent.changes ? null : requestedPanel
+  // The subagent shown in the subagent panel: the one opened last, else the newest.
+  const [subagentChoice, setSubagentChoice] = useState<{ conversation: number; id: string } | null>(null)
+  const chosenSubagent =
+    subagentChoice?.conversation === agent.conversation ? agent.subagents[subagentChoice.id] : undefined
+  const shownSubagent = chosenSubagent ?? subagentList.at(-1)
+  // The git panel needs a repository, the subagent panel a subagent.
+  const activePanel =
+    (requestedPanel === "git" && !agent.changes) || (requestedPanel === "subagent" && !shownSubagent)
+      ? null
+      : requestedPanel
   const panelOpen = activePanel !== null
+  // The panel last open stays in place while it slides out.
+  const [shownPanel, setShownPanel] = useState(activePanel)
+  if (activePanel && activePanel !== shownPanel) setShownPanel(activePanel)
   // The terminal is started when first opened and then kept (its shell runs while it is hidden).
   const [terminalUsed, setTerminalUsed] = useState(false)
   const togglePanel = (panel: RightPanel) => {
     if (activePanel !== panel && panel === "git") agent.refreshChanges()
     if (panel === "terminal") setTerminalUsed(true)
     setPanelChoice({ conversation: agent.conversation, value: activePanel === panel ? null : panel })
+  }
+  /** Shows a subagent's work in the right panel. */
+  const openSubagent = (id: string) => {
+    setSubagentChoice({ conversation: agent.conversation, id })
+    setPanelChoice({ conversation: agent.conversation, value: "subagent" })
+  }
+  const links: SubagentLinks = {
+    subagents: agent.subagents,
+    selected: activePanel === "subagent" ? (shownSubagent?.id ?? null) : null,
+    onOpen: openSubagent,
   }
   // The width of the Changes panel: wide enough to read code (about 45% of the window the first
   // time), then what the user dragged it to.
@@ -168,7 +140,9 @@ export function App() {
   // A running tool shows its own spinner, so no "Thinking…" below it.
   const last = entries.at(-1)
   const toolRunning =
-    last?.role === "tool" && (last.call.status === "pending" || last.call.status === "in_progress")
+    (last?.role === "tool" && (last.call.status === "pending" || last.call.status === "in_progress")) ||
+    // A working subagent's card shows what it does.
+    (last?.role === "subagent" && agent.subagents[last.id] && isSubagentActive(agent.subagents[last.id]))
 
   // Follow new messages while the user is at the bottom; leave them alone if they scrolled up.
   const conversationRef = useRef<HTMLElement>(null)
@@ -176,7 +150,7 @@ export function App() {
   useEffect(() => {
     const el = conversationRef.current
     if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
-  }, [entries, running])
+  }, [entries, agent.subagents, running])
 
   return (
     <div className="relative isolate flex h-svh flex-col gap-4 py-6 pr-20 pl-6 text-sm">
@@ -199,6 +173,8 @@ export function App() {
         active={activePanel}
         hasGit={Boolean(agent.changes)}
         changed={agent.changes?.files.length ?? 0}
+        subagents={subagentList.length}
+        subagentsWorking={subagentList.filter(isSubagentActive).length}
         onToggle={togglePanel}
       />
       {/* The header spans the window; the conversation stays a readable column. */}
@@ -299,11 +275,12 @@ export function App() {
             )}
             <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3">
               {entries.map((entry, index) => (
-                <Entry
+                <ChatEntry
                   key={index}
                   entry={entry}
                   active={running && index === entries.length - 1}
                   onAnswerPermission={agent.answerPermission}
+                  links={links}
                 />
               ))}
               {/* No "Thinking…" while the agent waits for an answer, thinks visibly or is already writing. */}
@@ -423,7 +400,7 @@ export function App() {
               !panelOpen && "translate-x-full"
             )}
           >
-            <div className={cn("h-full", activePanel === "terminal" && "hidden")}>
+            <div className={cn("h-full", (shownPanel === "terminal" || shownPanel === "subagent") && "hidden")}>
             {agent.changes && (
               <ChangesPanel
                 // A new form after each commit: its message and ticks are used up.
@@ -465,6 +442,15 @@ export function App() {
               />
             )}
             </div>
+            {shownPanel === "subagent" && shownSubagent && (
+              <SubagentPanel
+                subagent={shownSubagent}
+                links={links}
+                onAnswerPermission={agent.answerPermission}
+                onStop={agent.stopSubagent}
+                onClose={() => togglePanel("subagent")}
+              />
+            )}
             {terminalUsed && (
               <div className={cn("h-full", activePanel !== "terminal" && "hidden")}>
                 <TerminalPanel

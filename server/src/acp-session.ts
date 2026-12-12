@@ -81,6 +81,35 @@ export interface PermissionRequest {
   /** For a file edit: the change it would make, as a diff against the file as it is now. */
   proposal: Proposal | null
   options: Array<{ id: string; name: string; kind: string }>
+  /** The subagent that asks (see SubagentInfo), or null for the session's own agent. */
+  subagent: string | null
+}
+
+/**
+ * A helper agent that the session's agent started (ACP subagents: a child session announced with
+ * `subagent_update`). Its own work comes as events tagged with its id. The whole current state.
+ */
+export interface SubagentInfo {
+  /** Its ACP session id. */
+  id: string
+  /** The subagent that started it, for a nested one; null when the session's agent did. */
+  parent: string | null
+  /** The parent's title for it, e.g. its task in a few words. */
+  title: string | null
+  /** The parent's description of it; Claude Code sends the agent type, e.g. "Explore". */
+  description: string | null
+  /** ACP work state: "running", "idle", "requires_action", "unknown"; null until reported. */
+  state: string | null
+  /** Why it stopped, when idle: "end_turn", "cancelled", "error", ... */
+  stopReason: string | null
+  /** The failure, when it stopped with an error. */
+  error: string | null
+  /** The user may stop it on its own (`session/cancel` on the child). */
+  canCancel: boolean
+  /** The latest message its parent sent it (its task). */
+  task: string | null
+  /** The latest message it sent its parent (its result). */
+  result: string | null
 }
 
 /**
@@ -89,16 +118,22 @@ export interface PermissionRequest {
  */
 export type AskPermission = (request: PermissionRequest, signal: AbortSignal) => Promise<string | null>
 
+/**
+ * `subagent`: set when the event belongs to a subagent's own work (its id, see SubagentInfo);
+ * absent for the session's own agent.
+ */
 export type AgentEvent =
-  | { type: "agent_text"; text: string }
+  | { type: "agent_text"; text: string; subagent?: string }
   /** The model's reasoning before or between its replies (only some models send it). */
-  | { type: "agent_thought"; text: string }
+  | { type: "agent_thought"; text: string; subagent?: string }
   /** A user message; only sent while an opened session replays its history. */
-  | { type: "user_text"; text: string }
+  | { type: "user_text"; text: string; subagent?: string }
   /** The agent named or renamed the session. */
   | { type: "title"; title: string }
   /** A tool call started or changed; the whole current state. */
-  | { type: "tool_call"; call: ToolCallInfo }
+  | { type: "tool_call"; call: ToolCallInfo; subagent?: string }
+  /** A subagent was started or changed; the whole current state. */
+  | { type: "subagent"; info: SubagentInfo }
   /** The agent changed the selection itself (e.g. a new agent brings its own model). */
   | { type: "config_changed"; config: SessionConfig }
 
@@ -110,6 +145,15 @@ const CLIENT_INFO = { name: "my-code", version: "0.0.1" }
  * session/new, and replayed with the history of an opened session.
  */
 const KIRO_INTERNAL_TOOLS = new Set(["fetch_cloud_config"])
+
+/**
+ * Claude Code's answer to the launch of a subagent that runs in the background ("Async agent
+ * launched successfully. … agentId: …"): meant for the model, not a result. claude-agent-acp
+ * (0.117) holds it back only when the launch asked for the background (`run_in_background`), but
+ * Claude Code also moves subagents there on its own; it then arrives as the subagent's message to
+ * its parent. The real result follows when the subagent hands back.
+ */
+const BACKGROUND_LAUNCH_ACK = /^\s*Async agent launched successfully\b/
 
 /** Pause before the next prompt after a cancel (see prompt()). */
 const CANCEL_SETTLE_MS = 500
@@ -151,6 +195,26 @@ const KIRO_EXECUTE_COMMAND = "_kiro.dev/commands/execute"
 interface KiroCommandResult {
   success: boolean
   message?: string
+}
+
+/** The text of content blocks (other blocks are left out). */
+function blocksText(blocks: acp.ContentBlock[] | null | undefined) {
+  return (blocks ?? []).map((block) => (block.type === "text" ? block.text : "")).join("")
+}
+
+/** Applies a `subagent_update` (a patch: omitted fields keep their value, null clears them). */
+function applySubagentUpdate(info: SubagentInfo, update: acp.SubagentUpdate) {
+  if (update.title !== undefined) info.title = update.title ?? null
+  if (update.description !== undefined) info.description = update.description ?? null
+  if (update.capabilities !== undefined) info.canCancel = Boolean(update.capabilities?.cancel)
+  if (update.state !== undefined) {
+    const state = update.state
+    info.state = state?.state ?? null
+    const stop = state?.state === "idle" ? (state as { stopReason?: unknown }).stopReason : null
+    info.stopReason = typeof stop === "string" ? stop : null
+    const error = stop === "error" ? (state as { error?: { message?: unknown } | null }).error : null
+    info.error = typeof error?.message === "string" ? error.message : null
+  }
 }
 
 const choice = (id: string, name: string, description?: string | null): Choice =>
@@ -223,7 +287,9 @@ export class AgentSession {
     /** The folder the agent runs in. */
     readonly cwd: string,
     private readonly connection: acp.ClientConnection,
-    private readonly kill: () => void
+    private readonly kill: () => void,
+    /** The subagents its agent started, by id. */
+    private readonly subagents: Map<string, SubagentInfo>
   ) {}
 
   /** The ACP session id. */
@@ -285,17 +351,88 @@ export class AgentSession {
     const toolCalls = new Map<string, acp.ToolCallUpdate>()
     /** Ids of Kiro's own housekeeping tool calls (KIRO_INTERNAL_TOOLS), not shown. */
     const hiddenToolCalls = new Set<string>()
+    /** The subagents (child sessions) the agent announced, by id. */
+    const subagents = new Map<string, SubagentInfo>()
+    /** Messages between sessions (see session_message below), by session and message id. */
+    const messages = new Map<string, { sender: string | null; recipient: string | null; text: string }>()
+    /** The session's own id; known at once for an opened one, else once session/new answered. */
+    let rootId = openId
 
     const app = acp
       .client({ name: CLIENT_INFO.name })
       .onNotification(acp.methods.client.session.update, ({ params }) => {
         const { update } = params
-        if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
-          onEvent({ type: "agent_text", text: update.content.text })
+        // Updates of a subagent come with its own session id; those of an unknown session are
+        // dropped (they would mix into the conversation or change the session's settings).
+        const child = subagents.get(params.sessionId)
+        if (!child && rootId !== undefined && params.sessionId !== rootId) return
+        const tag = child ? { subagent: child.id } : {}
+        if (update.sessionUpdate === "subagent_update") {
+          let info = subagents.get(update.sessionId)
+          if (!info) {
+            info = {
+              id: update.sessionId,
+              parent: child?.id ?? null,
+              title: null,
+              description: null,
+              state: null,
+              stopReason: null,
+              error: null,
+              canCancel: false,
+              task: null,
+              result: null,
+            }
+            subagents.set(info.id, info)
+          }
+          applySubagentUpdate(info, update)
+          onEvent({ type: "subagent", info: { ...info } })
+        } else if (
+          update.sessionUpdate === "session_message" ||
+          update.sessionUpdate === "session_message_chunk"
+        ) {
+          // Messages between a parent and its subagent (its task, its result). Sent on both
+          // sessions; the copy on the parent's session is used. A message is upserted by id
+          // (content replaced) or streamed in chunks; its sender and recipient may come later.
+          const key = `${params.sessionId} ${update.messageId}`
+          const message = messages.get(key) ?? { sender: null, recipient: null, text: "" }
+          messages.set(key, message)
+          if (update.sessionUpdate === "session_message_chunk") {
+            message.text += blocksText([update.content])
+          } else {
+            if (update.senderSessionId !== undefined) message.sender = update.senderSessionId ?? null
+            if (update.recipientSessionId !== undefined) {
+              message.recipient = update.recipientSessionId ?? null
+            }
+            if (update.content !== undefined) message.text = blocksText(update.content)
+          }
+          const own = child?.id ?? null
+          const to = message.recipient ? subagents.get(message.recipient) : undefined
+          const from = message.sender ? subagents.get(message.sender) : undefined
+          if (to && to.parent === own && message.sender === params.sessionId) {
+            to.task = message.text
+            onEvent({ type: "subagent", info: { ...to } })
+          } else if (
+            from &&
+            from.parent === own &&
+            message.recipient === params.sessionId &&
+            !BACKGROUND_LAUNCH_ACK.test(message.text)
+          ) {
+            from.result = message.text
+            onEvent({ type: "subagent", info: { ...from } })
+          }
+        } else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
+          onEvent({ type: "agent_text", text: update.content.text, ...tag })
         } else if (update.sessionUpdate === "agent_thought_chunk" && update.content.type === "text") {
-          onEvent({ type: "agent_thought", text: update.content.text })
+          onEvent({ type: "agent_thought", text: update.content.text, ...tag })
         } else if (update.sessionUpdate === "user_message_chunk" && update.content.type === "text") {
-          onEvent({ type: "user_text", text: update.content.text })
+          onEvent({ type: "user_text", text: update.content.text, ...tag })
+        } else if (child) {
+          // A subagent's own settings, title, ... are not the session's.
+          if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return
+          const { sessionUpdate: _, ...change } = update
+          const call = { ...toolCalls.get(change.toolCallId), ...change }
+          toolCalls.set(call.toolCallId, call)
+          onEvent({ type: "tool_call", call: summarizeToolCall(call), subagent: child.id })
         } else if (update.sessionUpdate === "session_info_update" && update.title) {
           onEvent({ type: "title", title: update.title })
         } else if (
@@ -384,6 +521,7 @@ export class AgentSession {
               call.kind === "execute" && typeof input?.command === "string" ? input.command : null,
             proposal,
             options: params.options.map((o) => ({ id: o.optionId, name: o.name, kind: o.kind })),
+            subagent: subagents.has(params.sessionId) ? params.sessionId : null,
           },
           signal
         )
@@ -412,7 +550,8 @@ export class AgentSession {
       const init = (await Promise.race([
         connection.agent.request(acp.methods.agent.initialize, {
           protocolVersion: acp.PROTOCOL_VERSION,
-          clientCapabilities: {},
+          // Subagents come as child sessions of their own (Claude Code), not mixed into this one.
+          clientCapabilities: { subagents: {} },
           clientInfo: CLIENT_INFO,
         }),
         exited,
@@ -438,8 +577,9 @@ export class AgentSession {
               ])),
             }
 
-      session = new AgentSession(connector, cwd, connection, kill)
+      session = new AgentSession(connector, cwd, connection, kill, subagents)
       session.sessionId = response.sessionId
+      rootId = response.sessionId
       session.canLoad = Boolean(init.agentCapabilities?.loadSession)
       if (response.modes) {
         session.legacy.agents = response.modes.availableModes.map((m) =>
@@ -594,6 +734,17 @@ export class AgentSession {
     await this.connection.agent.notify(acp.methods.agent.session.cancel, {
       sessionId: this.sessionId,
     })
+    return true
+  }
+
+  /**
+   * Stops one subagent's work (ACP `session/cancel` on its session), if the agent allows it;
+   * the session's own reply goes on. Returns false when it cannot be stopped.
+   */
+  async cancelSubagent(id: string) {
+    const info = this.subagents.get(id)
+    if (!info?.canCancel || info.state !== "running") return false
+    await this.connection.agent.notify(acp.methods.agent.session.cancel, { sessionId: id })
     return true
   }
 

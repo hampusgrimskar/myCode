@@ -109,6 +109,37 @@ export interface PermissionInfo {
   options: Array<{ id: string; name: string; kind: string }>
 }
 
+/** A helper agent the agent started (server/src/acp-session.ts SubagentInfo). */
+export interface SubagentInfo {
+  id: string
+  /** The subagent that started it, for a nested one; null when the session's agent did. */
+  parent: string | null
+  /** Its task in a few words. */
+  title: string | null
+  /** Claude Code: the agent type, e.g. "Explore". */
+  description: string | null
+  state: "running" | "idle" | "requires_action" | "unknown" | (string & {}) | null
+  /** When idle: "end_turn", "cancelled", "error", ... */
+  stopReason: string | null
+  error: string | null
+  canCancel: boolean
+  /** The latest message its parent sent it, and the latest it sent back. */
+  task: string | null
+  result: string | null
+}
+
+/** A subagent with its own conversation. */
+export interface Subagent extends SubagentInfo {
+  entries: ChatEntry[]
+  /** When it was first seen running and when it stopped (ms); null in a replay. */
+  started: number | null
+  ended: number | null
+}
+
+/** A subagent is working (running, or waiting for an answer). */
+export const isSubagentActive = (subagent: SubagentInfo) =>
+  subagent.state === "running" || subagent.state === "requires_action"
+
 /** A file that differs from the last commit (server/src/git.ts). */
 export interface ChangedFile {
   /** Relative to the repository root. */
@@ -269,11 +300,13 @@ type ServerMessage =
   | { type: "commit_files"; hash: string; files?: ChangedFile[]; truncated?: boolean; error?: string }
   | { type: "commit_diff"; hash: string; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
   | { type: "diff"; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
-  | { type: "user_text"; text: string }
-  | { type: "agent_text"; text: string }
-  | { type: "agent_thought"; text: string }
-  | ({ type: "tool_call" } & ToolCallInfo)
-  | ({ type: "permission_request" } & PermissionInfo)
+  // `subagent`: the message belongs to that subagent's own conversation.
+  | { type: "user_text"; text: string; subagent?: string }
+  | { type: "agent_text"; text: string; subagent?: string }
+  | { type: "agent_thought"; text: string; subagent?: string }
+  | ({ type: "tool_call"; subagent?: string } & ToolCallInfo)
+  | ({ type: "subagent" } & SubagentInfo)
+  | ({ type: "permission_request"; subagent?: string | null } & PermissionInfo)
   | { type: "permission_closed"; id: string }
   | { type: "turn_end"; stopReason: string }
   /** The session shown again is still replying. */
@@ -303,6 +336,8 @@ export type ChatEntry =
       call: ToolCallInfo
       permission: { request: PermissionInfo; answer: string | null } | null
     }
+  /** A subagent started here; its state and conversation are in `subagents` under this id. */
+  | { role: "subagent"; id: string }
   | { role: "notice"; text: string }
   | { role: "error"; text: string }
 
@@ -352,6 +387,66 @@ export function isWaitingForAnswer(entries: ChatEntry[]) {
   )
 }
 
+/** A subagent waits for the user (asked itself, or a permission request in its conversation). */
+export const subagentWaiting = (subagent: Subagent) =>
+  subagent.state === "requires_action" || isWaitingForAnswer(subagent.entries)
+
+// How each message changes a conversation (the session's own, or a subagent's).
+
+/** A user message chunk (replays): appended to the user entry before it. */
+function addUserText(entries: ChatEntry[], chunk: string): ChatEntry[] {
+  const last = entries.at(-1)
+  if (last?.role === "user") {
+    const text = (last.text + chunk).replace(FOLDER_NOTE, "")
+    const notice = commitMessageNotice(text)
+    return [...entries.slice(0, -1), notice ? { role: "notice", text: notice } : { ...last, text }]
+  }
+  const text = chunk.replace(FOLDER_NOTE, "")
+  const notice = commitMessageNotice(text)
+  return [...entries, notice ? { role: "notice", text: notice } : { role: "user", text, target: "" }]
+}
+
+/** A reply chunk: appended to the reply before it. */
+function addAgentText(entries: ChatEntry[], text: string): ChatEntry[] {
+  const last = entries.at(-1)
+  if (last?.role === "agent") return [...entries.slice(0, -1), { ...last, text: last.text + text }]
+  return [...entries, { role: "agent", text }]
+}
+
+/** A reasoning chunk; `now` times it (null in a replay). */
+function addThought(entries: ChatEntry[], text: string, now: number | null): ChatEntry[] {
+  const last = entries.at(-1)
+  if (last?.role === "thought") {
+    return [...entries.slice(0, -1), { ...last, text: last.text + text, updated: now }]
+  }
+  return [...entries, { role: "thought", text, started: now, updated: now }]
+}
+
+function upsertToolCall(entries: ChatEntry[], call: ToolCallInfo): ChatEntry[] {
+  const index = entries.findIndex((e) => e.role === "tool" && e.call.id === call.id)
+  if (index === -1) return [...entries, { role: "tool", call, permission: null }]
+  return entries.map((e, i) => (i === index && e.role === "tool" ? { ...e, call } : e))
+}
+
+/** Shown inside the tool call it is about; on its own if that is unknown. */
+function addPermission(entries: ChatEntry[], request: PermissionInfo): ChatEntry[] {
+  const index = entries.findIndex((e) => e.role === "tool" && e.call.id === request.toolCallId)
+  if (index === -1) return [...entries, { role: "permission", request, answer: null }]
+  return entries.map((e, i) =>
+    i === index && e.role === "tool" ? { ...e, permission: { request, answer: null } } : e
+  )
+}
+
+/** Applies `change` to the conversation of every subagent. */
+function inSubagents(
+  subagents: Record<string, Subagent>,
+  change: (entries: ChatEntry[]) => ChatEntry[]
+) {
+  return Object.fromEntries(
+    Object.entries(subagents).map(([id, subagent]) => [id, { ...subagent, entries: change(subagent.entries) }])
+  )
+}
+
 /** One WebSocket to the backend = one conversation at a time (new or opened from `sessions`). */
 export function useAgent() {
   const socketRef = useRef<WebSocket | null>(null)
@@ -383,6 +478,8 @@ export function useAgent() {
   const [gitSync, setGitSync] = useState<SyncInfo | null>(null)
   const [syncResult, setSyncResult] = useState<SyncResultInfo>({ status: "idle" })
   const [entries, setEntries] = useState<ChatEntry[]>([])
+  /** The subagents of this conversation, by id (each card in `entries` names one). */
+  const [subagents, setSubagents] = useState<Record<string, Subagent>>({})
   /** The sessions started in MyCode, of all connectors, newest first. */
   const [sessions, setSessions] = useState<SavedSession[]>([])
   const [running, setRunning] = useState(false)
@@ -445,6 +542,19 @@ export function useAgent() {
       setStatus("offline")
       setRunning(false)
       setPending(false)
+    }
+    /** The subagents of the conversation on screen that already have a card. */
+    const knownSubagents = new Set<string>()
+    /** Changes the session's conversation, or the subagent's when `subagent` is set. */
+    const change = (subagent: string | undefined, update: (entries: ChatEntry[]) => ChatEntry[]) => {
+      if (!subagent) {
+        setEntries(update)
+        return
+      }
+      setSubagents((prev) => {
+        const known = prev[subagent]
+        return known ? { ...prev, [subagent]: { ...known, entries: update(known.entries) } } : prev
+      })
     }
     socket.onmessage = (event) => {
       const message = JSON.parse(event.data) as ServerMessage
@@ -574,6 +684,8 @@ export function useAgent() {
           setPending(true)
           setOpening(message.sessionId !== null)
           setEntries([])
+          setSubagents({})
+          knownSubagents.clear()
           setConversation((n) => n + 1)
           setChangesSeen(false)
           // The session left may still be replying, in the background: that is not this one.
@@ -599,86 +711,78 @@ export function useAgent() {
           break
         case "user_text":
           // Chunks of one replayed message are appended to the same entry.
-          setEntries((prev) => {
-            const last = prev.at(-1)
-            if (last?.role === "user") {
-              const text = (last.text + message.text).replace(FOLDER_NOTE, "")
-              const notice = commitMessageNotice(text)
-              return [
-                ...prev.slice(0, -1),
-                notice ? { role: "notice", text: notice } : { ...last, text },
-              ]
-            }
-            const text = message.text.replace(FOLDER_NOTE, "")
-            const notice = commitMessageNotice(text)
-            return [
-              ...prev,
-              notice ? { role: "notice", text: notice } : { role: "user", text, target: "" },
-            ]
-          })
+          change(message.subagent, (prev) => addUserText(prev, message.text))
           break
         case "agent_text":
           // Chunks of one reply are appended to the same entry.
-          setEntries((prev) => {
-            const last = prev.at(-1)
-            if (last?.role === "agent") {
-              return [...prev.slice(0, -1), { ...last, text: last.text + message.text }]
-            }
-            return [...prev, { role: "agent", text: message.text }]
-          })
+          change(message.subagent, (prev) => addAgentText(prev, message.text))
           break
         case "agent_thought": {
           // Chunks of one stretch of reasoning are appended to the same entry. Timed only while
           // a reply runs (a replay comes all at once).
           const now = runningRef.current ? Date.now() : null
-          setEntries((prev) => {
-            const last = prev.at(-1)
-            if (last?.role === "thought") {
-              return [...prev.slice(0, -1), { ...last, text: last.text + message.text, updated: now }]
-            }
-            return [...prev, { role: "thought", text: message.text, started: now, updated: now }]
-          })
+          change(message.subagent, (prev) => addThought(prev, message.text, now))
           break
         }
         case "tool_call": {
           const { id, title, kind, status, command, path, output, exitCode, diffs, truncated } =
             message
           const call = { id, title, kind, status, command, path, output, exitCode, diffs, truncated }
-          setEntries((prev) => {
-            const index = prev.findIndex((e) => e.role === "tool" && e.call.id === call.id)
-            if (index === -1) return [...prev, { role: "tool", call, permission: null }]
-            return prev.map((e, i) => (i === index && e.role === "tool" ? { ...e, call } : e))
+          change(message.subagent, (prev) => upsertToolCall(prev, call))
+          break
+        }
+        case "subagent": {
+          const { id, parent, title, description, state, stopReason, error, canCancel, task, result } =
+            message
+          const info: SubagentInfo = { id, parent, title, description, state, stopReason, error, canCancel, task, result }
+          const now = runningRef.current ? Date.now() : null
+          const added = !knownSubagents.has(info.id)
+          knownSubagents.add(info.id)
+          const card: ChatEntry = { role: "subagent", id: info.id }
+          setSubagents((prev) => {
+            const before = prev[info.id]
+            const ended = isSubagentActive(info)
+              ? null
+              : (before?.ended ?? (before?.started != null ? now : null))
+            const next = {
+              ...prev,
+              [info.id]: { ...info, entries: before?.entries ?? [], started: before?.started ?? now, ended },
+            }
+            // A nested one gets its card in the conversation of the subagent that started it.
+            const parent = added && info.parent ? next[info.parent] : undefined
+            if (parent) next[parent.id] = { ...parent, entries: [...parent.entries, card] }
+            return next
           })
+          // One the session's agent started gets its card in the conversation.
+          if (added && !info.parent) setEntries((prev) => [...prev, card])
           break
         }
         case "permission_request": {
           const { id, toolCallId, title, kind, command, proposal, options } = message
           const request = { id, toolCallId, title, kind, command, proposal, options }
-          setEntries((prev) => {
-            // Shown inside the tool call it is about; on its own if that is unknown.
-            const index = prev.findIndex((e) => e.role === "tool" && e.call.id === toolCallId)
-            if (index === -1) return [...prev, { role: "permission", request, answer: null }]
-            return prev.map((e, i) =>
-              i === index && e.role === "tool" ? { ...e, permission: { request, answer: null } } : e
-            )
-          })
+          change(message.subagent ?? undefined, (prev) => addPermission(prev, request))
           break
         }
         case "turn_start":
           setRunning(true)
           break
-        case "permission_answered":
-          setEntries((prev) =>
+        case "permission_answered": {
+          const answer = (prev: ChatEntry[]) =>
             setPermissionAnswer(
               prev,
               message.id,
               (request) => request.options.find((o) => o.id === message.optionId)?.name ?? message.optionId
             )
-          )
+          setEntries(answer)
+          setSubagents((prev) => inSubagents(prev, answer))
           break
-        case "permission_closed":
-          setEntries((prev) => setPermissionAnswer(prev, message.id, () => "withdrawn"))
+        }
+        case "permission_closed": {
+          const answer = (prev: ChatEntry[]) => setPermissionAnswer(prev, message.id, () => "withdrawn")
+          setEntries(answer)
+          setSubagents((prev) => inSubagents(prev, answer))
           break
+        }
         case "turn_end":
           setRunning(false)
           setStopping(false)
@@ -748,16 +852,22 @@ export function useAgent() {
     if (post({ type: "cancel" })) setStopping(true)
   }, [])
 
+  /** Stops one subagent; the reply goes on. Its "subagent" update reports the stop. */
+  const stopSubagent = useCallback((id: string) => {
+    post({ type: "cancel_subagent", id })
+  }, [])
+
   /** Sends the user's choice for a permission request (null = cancel). */
   const answerPermission = useCallback((id: string, optionId: string | null) => {
     if (!post({ type: "permission_response", id, optionId })) return
-    setEntries((prev) =>
+    const answer = (prev: ChatEntry[]) =>
       setPermissionAnswer(
         prev,
         id,
         (request) => request.options.find((o) => o.id === optionId)?.name ?? "Cancelled"
       )
-    )
+    setEntries(answer)
+    setSubagents((prev) => inSubagents(prev, answer))
   }, [])
 
   /** Starts a new conversation with the same option values. */
@@ -894,6 +1004,8 @@ export function useAgent() {
     newSession,
     openSession,
     entries,
+    subagents,
+    stopSubagent,
     running,
     stopping,
     stop,
