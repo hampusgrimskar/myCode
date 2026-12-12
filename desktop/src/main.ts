@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process"
+import os from "node:os"
 import path from "node:path"
 import { app, BrowserWindow, nativeTheme, shell } from "electron"
 import { loadOrCreateToken, startServer, type RunningServer } from "@my-code/server"
@@ -16,6 +18,43 @@ if (remoteDebuggingPort) {
 }
 
 let server: RunningServer | undefined
+
+/**
+ * The installed app keeps one port, so its page keeps one origin and with it what it stores
+ * (theme, last agent, panel widths). If the port is taken, any free one is used.
+ */
+const APP_PORT = 41730
+
+/**
+ * An app started from a launcher or the Dock gets a minimal PATH, without the folders where
+ * agents like `kiro-cli` and tools like `node` live: take the PATH of the user's login shell.
+ */
+function useShellPath() {
+  if (process.platform === "win32") return
+  try {
+    const shellPath = process.env.SHELL || (process.platform === "darwin" ? "/bin/zsh" : "/bin/bash")
+    const output = execFileSync(shellPath, ["-ilc", 'printf "__PATH__%s__PATH__" "$PATH"'], {
+      encoding: "utf8",
+      timeout: 5000,
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+    const found = /__PATH__(.*)__PATH__/.exec(output)?.[1]
+    if (found) process.env.PATH = found
+  } catch {
+    // Keep the PATH the app got.
+  }
+}
+
+async function startAppServer(token: string) {
+  const options = {
+    staticDir: path.resolve(import.meta.dirname, "../../web/dist"),
+    token,
+    // An installed app has no folder it was started in.
+    ...(app.isPackaged ? { cwd: os.homedir() } : {}),
+  }
+  if (!app.isPackaged) return startServer({ ...options, port: 0 })
+  return startServer({ ...options, port: APP_PORT }).catch(() => startServer({ ...options, port: 0 }))
+}
 
 // The black icon on light desktops, the white one on dark ones (taskbar, window, dock).
 function iconPath() {
@@ -52,18 +91,23 @@ async function createWindow(url: string) {
   await win.loadURL(url)
 }
 
+// A second start of the installed app shows the window of the first.
+if (app.isPackaged) {
+  if (!app.requestSingleInstanceLock()) app.quit()
+  app.on("second-instance", () => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (win?.isMinimized()) win.restore()
+    win?.focus()
+  })
+}
+
 app.whenReady().then(async () => {
   // The backend runs inside the Electron main process.
   // Dev: fixed port 3001, which Vite proxies /api and /ws to.
-  // Prod: random free port, also serving the built web UI.
+  // Otherwise: also serving the built web UI (see startAppServer for the port).
+  if (app.isPackaged) useShellPath()
   const token = await loadOrCreateToken()
-  server = devServerUrl
-    ? await startServer({ port: 3001, token })
-    : await startServer({
-        port: 0,
-        staticDir: path.resolve(import.meta.dirname, "../../web/dist"),
-        token,
-      })
+  server = devServerUrl ? await startServer({ port: 3001, token }) : await startAppServer(token)
 
   // The UI reads the token from the URL fragment (never sent to the server in requests).
   const url = `${devServerUrl ?? server.url}/#token=${token}`
