@@ -1,6 +1,7 @@
 // End-to-end over /ws with a fake ACP agent (test/fake-agent.mjs) as the connector.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -850,6 +851,38 @@ describe("agent socket", () => {
     assert.equal(c.messages.filter((m) => m.type === "error").length, 0)
     c.socket.close()
     await rm(folder, { recursive: true, force: true })
+  })
+
+  test("sessions can be renamed and deleted, also from the agent's history", async () => {
+    const c = await open(server)
+    const send = (message) => c.socket.send(JSON.stringify(message))
+    c.prompt("to be deleted", "v3")
+    await c.until((m) => m.type === "turn_end")
+    const { sessionId } = c.lastSession
+    const mine = (m) => m.type === "sessions" && m.sessions.find((s) => s.id === sessionId)
+    send({ type: "rename_session", connectorId: "v3", sessionId, title: "My name" })
+    await c.until((m) => mine(m)?.title === "My name")
+    // The fake agent may be rewriting the file: read it again a little later until it is whole.
+    const saved = async () => {
+      for (let i = 0; ; i++) {
+        try {
+          return JSON.parse(readFileSync(path.join(state, "sessions.json"), "utf8"))
+        } catch (error) {
+          if (i === 20) throw error
+          await new Promise((r) => setTimeout(r, 20))
+        }
+      }
+    }
+    assert.ok((await saved())[sessionId])
+    c.messages.length = 0
+    send({ type: "delete_session", connectorId: "v3", sessionId })
+    // The one on screen is replaced by a new one.
+    await c.until((m) => m.type === "conversation" && m.sessionId === null)
+    await c.until((m) => m.type === "session" && m.sessionId !== sessionId)
+    assert.ok(!mine(c.messages.findLast((m) => m.type === "sessions")))
+    for (let i = 0; i < 100 && (await saved())[sessionId]; i++) await new Promise((r) => setTimeout(r, 50))
+    assert.equal((await saved())[sessionId], undefined)
+    c.socket.close()
   })
 
   test("set_cwd moves an open V3 session to the new folder; it opens there next time", async () => {
