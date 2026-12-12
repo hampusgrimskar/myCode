@@ -164,11 +164,6 @@ export function App() {
           !sidebarOpen && "-translate-x-full"
         )}
       />
-      {/* The shade behind the bar on the right (Git, Terminal), like the one on the left. */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-14 border-l border-sidebar-border bg-sidebar"
-      />
       <RightBar
         active={activePanel}
         hasGit={Boolean(agent.changes)}

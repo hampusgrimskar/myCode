@@ -1,7 +1,6 @@
-import { BotIcon, SquareTerminalIcon } from "lucide-react"
+import { BotIcon, GitBranchIcon, SquareTerminalIcon } from "lucide-react"
 import type { ReactNode } from "react"
 
-import { GitIcon } from "@/components/git-icon"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
@@ -40,8 +39,8 @@ function BarButton({
       title={label}
       onClick={onClick}
       className={cn(
-        "relative size-12 rounded-xl hover:bg-sidebar-accent [&_svg:not([class*='size-'])]:size-7",
-        active && "bg-sidebar-accent"
+        "relative size-10 rounded-lg [&_svg:not([class*='size-'])]:size-5",
+        active && "bg-muted"
       )}
     >
       {children}
@@ -51,7 +50,7 @@ function BarButton({
 
 /**
  * The narrow bar at the right edge of the window: one button per panel that can open on the
- * right (Git, Terminal, and Subagents once the agent started one). It sits on its own shade like the sessions panel on the left.
+ * right (Git, Terminal, and Subagents once the agent started one).
  */
 export function RightBar({ active, hasGit, changed, subagents, subagentsWorking, onToggle }: RightBarProps) {
   return (
@@ -65,9 +64,9 @@ export function RightBar({ active, hasGit, changed, subagents, subagentsWorking,
           active={active === "git"}
           onClick={() => onToggle("git")}
         >
-          <GitIcon className="size-7" />
+          <GitBranchIcon />
           {changed > 0 && (
-            <span className="absolute top-0.5 right-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] leading-4 text-primary-foreground">
+            <span className="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] leading-4 text-primary-foreground">
               {changed > 99 ? "99+" : changed}
             </span>
           )}
@@ -88,7 +87,7 @@ export function RightBar({ active, hasGit, changed, subagents, subagentsWorking,
         >
           <BotIcon />
           {subagentsWorking > 0 && (
-            <span className="absolute top-0.5 right-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] leading-4 text-primary-foreground">
+            <span className="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] leading-4 text-primary-foreground">
               {subagentsWorking}
             </span>
           )}
