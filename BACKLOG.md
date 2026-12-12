@@ -43,23 +43,21 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Reconnect** (user): the page does not reconnect, or say so, when the backend restarts or the
-   connection drops. Also keep in mind that the dev server's hot reload cuts off running sessions.
-2. **Slash commands** (user): a `/` menu from the agent's `available_commands_update` (ignored today).
-3. **Attachments** (user): `@file` completion and pasting a screenshot / image into the prompt.
-4. **Notifications** (user): when a reply is done or an agent needs approval while the window is not
+1. **Slash commands** (user): a `/` menu from the agent's `available_commands_update` (ignored today).
+2. **Attachments** (user): `@file` completion and pasting a screenshot / image into the prompt.
+3. **Notifications** (user): when a reply is done or an agent needs approval while the window is not
    in front.
-5. **Electron builds for Linux and macOS** (user): installable apps (e.g. electron-builder): a `.deb`
+4. **Electron builds for Linux and macOS** (user): installable apps (e.g. electron-builder): a `.deb`
    (sets up the sandbox helper at install) and/or AppImage, and a macOS `.dmg`. Each built on its own
    system or in CI (the Claude Code connector brings a per-platform binary). Agents must be found on
    PATH when started from the Dock / launcher (minimal PATH); optionally the native folder picker.
    macOS signing / notarization to be decided. Test on Ubuntu 24.04 and on the Mac.
-6. **Plans and context use** (user): the agent's task list from `session/update` `plan`, and how full
+5. **Plans and context use** (user): the agent's task list from `session/update` `plan`, and how full
    the context window is (`usage_update`).
-7. **Session cleanup** (user): rename, delete (V3 offers `session/delete`; titles come from the
+6. **Session cleanup** (user): rename, delete (V3 offers `session/delete`; titles come from the
    agent) and search sessions.
-8. **Queued messages** (user): send a follow-up while a reply runs; it goes out when the turn ends.
-9. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
+7. **Queued messages** (user): send a follow-up while a reply runs; it goes out when the turn ends.
+8. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
    History tab, new branch. Next, in this order (user asked for stash, rebase, a history graph and
    remote branches on top of the original list): (c) ~~pull / push~~ (done; the ↓ count needs fetch, step d) with ahead/behind counts
    (pull = `--ff-only`, push sets the upstream the first time, never force), (d) ~~remote branches~~ (done): fetch, remote branches in the branch list (switching creates the local tracking
@@ -71,39 +69,39 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
    are known), and `MultiEdit` of Claude Code. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-10. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
+9. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
    that outlive the turn; check Kiro on the Mac (does it send ACP subagents, or need its own
    handling); report upstream that claude-agent-acp passes the background-launch acknowledgment on
    as the subagent's message. Maybe: running subagents under their session in the sidebar.
    Separate idea (user asked, not decided): delegate work to a new session, in its own worktree.
-11. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+10. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-12. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+11. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-13. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-14. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-15. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+12. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+13. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+14. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
     500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-16. **Electron install step.** The Electron binary did not download during `npm install` on the
+15. **Electron install step.** The Electron binary did not download during `npm install` on the
     first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
     On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
     `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
     for `node_modules/electron/dist/electron`. Both need sudo.
-17. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+16. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-18. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-19. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+17. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+18. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-20. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+19. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-21. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
+20. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
     no longer exists (opening them is an error).
-22. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+21. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
-23. Later: offer agents from the ACP Registry
+22. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -154,6 +152,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: Background sessions: a replying (or waiting) session works on when another is opened, is shown again mid-reply from what it kept, and closes when its reply ends; prompts no longer block the agent queue; sidebar shows working / waiting. 119 tests; verified with the fake agent and real `kiro-cli`. PR #47.
 - 2026-12-12: Subagents (agent-started): card in the conversation, transcript in the right panel with Stop and a switcher, via ACP subagent sessions (`clientCapabilities.subagents`). 123 tests; verified with the fake agent and real Claude Code. PR #48.
 - 2026-12-12: Lighter right bar (user): Lucide icons at 20 px, no shade behind it. PR #49.
+- 2026-12-12: Reconnect: the page retries, reopens the session on screen and marks a cut-off reply. Verified with the fake agent (server restarts); not with real Claude Code. PR #51.
 
 ## Decisions
 

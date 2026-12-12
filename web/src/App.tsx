@@ -16,6 +16,7 @@ import { SubagentPanel } from "@/components/subagent-panel"
 import { TerminalPanel } from "@/components/terminal-panel"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import {
   isSubagentActive,
   isWaitingForAnswer,
@@ -240,6 +241,15 @@ export function App() {
               Open the link with <span className="font-mono">#token=</span> that the server prints
               on startup.
             </p>
+          )}
+
+          {status === "offline" && (
+            <div role="status" className={cn(!panelOpen && "pr-6")}>
+              <p className="mx-auto flex w-full max-w-3xl items-center gap-2 text-muted-foreground">
+                <Spinner className="size-3.5 motion-reduce:animate-none" aria-hidden />
+                Not connected to the backend. Reconnecting…
+              </p>
+            </div>
           )}
 
           <main
