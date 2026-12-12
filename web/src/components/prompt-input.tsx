@@ -10,7 +10,7 @@ import {
   InputGroupButton,
   InputGroupTextarea,
 } from "@/components/ui/input-group"
-import { isMainOption, type Command, type ConfigOption, type Image } from "@/lib/agent"
+import { isMainOption, type Command, type ConfigOption, type Image, type QueuedMessage } from "@/lib/agent"
 import { IMAGE_TYPES, matchFiles, MAX_IMAGE_BYTES, MAX_IMAGES, readImage, useFiles } from "@/lib/attachments"
 
 export interface Pickers {
@@ -27,12 +27,17 @@ interface PromptInputProps {
   pickers: Pickers
   /** The agent's slash commands. */
   commands: Command[]
+  /** Messages waiting for the reply to end. */
+  queue: QueuedMessage[]
+  onRemoveQueued: (id: string) => void
+  /** Queued messages that were not sent; `count` changes with each return. */
+  returned: { items: QueuedMessage[]; count: number }
   /** The folder, for "@" completion. */
   cwd: string | null
   /** The agent takes images. */
   takesImages: boolean
   disabled: boolean
-  /** A reply is running: Send becomes Stop, and typing the next prompt is still possible. */
+  /** A reply is running: there is a Stop button, and what is sent is queued. */
   running: boolean
   /** Stop was clicked and the agent has not ended the turn yet. */
   stopping: boolean
@@ -45,6 +50,9 @@ interface PromptInputProps {
 export function PromptInput({
   pickers,
   commands,
+  queue,
+  onRemoveQueued,
+  returned,
   cwd,
   takesImages,
   disabled,
@@ -80,9 +88,16 @@ export function PromptInput({
     return true
   }
 
+  // Messages given back go into the box, before what is typed there.
+  const [seenReturns, setSeenReturns] = useState(returned.count)
+  if (returned.count !== seenReturns) {
+    setSeenReturns(returned.count)
+    setText([...returned.items.map((i) => i.text), text].filter(Boolean).join("\n\n"))
+    setImages([...returned.items.flatMap((i) => i.images), ...images].slice(0, MAX_IMAGES))
+  }
+
   const canSend =
     !disabled &&
-    !running &&
     pickers.connectorName !== null &&
     (text.trim().length > 0 || images.length > 0)
 
@@ -165,6 +180,25 @@ export function PromptInput({
           onPick={pick}
         />
       )}
+      {queue.length > 0 && (
+        <ul aria-label="Queued messages" className="mb-1 flex flex-col gap-1">
+          {queue.map((item) => (
+            <li key={item.id} className="flex items-center gap-2 rounded-lg border border-dashed px-3 py-1">
+              <span className="shrink-0 text-xs text-muted-foreground">Queued</span>
+              <span className="min-w-0 flex-1 truncate">{item.text || "Image"}</span>
+              <button
+                type="button"
+                aria-label={`Remove queued message: ${item.text}`}
+                title="Remove"
+                onClick={() => onRemoveQueued(item.id)}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <XIcon className="size-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <InputGroup
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
@@ -237,7 +271,7 @@ export function PromptInput({
             onOptionChange={pickers.onOptionChange}
           />
           {/* aria-disabled, not disabled: InputGroup dims itself when any child is disabled. */}
-          {running ? (
+          {running && (
             <InputGroupButton
               type="button"
               variant="default"
@@ -252,14 +286,17 @@ export function PromptInput({
             >
               <SquareIcon className="size-2 fill-current" />
             </InputGroupButton>
-          ) : (
+          )}
+          {/* While a reply runs, only with something to queue. */}
+          {(!running || canSend) && (
             <InputGroupButton
               type="submit"
               variant="default"
               size="icon-xs"
               className="rounded-full aria-disabled:pointer-events-none aria-disabled:opacity-50"
               aria-disabled={!canSend}
-              aria-label="Send"
+              aria-label={running ? "Queue message" : "Send"}
+              title={running ? "Send when the reply is done" : "Send"}
             >
               <ArrowUpIcon />
             </InputGroupButton>

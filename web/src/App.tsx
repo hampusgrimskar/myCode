@@ -358,6 +358,9 @@ export function App() {
               )}
               <PromptInput
                 commands={agent.commands}
+                queue={agent.queue}
+                onRemoveQueued={agent.removeQueued}
+                returned={agent.returned}
                 cwd={cwd}
                 takesImages={session?.images ?? false}
                 pickers={{
