@@ -117,6 +117,18 @@ export interface Image {
   data: string
 }
 
+/** One step of the agent's plan. */
+export interface PlanStep {
+  content: string
+  status: "pending" | "in_progress" | "completed"
+}
+
+export interface Usage {
+  used: number
+  size: number
+  cost: { amount: number; currency: string } | null
+}
+
 /** A slash command of the agent. */
 export interface Command {
   name: string
@@ -304,6 +316,8 @@ type ServerMessage =
   | { type: "sessions"; sessions: SavedSession[] }
   | { type: "conversation"; sessionId: string | null }
   | { type: "commands"; commands: Command[] }
+  | { type: "plan"; entries: PlanStep[] }
+  | ({ type: "usage" } & Usage)
   | { type: "cwd"; path: string }
   | { type: "git"; branch: string | null; branches: string[]; remoteBranches?: string[]; sync?: SyncInfo | null }
   | { type: "sync_result"; action: "fetch" | "pull" | "push"; message?: string; error?: string }
@@ -511,6 +525,8 @@ export function useAgent() {
   const [syncResult, setSyncResult] = useState<SyncResultInfo>({ status: "idle" })
   const [entries, setEntries] = useState<ChatEntry[]>([])
   const [commands, setCommands] = useState<Command[]>([])
+  const [plan, setPlan] = useState<PlanStep[]>([])
+  const [usage, setUsage] = useState<Usage | null>(null)
   /** The subagents of this conversation, by id (each card in `entries` names one). */
   const [subagents, setSubagents] = useState<Record<string, Subagent>>({})
   /** The sessions started in MyCode, of all connectors, newest first. */
@@ -753,6 +769,8 @@ export function useAgent() {
           setSubagents({})
           knownSubagents.clear()
           setCommands([])
+          setPlan([])
+          setUsage(null)
           setConversation((n) => n + 1)
           setChangesSeen(false)
           // The session left may still be replying, in the background: that is not this one.
@@ -779,6 +797,12 @@ export function useAgent() {
           break
         case "commands":
           setCommands(message.commands)
+          break
+        case "plan":
+          setPlan(message.entries)
+          break
+        case "usage":
+          setUsage({ used: message.used, size: message.size, cost: message.cost })
           break
         case "user_text":
           // Chunks of one replayed message are appended to the same entry.
@@ -1124,6 +1148,8 @@ export function useAgent() {
     openSession,
     entries,
     commands,
+    plan,
+    usage,
     subagents,
     stopSubagent,
     running,

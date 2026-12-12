@@ -18,6 +18,12 @@ export interface Image {
   data: string
 }
 
+/** One step of the agent's plan (its task list). */
+export interface PlanStep {
+  content: string
+  status: "pending" | "in_progress" | "completed"
+}
+
 /** A slash command the agent offers (`available_commands_update`). */
 export interface Command {
   name: string
@@ -150,6 +156,10 @@ export type AgentEvent =
   | { type: "tool_call"; call: ToolCallInfo; subagent?: string }
   /** A subagent was started or changed; the whole current state. */
   | { type: "subagent"; info: SubagentInfo }
+  /** The agent's plan (the whole list; empty: none). */
+  | { type: "plan"; entries: PlanStep[] }
+  /** How full the context window is (tokens), and what the session cost so far if told. */
+  | { type: "usage"; used: number; size: number; cost: { amount: number; currency: string } | null }
   /** The slash commands the agent offers (the whole list). */
   | { type: "commands"; commands: Command[] }
   /** The agent changed the selection itself (e.g. a new agent brings its own model). */
@@ -456,6 +466,14 @@ export class AgentSession {
           const call = { ...toolCalls.get(change.toolCallId), ...change }
           toolCalls.set(call.toolCallId, call)
           onEvent({ type: "tool_call", call: summarizeToolCall(call), subagent: child.id })
+        } else if (update.sessionUpdate === "plan") {
+          onEvent({
+            type: "plan",
+            entries: update.entries.map(({ content, status }) => ({ content, status })),
+          })
+        } else if (update.sessionUpdate === "usage_update") {
+          const cost = update.cost ? { amount: update.cost.amount, currency: update.cost.currency } : null
+          onEvent({ type: "usage", used: update.used, size: update.size, cost })
         } else if (update.sessionUpdate === "available_commands_update") {
           onEvent({
             type: "commands",

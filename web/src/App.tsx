@@ -8,6 +8,7 @@ import { SyncButtons, SyncNote } from "@/components/sync-buttons"
 import { ChangesPanel } from "@/components/changes-panel"
 import { DirectoryPicker } from "@/components/directory-picker"
 import { Logo } from "@/components/logo"
+import { ContextUsage, PlanPanel } from "@/components/plan-panel"
 import { PromptInput } from "@/components/prompt-input"
 import { ResizeHandle } from "@/components/resize-handle"
 import { RightBar, type RightPanel } from "@/components/right-bar"
@@ -304,6 +305,12 @@ export function App() {
             )}
           >
             <div className="mx-auto w-full max-w-3xl">
+              <PlanPanel plan={agent.plan} running={running} />
+              {agent.usage && (
+                <div className="flex justify-end pb-1">
+                  <ContextUsage usage={agent.usage} />
+                </div>
+              )}
               {agent.gitBranch && (
                 <div className="flex min-w-0 items-center gap-1 pb-1">
                   <BranchPicker

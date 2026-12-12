@@ -335,6 +335,22 @@ const app = acp
       return { stopReason: "end_turn" }
     }
 
+    if (text === "plan") {
+      const update = (u) =>
+        client.notify(acp.methods.client.session.update, { sessionId: params.sessionId, update: u })
+      await update({
+        sessionUpdate: "plan",
+        entries: [
+          { content: "Read the code", priority: "medium", status: "completed" },
+          { content: "Change it", priority: "medium", status: "in_progress" },
+          { content: "Test it", priority: "medium", status: "pending" },
+        ],
+      })
+      await update({ sessionUpdate: "usage_update", used: 170000, size: 200000, cost: { amount: 0.5, currency: "USD" } })
+      await say("Planned.")
+      return { stopReason: "end_turn" }
+    }
+
     if (text === "env") {
       await say(`FAKE_AGENT_ENV=${process.env.FAKE_AGENT_ENV ?? "(unset)"}`)
       return { stopReason: "end_turn" }
