@@ -29,6 +29,18 @@ export function ChatEntry({ entry, active, onAnswerPermission, links }: ChatEntr
       return (
         <div className="self-end max-w-[80%] rounded-lg bg-muted px-3 py-2">
           {entry.target && <div className="text-xs text-muted-foreground">To {entry.target}</div>}
+          {entry.images && (
+            <div className="my-1 flex flex-wrap gap-2">
+              {entry.images.map((image, i) => (
+                <img
+                  key={i}
+                  src={`data:${image.mimeType};base64,${image.data}`}
+                  alt={`Attached image ${i + 1}`}
+                  className="max-h-48 max-w-full rounded-md border"
+                />
+              ))}
+            </div>
+          )}
           <div className="whitespace-pre-wrap">{entry.text}</div>
         </div>
       )

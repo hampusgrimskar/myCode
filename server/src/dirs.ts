@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process"
 import { readdir, stat } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -31,6 +32,40 @@ export interface DirectoryListing {
   parent: string | null
   /** Names of the subfolders, sorted; hidden (dot) folders are left out. */
   dirs: string[]
+}
+
+/** The most files listed for "@" completion. */
+const MAX_FILES = 20_000
+
+/**
+ * The files of a folder, as paths relative to it, to mention in a prompt: in a repository the
+ * ones git does not ignore, else all but hidden ones and node_modules.
+ */
+export async function listFiles(input: string): Promise<string[]> {
+  const root = await resolveDirectory(input)
+  const tracked = await new Promise<string[] | null>((resolve) => {
+    execFile(
+      "git",
+      ["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+      { timeout: 10_000, maxBuffer: 32 * 1024 * 1024 },
+      (error, stdout) => resolve(error ? null : stdout.split("\0").filter(Boolean))
+    )
+  })
+  if (tracked) return tracked.slice(0, MAX_FILES)
+
+  const files: string[] = []
+  const folders = [""]
+  // Breadth first, so the limit cuts off the deepest ones.
+  for (let i = 0; i < folders.length && files.length < MAX_FILES && i < 2000; i++) {
+    const entries = await readdir(path.join(root, folders[i]), { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue
+      const relative = folders[i] ? `${folders[i]}/${entry.name}` : entry.name
+      if (entry.isDirectory()) folders.push(relative)
+      else if (entry.isFile()) files.push(relative)
+    }
+  }
+  return files.slice(0, MAX_FILES)
 }
 
 export async function listDirectories(input: string): Promise<DirectoryListing> {

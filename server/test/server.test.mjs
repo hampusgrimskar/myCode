@@ -55,6 +55,16 @@ describe("auth", () => {
   const wsUrl = (token) =>
     `${server.url.replace("http", "ws")}/ws${token ? `?token=${token}` : ""}`
 
+  test("/api/files lists a folder's files for @ completion, without ignored ones", async () => {
+    const folder = new URL("..", import.meta.url).pathname // server/
+    const response = await fetch(`${server.url}/api/files?path=${encodeURIComponent(folder)}`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    })
+    const { files } = await response.json()
+    assert.ok(files.includes("src/index.ts"), JSON.stringify(files))
+    assert.ok(!files.some((f) => f.startsWith("dist/") || f.includes("node_modules")))
+  })
+
   test("/ws without a token is rejected", async () => {
     await assert.rejects(connect(wsUrl(), "http://localhost:5173"), /401/)
   })

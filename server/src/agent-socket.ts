@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws"
-import { AgentSession, StartCancelled, UserError, type PermissionRequest } from "./acp-session.js"
+import { AgentSession, StartCancelled, UserError, type Image, type PermissionRequest } from "./acp-session.js"
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
 import { layoutGraph } from "./graph.js"
@@ -31,7 +31,9 @@ import type { SessionStore } from "./session-store.js"
  *
  * UI → server:
  *   { type: "start", connectorId }             start (or keep) a session, to learn its options
- *   { type: "prompt", connectorId, text }      starts a session first if needed
+ *   { type: "prompt", connectorId, text, images? }   starts a session first if needed; images:
+ *                                              [{ mimeType, data (base64) }] when "session" says
+ *                                              the agent takes them
  *   { type: "set_option", optionId, value }    pick a value of one of the session's options;
  *                                              answered with "session" (also after an error)
  *   { type: "set_cwd", path }                  change the working directory: the open session
@@ -142,7 +144,8 @@ import type { SessionStore } from "./session-store.js"
  *                                              taken name, ...): an answer, not an "error" message
  *   { type: "sync_result", action: "fetch"|"pull"|"push", message }   it worked (git's last line); or
  *                                              { action, error }: an answer, not an "error" message
- *   { type: "user_text", text }                user message chunk (only in a replay)
+ *   { type: "user_text", text, images? }       user message chunk (only in a replay)
+ *   { type: "user_image", image }              an image of one (only in a replay)
  *   { type: "agent_text", text }               streamed reply chunk
  *   { type: "agent_thought", text }            streamed chunk of the model's reasoning (only
  *                                              some models send it; also in a replay)
@@ -174,7 +177,7 @@ import type { SessionStore } from "./session-store.js"
  */
 export type ClientMessage =
   | { type: "start"; connectorId: string }
-  | { type: "prompt"; connectorId: string; text: string }
+  | { type: "prompt"; connectorId: string; text: string; images?: Image[] }
   | { type: "set_option"; optionId: string; value: string }
   | { type: "set_cwd"; path: string }
   | { type: "new_session"; connectorId: string }
@@ -284,9 +287,27 @@ interface Slot {
   state: Map<string, Record<string, unknown>>
 }
 
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
+const MAX_IMAGES = 8
+/** Base64 length of an image of about 5 MB, the most agents take. */
+const MAX_IMAGE_CHARS = 7_000_000
+
+function readImages(value: unknown): Image[] {
+  if (value === undefined) return []
+  const ok =
+    Array.isArray(value) &&
+    value.length <= MAX_IMAGES &&
+    value.every(
+      (i) => IMAGE_TYPES.has(i?.mimeType) && typeof i.data === "string" && i.data.length <= MAX_IMAGE_CHARS
+    )
+  if (!ok) throw new UserError(`Attach at most ${MAX_IMAGES} PNG, JPEG, GIF or WebP images of 5 MB each`)
+  return (value as Image[]).map(({ mimeType, data }) => ({ mimeType, data }))
+}
+
 /** The messages of a session that make up its conversation (kept to show it again). */
 const LOGGED = new Set([
   "user_text",
+  "user_image",
   "agent_text",
   "agent_thought",
   "tool_call",
@@ -439,7 +460,13 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   }
 
   const sendSession = (active: AgentSession) =>
-    send({ type: "session", connectorId: active.connector.id, sessionId: active.id, ...active.config })
+    send({
+      type: "session",
+      connectorId: active.connector.id,
+      sessionId: active.id,
+      images: active.canImage,
+      ...active.config,
+    })
 
   /** Sends the sessions started in MyCode, of all connectors (the sidebar). */
   async function sendSessions() {
@@ -664,8 +691,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       if (next === current) sendSession(next)
     },
 
-    async prompt({ connectorId, text }) {
-      if (typeof text !== "string" || !text.trim()) {
+    async prompt({ connectorId, text, images: attached }) {
+      const images = readImages(attached)
+      if (typeof text !== "string" || (!text.trim() && images.length === 0)) {
         throw new UserError("Expected { type: 'prompt', connectorId, text }")
       }
       const active = await ensureSession(connectorId)
@@ -677,7 +705,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         sessionId: active.id,
         cwd: active.cwd,
         createdIn: active.cwd,
-        title: promptTitle(text),
+        title: promptTitle(text) || "Image",
         updatedAt: new Date().toISOString(),
       })
       if (added) await sendSessions()
@@ -686,7 +714,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       const commits = pendingCommits?.session === active ? pendingCommits.commits : []
       pendingCommits = null
       // The UI shows what it sent itself; kept to show it again later.
-      slot.log.push({ type: "user_text", text })
+      slot.log.push({ type: "user_text", text, ...(images.length ? { images } : {}) })
       slot.busy = true
       updatePolling()
       void sendSessions()
@@ -694,7 +722,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       void (async () => {
         try {
           const stopReason = await active.prompt(
-            (note ? folderNote(note) : "") + (commits.length > 0 ? commitNote(commits) : "") + text
+            (note ? folderNote(note) : "") + (commits.length > 0 ? commitNote(commits) : "") + text,
+            images
           )
           if (slot.folderNote === note) slot.folderNote = null
           emit(slot, { type: "turn_end", stopReason })

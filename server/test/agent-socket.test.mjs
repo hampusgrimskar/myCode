@@ -383,6 +383,7 @@ describe("agent socket", () => {
       type: "session",
       connectorId: "fake",
       sessionId: "s1",
+      images: true,
       options: [
         {
           id: "mode",
@@ -656,6 +657,18 @@ describe("agent socket", () => {
       { name: "review", description: "Review the changes", hint: "what" },
       { name: "compact", description: "Shorten the conversation", hint: null },
     ])
+    c.socket.close()
+  })
+
+  test("attached images go to the agent; other files are refused", async () => {
+    const c = await open(server)
+    const prompt = (images) =>
+      c.socket.send(JSON.stringify({ type: "prompt", connectorId: "fake", text: "look", images }))
+    prompt([{ mimeType: "image/png", data: "aGk=" }])
+    await c.until((m) => m.type === "turn_end")
+    assert.equal(textOf(c.messages), "saw image/png aGk=")
+    prompt([{ mimeType: "text/html", data: "aGk=" }])
+    await c.until((m) => m.type === "error" && /Attach at most/.test(m.message))
     c.socket.close()
   })
 
