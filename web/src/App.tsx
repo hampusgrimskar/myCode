@@ -346,6 +346,7 @@ export function App() {
                 </div>
               )}
               <PromptInput
+                commands={agent.commands}
                 pickers={{
                   connectorName: agent.connector?.name ?? null,
                   options: session?.options ?? null,
