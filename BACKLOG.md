@@ -33,15 +33,16 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 131 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 134 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
 ### Daily-use features, a stack of branches (user: "implement all these 7 things")
 Order, each on the one before: `feat/slash-commands`, `feat/attachments`, `feat/notifications`,
-`feat/plans-context`, `feat/session-cleanup`, `feat/queued-messages`, `feat/electron-builds`.
+`feat/plans-context`, `feat/session-cleanup`, `feat/queued-messages`, `feat/ui-polish`,
+`feat/electron-builds`.
 Committed locally only; push / PRs / merge after the user has tested.
-- Done so far: all seven are implemented and committed, one per branch. 131 tests, lint, typecheck
+- Done so far: all seven are implemented and committed, one per branch. 134 tests, lint, typecheck
   and build pass on the top branch. New: `/` menu; image paste/drop and `@file` completion;
   notifications; plan panel and context %; session search / rename / delete; queued messages;
   `npm run package` (AppImage + .deb) and `.github/workflows/desktop.yml` (also the macOS .dmg).
@@ -53,8 +54,28 @@ Committed locally only; push / PRs / merge after the user has tested.
   notifications (done, approval with Autopilot set to Supervised), queue, Stop, rename, search,
   delete. No plan panel: Kiro sends no `plan`, and its `update_session_information` tool has no
   task list (also none seen in its Plan mode).
+- Kiro's `/compact` (user found it missing): Kiro's command list has only its skills and a
+  "/compact" prompt goes to the model; MyCode adds compact when Kiro lists
+  `_kiro/session/compact` (in `agentCapabilities._meta.kiro.extensionMethods`) and calls it.
+  Verified with real Kiro (menu, compact, still remembers after). Other Kiro built-ins
+  (`/context`, `/recap`, ...) are not offered yet.
+- Context use (user): "x%" left of the model picker; the settings dialog shows the details
+  (tokens + bar, model and cost for Claude Code, breakdown and credits for Kiro, Compact). The
+  last usage is stored with the session (`sessions.json`) and sent on reopen, as agents report
+  it only during a reply. Verified with real Claude Code (reopened: 2%, model, cost) and Kiro.
+- Plan limits (user, Claude only): the adapter's unstable `quota/status` / `quota/status_update`
+  (5-hour and weekly limits, reset times) in the settings dialog, a warning in the branch row from 80%,
+  and a clear message with the reset time when a limit refuses a prompt (session kept).
+  Verified with the real account (85% / 21%, no prompt sent). Kiro V3 has no such method; V2's
+  `/usage` (via `_kiro.dev/commands/execute`) has plan credits, left out (user's choice).
 - Not verified: installing the .deb, running the AppImage, anything on macOS, the CI workflow (needs
   a push), desktop notifications as the OS shows them.
+- UI review (user asked; `feat/ui-polish`): plan as a popover in the branch row, context % there
+  with Compact at 80%+, session breadcrumb in the header (agent · folder / name, in line with the chat column; click
+  the name to rename; sidebar has only a red
+  delete), image button + drag outline + full-size view, one-time notification prompt + bell
+  toggle, edit a queued message, small search text, wrapping branch row. Verified in the browser
+  with the fake agent (light, 700 px).
 - Next step: the user tries it; iterate, then push, PRs and merge in branch order.
 
 ## Next up
