@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react"
-import { ArrowUpIcon, BrainIcon, SquareIcon, XIcon } from "lucide-react"
+import { ArrowUpIcon, BrainIcon, ImagePlusIcon, SquareIcon, XIcon } from "lucide-react"
 
 import { ChoiceSelect } from "@/components/choice-select"
 import { SuggestionMenu, type Suggestion } from "@/components/command-menu"
@@ -11,6 +11,7 @@ import {
   InputGroupTextarea,
 } from "@/components/ui/input-group"
 import { isMainOption, type Command, type ConfigOption, type Image, type QueuedMessage } from "@/lib/agent"
+import { cn } from "@/lib/utils"
 import { IMAGE_TYPES, matchFiles, MAX_IMAGE_BYTES, MAX_IMAGES, readImage, useFiles } from "@/lib/attachments"
 
 export interface Pickers {
@@ -65,6 +66,9 @@ export function PromptInput({
   const [images, setImages] = useState<Image[]>([])
   const [imageNote, setImageNote] = useState<string | null>(null)
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const filePicker = useRef<HTMLInputElement>(null)
+  /** Files are dragged over the box. */
+  const [dragging, setDragging] = useState(false)
   /** Where the cursor is, to complete an "@" there. */
   const [cursor, setCursor] = useState(0)
 
@@ -185,7 +189,19 @@ export function PromptInput({
           {queue.map((item) => (
             <li key={item.id} className="flex items-center gap-2 rounded-lg border border-dashed px-3 py-1">
               <span className="shrink-0 text-xs text-muted-foreground">Queued</span>
-              <span className="min-w-0 flex-1 truncate">{item.text || "Image"}</span>
+              <button
+                type="button"
+                title="Edit: takes it out of the queue and back into the box"
+                onClick={() => {
+                  onRemoveQueued(item.id)
+                  setText((prev) => [item.text, prev].filter(Boolean).join("\n\n"))
+                  setImages((prev) => [...item.images, ...prev].slice(0, MAX_IMAGES))
+                  textarea.current?.focus()
+                }}
+                className="min-w-0 flex-1 truncate text-left hover:underline"
+              >
+                {item.text || "Image"}
+              </button>
               <button
                 type="button"
                 aria-label={`Remove queued message: ${item.text}`}
@@ -200,8 +216,17 @@ export function PromptInput({
         </ul>
       )}
       <InputGroup
-        onDragOver={(event) => event.preventDefault()}
+        className={cn(dragging && "border-ring ring-3 ring-ring/50")}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return
+          event.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false)
+        }}
         onDrop={(event) => {
+          setDragging(false)
           if (attach(event.dataTransfer.files)) event.preventDefault()
         }}
       >
@@ -247,6 +272,32 @@ export function PromptInput({
         />
         {/* Wraps onto a second line when the box is too narrow for all pickers. */}
         <InputGroupAddon align="block-end" className="flex-wrap justify-end gap-2">
+          {takesImages && (
+            <>
+              <InputGroupButton
+                type="button"
+                size="icon-xs"
+                className="mr-auto"
+                aria-label="Attach images"
+                title="Attach images (or paste / drop them into the box)"
+                disabled={disabled}
+                onClick={() => filePicker.current?.click()}
+              >
+                <ImagePlusIcon />
+              </InputGroupButton>
+              <input
+                ref={filePicker}
+                type="file"
+                accept={IMAGE_TYPES.join(",")}
+                multiple
+                hidden
+                onChange={(event) => {
+                  if (event.target.files) attach(event.target.files)
+                  event.target.value = ""
+                }}
+              />
+            </>
+          )}
           {/* Model and effort here; the agent's other settings behind the cogwheel. */}
           {options?.filter(isMainOption).map((option) => (
             <ChoiceSelect

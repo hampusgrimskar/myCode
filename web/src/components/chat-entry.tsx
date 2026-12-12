@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { Markdown } from "@/components/markdown"
 import { PermissionCard } from "@/components/permission-card"
 import { SubagentCard } from "@/components/subagent-card"
@@ -5,6 +6,8 @@ import { ThoughtEntry } from "@/components/thought-entry"
 import { ToolCallEntry } from "@/components/tool-call-entry"
 import type { ChatEntry as Entry, Subagent } from "@/lib/agent"
 import { cn } from "@/lib/utils"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import type { Image } from "@/lib/agent"
 
 /** What the subagent cards of a conversation need. */
 export interface SubagentLinks {
@@ -32,12 +35,7 @@ export function ChatEntry({ entry, active, onAnswerPermission, links }: ChatEntr
           {entry.images && (
             <div className="my-1 flex flex-wrap gap-2">
               {entry.images.map((image, i) => (
-                <img
-                  key={i}
-                  src={`data:${image.mimeType};base64,${image.data}`}
-                  alt={`Attached image ${i + 1}`}
-                  className="max-h-48 max-w-full rounded-md border"
-                />
+                <ImageThumb key={i} image={image} alt={`Attached image ${i + 1}`} />
               ))}
             </div>
           )}
@@ -88,4 +86,28 @@ export function ChatEntry({ entry, active, onAnswerPermission, links }: ChatEntr
         </div>
       )
   }
+}
+
+/** An attached image; a click shows it full size. */
+function ImageThumb({ image, alt }: { image: Image; alt: string }) {
+  const [open, setOpen] = useState(false)
+  const src = `data:${image.mimeType};base64,${image.data}`
+  return (
+    <>
+      <button
+        type="button"
+        title="Show full size"
+        onClick={() => setOpen(true)}
+        className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+      >
+        <img src={src} alt={alt} className="max-h-48 max-w-full cursor-zoom-in rounded-md border" />
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="w-auto max-w-[calc(100vw-2rem)] p-2 sm:max-w-[calc(100vw-4rem)]">
+          <DialogTitle className="sr-only">{alt}</DialogTitle>
+          <img src={src} alt={alt} className="max-h-[85vh] max-w-full rounded-md object-contain" />
+        </DialogContent>
+      </Dialog>
+    </>
+  )
 }

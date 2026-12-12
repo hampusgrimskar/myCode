@@ -1,7 +1,8 @@
 import { useState } from "react"
-import { FolderIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { FolderIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
 import { AgentIcon } from "@/components/agent-icon"
+import { NotificationSwitch } from "@/components/notification-controls"
 import { ThemeSwitch } from "@/components/theme-switch"
 import { Button } from "@/components/ui/button"
 import {
@@ -13,6 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import type { NotificationSetting } from "@/lib/notifications"
 import { Spinner } from "@/components/ui/spinner"
 import type { ConnectorInfo, SavedSession } from "@/lib/agent"
 import { cn } from "@/lib/utils"
@@ -29,7 +31,7 @@ interface SessionSidebarProps {
   disabled: boolean
   onNew: () => void
   onOpen: (connectorId: string, sessionId: string) => void
-  onRename: (connectorId: string, sessionId: string, title: string) => void
+  notifications: NotificationSetting
   onDelete: (connectorId: string, sessionId: string) => void
 }
 
@@ -50,14 +52,12 @@ export function SessionSidebar({
   disabled,
   onNew,
   onOpen,
-  onRename,
+  notifications,
   onDelete,
 }: SessionSidebarProps) {
   const [search, setSearch] = useState("")
-  /** The session whose name is being edited, and the one asked to be deleted. */
-  const [renaming, setRenaming] = useState<SavedSession | null>(null)
+  /** The session asked to be deleted. */
   const [deleting, setDeleting] = useState<SavedSession | null>(null)
-  const [name, setName] = useState("")
   const query = search.trim().toLowerCase()
   const matching = sessions.filter((s) =>
     [s.title ?? "", folderName(s.cwd), connectors.find((c) => c.id === s.connectorId)?.name ?? ""]
@@ -65,14 +65,6 @@ export function SessionSidebar({
       .toLowerCase()
       .includes(query)
   )
-  const sameSession = (a: SavedSession | null, b: SavedSession) =>
-    a?.id === b.id && a.connectorId === b.connectorId
-  const saveName = () => {
-    if (renaming && name.trim() && name.trim() !== renaming.title) {
-      onRename(renaming.connectorId, renaming.id, name.trim())
-    }
-    setRenaming(null)
-  }
   const groups = new Map<string, SavedSession[]>()
   if (cwd && matching.some((s) => s.cwd === cwd)) groups.set(cwd, [])
   const sorted = [...matching].sort((a, b) =>
@@ -106,7 +98,7 @@ export function SessionSidebar({
             placeholder="Search sessions"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            className="h-7 shrink-0 md:text-xs"
+            className="h-7 shrink-0 text-xs focus-visible:ring-0 md:text-xs"
           />
         )}
         {matching.length === 0 && (
@@ -134,20 +126,6 @@ export function SessionSidebar({
                   session.connectorId === current.connectorId
                 return (
                   <li key={`${session.connectorId}/${session.id}`} className="group relative">
-                    {sameSession(renaming, session) ? (
-                      <Input
-                        autoFocus
-                        aria-label="Session name"
-                        value={name}
-                        onChange={(event) => setName(event.target.value)}
-                        onBlur={saveName}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") saveName()
-                          if (event.key === "Escape") setRenaming(null)
-                        }}
-                        className="h-8"
-                      />
-                    ) : (
                     <button
                       type="button"
                       title={`${title} (${agentName})`}
@@ -155,8 +133,9 @@ export function SessionSidebar({
                       disabled={disabled}
                       onClick={() => onOpen(session.connectorId, session.id)}
                       className={cn(
-                        "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
-                        isCurrent && "bg-sidebar-accent"
+                        "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none group-hover:bg-sidebar-accent group-focus-within:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+                        isCurrent && "bg-sidebar-accent",
+                        !disabled && "group-focus-within:pr-8 group-hover:pr-8"
                       )}
                     >
                       <AgentIcon
@@ -192,28 +171,17 @@ export function SessionSidebar({
                         </span>
                       )}
                     </button>
-                    )}
-                    {/* Over the end of the row, on hover or when reached with the keyboard. */}
-                    {!sameSession(renaming, session) && !disabled && (
-                      <span className="absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded-md bg-sidebar-accent group-focus-within:flex group-hover:flex">
-                        <Button
-                          variant="ghost"
-                          size="icon-xs"
-                          aria-label={`Rename ${title}`}
-                          title="Rename"
-                          onClick={() => {
-                            setName(session.title ?? "")
-                            setRenaming(session)
-                          }}
-                        >
-                          <PencilIcon />
-                        </Button>
+                    {/* Over the end of the row, on hover or when reached with the keyboard. The
+                        open session is renamed from its name in the header. */}
+                    {!disabled && (
+                      <span className="absolute inset-y-0 right-1 hidden items-center group-focus-within:flex group-hover:flex">
                         <Button
                           variant="ghost"
                           size="icon-xs"
                           aria-label={`Delete ${title}`}
                           title="Delete"
                           onClick={() => setDeleting(session)}
+                          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                         >
                           <Trash2Icon />
                         </Button>
@@ -226,7 +194,10 @@ export function SessionSidebar({
           </section>
         ))}
       </div>
-      <ThemeSwitch />
+      <div className="flex items-center gap-1">
+        <ThemeSwitch />
+        <NotificationSwitch setting={notifications} />
+      </div>
       <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
         <DialogContent>
           <DialogHeader>

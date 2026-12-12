@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { FileDiffIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
@@ -8,7 +8,9 @@ import { SyncButtons, SyncNote } from "@/components/sync-buttons"
 import { ChangesPanel } from "@/components/changes-panel"
 import { DirectoryPicker } from "@/components/directory-picker"
 import { Logo } from "@/components/logo"
-import { ContextUsage, PlanPanel } from "@/components/plan-panel"
+import { NotificationPrompt } from "@/components/notification-controls"
+import { ContextUsage, PlanButton } from "@/components/plan-panel"
+import { SessionTitle } from "@/components/session-title"
 import { PromptInput } from "@/components/prompt-input"
 import { ResizeHandle } from "@/components/resize-handle"
 import { RightBar, type RightPanel } from "@/components/right-bar"
@@ -25,7 +27,7 @@ import {
   useAgent,
   type ChangedFile,
 } from "@/lib/agent"
-import { allowNotifications, useNotifications } from "@/lib/notifications"
+import { useNotifications, useNotificationSetting } from "@/lib/notifications"
 import { commitMessagePrompt, extractCommitMessage } from "@/lib/commit-message"
 import { cn } from "@/lib/utils"
 
@@ -45,7 +47,13 @@ export function App() {
   const agent = useAgent()
   const { status, cwd, setCwd, entries, running, session, pending } = agent
   const connected = status === "connected"
-  useNotifications(agent.sessions, agent.openSession)
+  const notifications = useNotificationSetting()
+  useNotifications(agent.sessions, agent.openSession, notifications.enabled)
+  /** The open session, once it is saved (on its first prompt). */
+  const saved = session
+    ? agent.sessions.find((s) => s.id === session.sessionId && s.connectorId === session.connectorId)
+    : undefined
+  const canCompact = agent.commands.some((c) => c.name === "compact") && !running
   const subagentList = Object.values(agent.subagents)
   // A subagent's question holds up the reply too.
   const waitingForAnswer = isWaitingForAnswer(entries) || subagentList.some(subagentWaiting)
@@ -150,6 +158,34 @@ export function App() {
 
   // Follow new messages while the user is at the bottom; leave them alone if they scrolled up.
   const conversationRef = useRef<HTMLElement>(null)
+  const headerRef = useRef<HTMLElement>(null)
+  const logoRef = useRef<HTMLDivElement>(null)
+  const pickerRef = useRef<HTMLDivElement>(null)
+  const columnRef = useRef<HTMLDivElement>(null)
+  /**
+   * Where the session's name goes in the header: above the left edge of the conversation column,
+   * which moves with the side panels; never over the logo or the folder picker.
+   */
+  const [titleBox, setTitleBox] = useState<{ left: number; maxWidth: number } | null>(null)
+  useLayoutEffect(() => {
+    const header = headerRef.current
+    const column = columnRef.current
+    if (!header || !column) return
+    const place = () => {
+      const base = header.getBoundingClientRect().left
+      const logoEnd = (logoRef.current?.getBoundingClientRect().right ?? base) - base
+      const pickerStart = (pickerRef.current?.getBoundingClientRect().left ?? Infinity) - base
+      const left = Math.max(column.getBoundingClientRect().left - base, logoEnd + 16)
+      const maxWidth = Math.max(0, pickerStart - left - 16)
+      setTitleBox((prev) => (prev?.left === left && prev.maxWidth === maxWidth ? prev : { left, maxWidth }))
+    }
+    place()
+    // The column moves while a side panel slides (the conversation area changes size) and with
+    // the window; the picker's width changes with the folder.
+    const observer = new ResizeObserver(place)
+    for (const el of [header, conversationRef.current, pickerRef.current]) if (el) observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
   const atBottomRef = useRef(true)
   useEffect(() => {
     const el = conversationRef.current
@@ -177,8 +213,8 @@ export function App() {
         onToggle={togglePanel}
       />
       {/* The header spans the window; the conversation stays a readable column. */}
-      <header className="flex items-center justify-between gap-4">
-        <div className="flex shrink-0 items-center gap-2">
+      <header ref={headerRef} className="relative flex items-center justify-between gap-4">
+        <div ref={logoRef} className="flex shrink-0 items-center gap-2">
           <Button
             variant="ghost"
             size="icon-sm"
@@ -193,9 +229,21 @@ export function App() {
             <Logo className="h-6 w-auto" />
           </h1>
         </div>
+        {/* The session's name, in line with the conversation column below (see titleBox). */}
+        {saved && titleBox && (
+          <div className="absolute top-1/2 flex -translate-y-1/2" style={titleBox}>
+            <SessionTitle
+              key={saved.id}
+              title={saved.title || "New session"}
+              connectorId={saved.connectorId}
+              folder={saved.cwd}
+              onRename={(title) => agent.renameSession(saved.connectorId, saved.id, title)}
+            />
+          </div>
+        )}
         {/* Takes the rest of the row; a long path is cut off rather than pushing into the title.
             In a new conversation the folder is picked in the middle, with the agent. */}
-        <div className="flex min-w-0 flex-1 justify-end">{!isNew && folderPicker("ghost")}</div>
+        <div ref={pickerRef} className="flex min-w-0 justify-end">{!isNew && folderPicker("ghost")}</div>
       </header>
 
       <div className="flex min-h-0 flex-1 gap-6">
@@ -223,7 +271,7 @@ export function App() {
               disabled={!connected}
               onNew={agent.newSession}
               onOpen={agent.openSession}
-              onRename={agent.renameSession}
+              notifications={notifications}
               onDelete={agent.deleteSession}
             />
           </div>
@@ -306,25 +354,25 @@ export function App() {
               !panelOpen && "pr-6"
             )}
           >
-            <div className="mx-auto w-full max-w-3xl">
-              <PlanPanel plan={agent.plan} running={running} />
-              {agent.usage && (
-                <div className="flex justify-end pb-1">
-                  <ContextUsage usage={agent.usage} />
-                </div>
+            <div ref={columnRef} className="mx-auto w-full max-w-3xl">
+              {notifications.undecided && entries.length > 0 && (
+                <NotificationPrompt setting={notifications} />
               )}
-              {agent.gitBranch && (
-                <div className="flex min-w-0 items-center gap-1 pb-1">
-                  <BranchPicker
-                    branch={agent.gitBranch}
-                    branches={agent.gitBranches}
-                    remoteBranches={agent.gitRemoteBranches}
-                    disabled={!connected || running}
-                    onSwitch={agent.switchBranch}
-                    create={agent.branchCreate}
-                    onCreate={agent.createBranch}
-                    onCreateEdit={agent.clearBranchCreate}
-                  />
+              {(agent.gitBranch || agent.usage || agent.plan.length > 0) && (
+                // Wraps on narrow windows: the right-hand group moves to a line of its own.
+                <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 pb-1">
+                  {agent.gitBranch && (
+                    <BranchPicker
+                      branch={agent.gitBranch}
+                      branches={agent.gitBranches}
+                      remoteBranches={agent.gitRemoteBranches}
+                      disabled={!connected || running}
+                      onSwitch={agent.switchBranch}
+                      create={agent.branchCreate}
+                      onCreate={agent.createBranch}
+                      onCreateEdit={agent.clearBranchCreate}
+                    />
+                  )}
                   {agent.changes && (
                     <Button
                       variant="ghost"
@@ -340,20 +388,27 @@ export function App() {
                         : `${agent.changes.files.length}${agent.changes.truncated ? "+" : ""} changed`}
                     </Button>
                   )}
-                  {agent.gitSync && (
-                    <div className="ml-auto flex min-w-0 items-center gap-1">
-                      <SyncNote
-                        result={agent.syncResult}
-                        onClear={agent.clearSync}
-                      />
-                      <SyncButtons
-                        sync={agent.gitSync}
-                        result={agent.syncResult}
-                        disabled={!connected || running}
-                        onSync={agent.sync}
-                      />
-                    </div>
-                  )}
+                  <PlanButton plan={agent.plan} running={running} />
+                  <div className="ml-auto flex min-w-0 items-center gap-1">
+                    <ContextUsage
+                      usage={agent.usage}
+                      onCompact={canCompact ? () => agent.send("/compact") : undefined}
+                    />
+                    {agent.gitSync && (
+                      <>
+                        <SyncNote
+                          result={agent.syncResult}
+                          onClear={agent.clearSync}
+                        />
+                        <SyncButtons
+                          sync={agent.gitSync}
+                          result={agent.syncResult}
+                          disabled={!connected || running}
+                          onSync={agent.sync}
+                        />
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
               <PromptInput
@@ -373,10 +428,7 @@ export function App() {
                 running={running}
                 stopping={agent.stopping}
                 onStop={agent.stop}
-                onSubmit={(text, images) => {
-                  allowNotifications()
-                  return agent.send(text, images)
-                }}
+                onSubmit={agent.send}
               />
             </div>
           </div>
