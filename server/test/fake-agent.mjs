@@ -311,6 +311,21 @@ const app = acp
       return { stopReason: "end_turn" }
     }
 
+    if (text === "commands") {
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [
+            { name: "review", description: "Review the changes", input: { hint: "what" } },
+            { name: "compact", description: "Shorten the conversation" },
+          ],
+        },
+      })
+      await say("Listed.")
+      return { stopReason: "end_turn" }
+    }
+
     if (text === "env") {
       await say(`FAKE_AGENT_ENV=${process.env.FAKE_AGENT_ENV ?? "(unset)"}`)
       return { stopReason: "end_turn" }

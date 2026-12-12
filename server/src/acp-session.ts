@@ -12,6 +12,14 @@ export interface Choice {
   description?: string
 }
 
+/** A slash command the agent offers (`available_commands_update`). */
+export interface Command {
+  name: string
+  description: string
+  /** What to type after it, if it takes input. */
+  hint: string | null
+}
+
 /** A setting of the session the user can pick a value for (shown as one picker). */
 export interface ConfigOption {
   id: string
@@ -134,6 +142,8 @@ export type AgentEvent =
   | { type: "tool_call"; call: ToolCallInfo; subagent?: string }
   /** A subagent was started or changed; the whole current state. */
   | { type: "subagent"; info: SubagentInfo }
+  /** The slash commands the agent offers (the whole list). */
+  | { type: "commands"; commands: Command[] }
   /** The agent changed the selection itself (e.g. a new agent brings its own model). */
   | { type: "config_changed"; config: SessionConfig }
 
@@ -433,6 +443,15 @@ export class AgentSession {
           const call = { ...toolCalls.get(change.toolCallId), ...change }
           toolCalls.set(call.toolCallId, call)
           onEvent({ type: "tool_call", call: summarizeToolCall(call), subagent: child.id })
+        } else if (update.sessionUpdate === "available_commands_update") {
+          onEvent({
+            type: "commands",
+            commands: update.availableCommands.map((c) => ({
+              name: c.name,
+              description: c.description,
+              hint: c.input && "hint" in c.input ? String(c.input.hint) : null,
+            })),
+          })
         } else if (update.sessionUpdate === "session_info_update" && update.title) {
           onEvent({ type: "title", title: update.title })
         } else if (

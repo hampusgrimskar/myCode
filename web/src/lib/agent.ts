@@ -109,6 +109,13 @@ export interface PermissionInfo {
   options: Array<{ id: string; name: string; kind: string }>
 }
 
+/** A slash command of the agent. */
+export interface Command {
+  name: string
+  description: string
+  hint: string | null
+}
+
 /** A helper agent the agent started (server/src/acp-session.ts SubagentInfo). */
 export interface SubagentInfo {
   id: string
@@ -288,6 +295,7 @@ type ServerMessage =
   | ({ type: "session" } & SessionInfo)
   | { type: "sessions"; sessions: SavedSession[] }
   | { type: "conversation"; sessionId: string | null }
+  | { type: "commands"; commands: Command[] }
   | { type: "cwd"; path: string }
   | { type: "git"; branch: string | null; branches: string[]; remoteBranches?: string[]; sync?: SyncInfo | null }
   | { type: "sync_result"; action: "fetch" | "pull" | "push"; message?: string; error?: string }
@@ -484,6 +492,7 @@ export function useAgent() {
   const [gitSync, setGitSync] = useState<SyncInfo | null>(null)
   const [syncResult, setSyncResult] = useState<SyncResultInfo>({ status: "idle" })
   const [entries, setEntries] = useState<ChatEntry[]>([])
+  const [commands, setCommands] = useState<Command[]>([])
   /** The subagents of this conversation, by id (each card in `entries` names one). */
   const [subagents, setSubagents] = useState<Record<string, Subagent>>({})
   /** The sessions started in MyCode, of all connectors, newest first. */
@@ -725,6 +734,7 @@ export function useAgent() {
           setEntries([])
           setSubagents({})
           knownSubagents.clear()
+          setCommands([])
           setConversation((n) => n + 1)
           setChangesSeen(false)
           // The session left may still be replying, in the background: that is not this one.
@@ -748,6 +758,9 @@ export function useAgent() {
             setSession(null)
             setPending(true)
           }
+          break
+        case "commands":
+          setCommands(message.commands)
           break
         case "user_text":
           // Chunks of one replayed message are appended to the same entry.
@@ -1085,6 +1098,7 @@ export function useAgent() {
     newSession,
     openSession,
     entries,
+    commands,
     subagents,
     stopSubagent,
     running,

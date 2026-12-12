@@ -37,7 +37,12 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### Daily-use features, a stack of branches (user: "implement all these 7 things")
+Order, each on the one before: `feat/slash-commands`, `feat/attachments`, `feat/notifications`,
+`feat/plans-context`, `feat/session-cleanup`, `feat/queued-messages`, `feat/electron-builds`.
+Committed locally only; push / PRs / merge after the user has tested.
+- Done so far: nothing yet.
+- Next step: slash commands.
 
 ## Next up
 

@@ -648,6 +648,17 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
+  test("the agent's slash commands are forwarded", async () => {
+    const c = await open(server)
+    c.prompt("commands")
+    const { commands } = await c.until((m) => m.type === "commands")
+    assert.deepEqual(commands, [
+      { name: "review", description: "Review the changes", hint: "what" },
+      { name: "compact", description: "Shorten the conversation", hint: null },
+    ])
+    c.socket.close()
+  })
+
   test("cancel with nothing running does nothing", async () => {
     const c = await open(server)
     c.socket.send(JSON.stringify({ type: "cancel" })) // no session yet

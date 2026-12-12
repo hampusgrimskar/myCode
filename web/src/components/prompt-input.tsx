@@ -2,6 +2,7 @@ import { useState, type FormEvent, type KeyboardEvent } from "react"
 import { ArrowUpIcon, BrainIcon, SquareIcon } from "lucide-react"
 
 import { ChoiceSelect } from "@/components/choice-select"
+import { SuggestionMenu, type Suggestion } from "@/components/command-menu"
 import { SessionSettings } from "@/components/session-settings"
 import {
   InputGroup,
@@ -9,7 +10,7 @@ import {
   InputGroupButton,
   InputGroupTextarea,
 } from "@/components/ui/input-group"
-import { isMainOption, type ConfigOption } from "@/lib/agent"
+import { isMainOption, type Command, type ConfigOption } from "@/lib/agent"
 
 export interface Pickers {
   /** The conversation's agent (chosen in the empty conversation); null if there is none. */
@@ -23,6 +24,8 @@ export interface Pickers {
 
 interface PromptInputProps {
   pickers: Pickers
+  /** The agent's slash commands. */
+  commands: Command[]
   disabled: boolean
   /** A reply is running: Send becomes Stop, and typing the next prompt is still possible. */
   running: boolean
@@ -36,6 +39,7 @@ interface PromptInputProps {
 /** Prompt box with the session's settings at the right, next to Send. */
 export function PromptInput({
   pickers,
+  commands,
   disabled,
   running,
   stopping,
@@ -54,8 +58,39 @@ export function PromptInput({
     if (canSend && onSubmit(text.trim())) setText("")
   }
 
+  // A "/" at the start lists the matching commands until the name is complete (a space).
+  const [index, setIndex] = useState(0)
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  const typed = /^\/(\S*)$/.exec(text)?.[1]?.toLowerCase()
+  const suggestions: Suggestion[] =
+    typed === undefined || dismissed === text
+      ? []
+      : commands
+          .filter((c) => c.name.toLowerCase().includes(typed))
+          // Names that start with what was typed first.
+          .sort((a, b) => Number(b.name.toLowerCase().startsWith(typed)) - Number(a.name.toLowerCase().startsWith(typed)))
+          .map((c) => ({ value: c.name, label: `/${c.name}`, detail: c.description }))
+  const selected = Math.min(index, suggestions.length - 1)
+  const pick = (item: Suggestion) => {
+    setText(`/${item.value} `)
+    setIndex(0)
+  }
+
+  /** The keys of the open list; true if the key was one of them. */
+  const menuKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (suggestions.length === 0) return false
+    const move = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0
+    if (move) setIndex((selected + move + suggestions.length) % suggestions.length)
+    else if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) pick(suggestions[selected])
+    else if (event.key === "Escape") setDismissed(text)
+    else return false
+    event.preventDefault()
+    return true
+  }
+
   // Enter sends, Shift+Enter adds a new line.
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (menuKey(event)) return
     if (
       event.key === "Enter" &&
       !event.shiftKey &&
@@ -67,13 +102,19 @@ export function PromptInput({
   const { options, locked, connectorName } = pickers
 
   return (
-    <form onSubmit={submit}>
+    <form onSubmit={submit} className="relative">
+      {suggestions.length > 0 && (
+        <SuggestionMenu label="Commands" items={suggestions} index={selected} onPick={pick} />
+      )}
       <InputGroup>
         <InputGroupTextarea
           aria-label="Prompt"
           placeholder={`Ask ${connectorName ?? "the agent"}…`}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setText(event.target.value)
+            setIndex(0)
+          }}
           onKeyDown={onKeyDown}
           disabled={disabled}
           rows={3}

@@ -91,6 +91,8 @@ import type { SessionStore } from "./session-store.js"
  *                                              waits for a permission answer, else null); after
  *                                              hello, the first prompt, each turn, permission
  *                                              request and answer, title change and move
+ *   { type: "commands", commands: [{ name, description, hint }] }   the agent's slash commands
+ *                                              (sent in a prompt as "/name input")
  *   { type: "conversation", sessionId }        a new (null) or opened session replaces the
  *                                              conversation; an opened one replays its history
  *                                              (user_text, agent_text, agent_thought, tool_call), then "session".
@@ -278,6 +280,8 @@ interface Slot {
   folderNote: string | null
   /** A reply is running. */
   busy: boolean
+  /** Latest state the agent reported, by message type (sent again when shown again). */
+  state: Map<string, Record<string, unknown>>
 }
 
 /** The messages of a session that make up its conversation (kept to show it again). */
@@ -564,7 +568,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     let started: AgentSession | undefined
     const controller = new AbortController()
     starting = { controller, connectorId: connector.id }
-    const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, busy: false }
+    const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, busy: false, state: new Map() }
     view = slot
     try {
       session = await AgentSession.start(
@@ -575,6 +579,12 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             // Stored if the session is (a prompt was sent, or it was opened from the store).
             const id = started?.id ?? openId
             if (id && event.title !== UNTITLED) void storeTitle(connector.id, id, event.title)
+            return
+          }
+          // Not part of the conversation: the latest one counts, also before the start ends.
+          if (event.type === "commands") {
+            slot.state.set(event.type, event)
+            if (slot === view) send(event)
             return
           }
           if (quiet && !started && event.type !== "config_changed") return
@@ -795,6 +805,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         void sendChanges(true)
         send({ type: "conversation", sessionId })
         for (const message of live.log) send(message)
+        for (const message of live.state.values()) send(message)
         sendSession(live.session)
         if (live.busy) send({ type: "turn_start" })
         await sendSessions()
