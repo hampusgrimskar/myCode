@@ -13,7 +13,7 @@ import { handleAgentSocket } from "./agent-socket.js"
 import { SessionStore } from "./session-store.js"
 import { handleTerminalSocket } from "./terminal.js"
 import { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
-import { DirectoryError, listDirectories } from "./dirs.js"
+import { DirectoryError, listDirectories, listFiles } from "./dirs.js"
 
 export { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
 export { DEFAULT_TOKEN_FILE, generateToken, loadOrCreateToken } from "./token.js"
@@ -144,6 +144,17 @@ export async function startServer(
         const requested = new URL(req.url ?? "/", "http://localhost").searchParams.get("path")
         listDirectories(requested ?? cwd).then(
           (listing) => sendJson(res, 200, listing),
+          (error: unknown) =>
+            error instanceof DirectoryError
+              ? sendJson(res, 400, { error: error.message })
+              : sendJson(res, 500, { error: "Internal error" })
+        )
+        return
+      }
+      if (pathname === "/api/files" && req.method === "GET") {
+        const requested = new URL(req.url ?? "/", "http://localhost").searchParams.get("path")
+        listFiles(requested ?? cwd).then(
+          (files) => sendJson(res, 200, { files }),
           (error: unknown) =>
             error instanceof DirectoryError
               ? sendJson(res, 400, { error: error.message })

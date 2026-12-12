@@ -1,5 +1,5 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react"
-import { ArrowUpIcon, BrainIcon, SquareIcon } from "lucide-react"
+import { useRef, useState, type FormEvent, type KeyboardEvent } from "react"
+import { ArrowUpIcon, BrainIcon, SquareIcon, XIcon } from "lucide-react"
 
 import { ChoiceSelect } from "@/components/choice-select"
 import { SuggestionMenu, type Suggestion } from "@/components/command-menu"
@@ -10,7 +10,8 @@ import {
   InputGroupButton,
   InputGroupTextarea,
 } from "@/components/ui/input-group"
-import { isMainOption, type Command, type ConfigOption } from "@/lib/agent"
+import { isMainOption, type Command, type ConfigOption, type Image } from "@/lib/agent"
+import { IMAGE_TYPES, matchFiles, MAX_IMAGE_BYTES, MAX_IMAGES, readImage, useFiles } from "@/lib/attachments"
 
 export interface Pickers {
   /** The conversation's agent (chosen in the empty conversation); null if there is none. */
@@ -26,6 +27,10 @@ interface PromptInputProps {
   pickers: Pickers
   /** The agent's slash commands. */
   commands: Command[]
+  /** The folder, for "@" completion. */
+  cwd: string | null
+  /** The agent takes images. */
+  takesImages: boolean
   disabled: boolean
   /** A reply is running: Send becomes Stop, and typing the next prompt is still possible. */
   running: boolean
@@ -33,13 +38,15 @@ interface PromptInputProps {
   stopping: boolean
   onStop: () => void
   /** Returns false if the prompt could not be sent (the text is then kept). */
-  onSubmit: (text: string) => boolean
+  onSubmit: (text: string, images: Image[]) => boolean
 }
 
 /** Prompt box with the session's settings at the right, next to Send. */
 export function PromptInput({
   pickers,
   commands,
+  cwd,
+  takesImages,
   disabled,
   running,
   stopping,
@@ -47,22 +54,59 @@ export function PromptInput({
   onSubmit,
 }: PromptInputProps) {
   const [text, setText] = useState("")
+  const [images, setImages] = useState<Image[]>([])
+  const [imageNote, setImageNote] = useState<string | null>(null)
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  /** Where the cursor is, to complete an "@" there. */
+  const [cursor, setCursor] = useState(0)
+
+  /** Attaches pasted or dropped images; false if there was none among the files. */
+  const attach = (list: FileList) => {
+    const files = [...list].filter((f) => IMAGE_TYPES.includes(f.type))
+    if (files.length === 0) return false
+    const fitting = files.filter((f) => f.size <= MAX_IMAGE_BYTES)
+    setImageNote(
+      !takesImages
+        ? "This agent does not take images."
+        : fitting.length < files.length
+          ? "Images over 5 MB are left out."
+          : null
+    )
+    if (takesImages) {
+      void Promise.all(fitting.map(readImage)).then((read) =>
+        setImages((prev) => [...prev, ...read].slice(0, MAX_IMAGES))
+      )
+    }
+    return true
+  }
+
   const canSend =
     !disabled &&
     !running &&
     pickers.connectorName !== null &&
-    text.trim().length > 0
+    (text.trim().length > 0 || images.length > 0)
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault()
-    if (canSend && onSubmit(text.trim())) setText("")
+    if (canSend && onSubmit(text.trim(), images)) {
+      setText("")
+      setImages([])
+      setImageNote(null)
+    }
   }
 
   // A "/" at the start lists the matching commands until the name is complete (a space).
   const [index, setIndex] = useState(0)
   const [dismissed, setDismissed] = useState<string | null>(null)
   const typed = /^\/(\S*)$/.exec(text)?.[1]?.toLowerCase()
-  const suggestions: Suggestion[] =
+  // An "@" word before the cursor lists the matching files.
+  const mention = /(?:^|\s)@([^\s@]*)$/.exec(text.slice(0, cursor))?.[1]
+  const files = useFiles(cwd, mention !== undefined)
+  const fileSuggestions: Suggestion[] =
+    mention === undefined || dismissed === text
+      ? []
+      : matchFiles(files, mention).map((file) => ({ value: file, label: file }))
+  const commandSuggestions: Suggestion[] =
     typed === undefined || dismissed === text
       ? []
       : commands
@@ -70,10 +114,20 @@ export function PromptInput({
           // Names that start with what was typed first.
           .sort((a, b) => Number(b.name.toLowerCase().startsWith(typed)) - Number(a.name.toLowerCase().startsWith(typed)))
           .map((c) => ({ value: c.name, label: `/${c.name}`, detail: c.description }))
+  const suggestions = typed === undefined ? fileSuggestions : commandSuggestions
   const selected = Math.min(index, suggestions.length - 1)
   const pick = (item: Suggestion) => {
-    setText(`/${item.value} `)
     setIndex(0)
+    if (typed !== undefined) {
+      setText(`/${item.value} `)
+      setCursor(item.value.length + 2)
+      return
+    }
+    const start = cursor - (mention?.length ?? 0)
+    const at = start + item.value.length + 1
+    setText(`${text.slice(0, start)}${item.value} ${text.slice(cursor)}`)
+    setCursor(at)
+    requestAnimationFrame(() => textarea.current?.setSelectionRange(at, at))
   }
 
   /** The keys of the open list; true if the key was one of them. */
@@ -104,14 +158,52 @@ export function PromptInput({
   return (
     <form onSubmit={submit} className="relative">
       {suggestions.length > 0 && (
-        <SuggestionMenu label="Commands" items={suggestions} index={selected} onPick={pick} />
+        <SuggestionMenu
+          label={typed === undefined ? "Files" : "Commands"}
+          items={suggestions}
+          index={selected}
+          onPick={pick}
+        />
       )}
-      <InputGroup>
+      <InputGroup
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          if (attach(event.dataTransfer.files)) event.preventDefault()
+        }}
+      >
+        {(images.length > 0 || imageNote) && (
+          <InputGroupAddon align="block-start" className="flex-wrap gap-2">
+            {images.map((image, i) => (
+              <span key={i} className="relative">
+                <img
+                  src={`data:${image.mimeType};base64,${image.data}`}
+                  alt={`Image ${i + 1} to send`}
+                  className="size-14 rounded-md border object-cover"
+                />
+                <button
+                  type="button"
+                  aria-label={`Remove image ${i + 1}`}
+                  onClick={() => setImages((prev) => prev.filter((_, j) => j !== i))}
+                  className="absolute -top-1.5 -right-1.5 rounded-full border bg-background p-0.5"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </span>
+            ))}
+            {imageNote && <span className="text-xs text-muted-foreground">{imageNote}</span>}
+          </InputGroupAddon>
+        )}
         <InputGroupTextarea
           aria-label="Prompt"
           placeholder={`Ask ${connectorName ?? "the agent"}…`}
+          ref={textarea}
           value={text}
+          onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
+          onPaste={(event) => {
+            if (attach(event.clipboardData.files)) event.preventDefault()
+          }}
           onChange={(event) => {
+            setCursor(event.target.selectionStart)
             setText(event.target.value)
             setIndex(0)
           }}

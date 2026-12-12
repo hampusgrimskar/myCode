@@ -34,6 +34,8 @@ export interface SessionInfo {
   /** The agent's id for this conversation. */
   sessionId: string
   options: ConfigOption[]
+  /** The agent takes images in prompts. */
+  images?: boolean
 }
 
 /**
@@ -107,6 +109,12 @@ export interface PermissionInfo {
   /** For a file edit: the change it would make; shown while the agent waits for the answer. */
   proposal: ProposalInfo | null
   options: Array<{ id: string; name: string; kind: string }>
+}
+
+/** An image attached to a message (base64). */
+export interface Image {
+  mimeType: string
+  data: string
 }
 
 /** A slash command of the agent. */
@@ -309,7 +317,8 @@ type ServerMessage =
   | { type: "commit_diff"; hash: string; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
   | { type: "diff"; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
   // `subagent`: the message belongs to that subagent's own conversation.
-  | { type: "user_text"; text: string; subagent?: string }
+  | { type: "user_text"; text: string; images?: Image[]; subagent?: string }
+  | { type: "user_image"; image: Image; subagent?: string }
   | { type: "agent_text"; text: string; subagent?: string }
   | { type: "agent_thought"; text: string; subagent?: string }
   | ({ type: "tool_call"; subagent?: string } & ToolCallInfo)
@@ -329,7 +338,7 @@ export type ChatEntry =
    * `target`: who the prompt went to, e.g. "Kiro CLI · kiro_default · claude-sonnet-5.5 · high";
    * empty for messages replayed from a saved session.
    */
-  | { role: "user"; text: string; target: string }
+  | { role: "user"; text: string; target: string; images?: Image[] }
   | { role: "agent"; text: string }
   /**
    * The model's reasoning. `started` / `updated`: when its first and last chunk came (ms), to
@@ -412,6 +421,15 @@ function addUserText(entries: ChatEntry[], chunk: string): ChatEntry[] {
   const text = chunk.replace(FOLDER_NOTE, "")
   const notice = commitMessageNotice(text)
   return [...entries, notice ? { role: "notice", text: notice } : { role: "user", text, target: "" }]
+}
+
+/** An image of a replayed user message. */
+function addUserImage(entries: ChatEntry[], image: Image): ChatEntry[] {
+  const last = entries.at(-1)
+  if (last?.role === "user") {
+    return [...entries.slice(0, -1), { ...last, images: [...(last.images ?? []), image] }]
+  }
+  return [...entries, { role: "user", text: "", target: "", images: [image] }]
 }
 
 /** A reply chunk: appended to the reply before it. */
@@ -609,14 +627,14 @@ export function useAgent() {
         case "session": {
           // Ignore a late reply for a connector that is no longer selected.
           if (message.connectorId !== connectorIdRef.current) break
-          const { connectorId, sessionId, options } = message
+          const { connectorId, sessionId, options, images } = message
           hasSessionRef.current = true
           current = { connectorId, sessionId }
           if (sayCutOff) {
             sayCutOff = false
             setEntries((prev) => [...prev, { role: "notice", text: CUT_OFF_NOTICE }])
           }
-          setSession({ connectorId, sessionId, options })
+          setSession({ connectorId, sessionId, options, images })
           setPending(false)
           setOpening(false)
           setStartErrors((prev) => withoutKey(prev, connectorId))
@@ -764,7 +782,13 @@ export function useAgent() {
           break
         case "user_text":
           // Chunks of one replayed message are appended to the same entry.
-          change(message.subagent, (prev) => addUserText(prev, message.text))
+          change(message.subagent, (prev) => {
+            const next = addUserText(prev, message.text)
+            return (message.images ?? []).reduce(addUserImage, next)
+          })
+          break
+        case "user_image":
+          change(message.subagent, (prev) => addUserImage(prev, message.image))
           break
         case "agent_text":
           // Chunks of one reply are appended to the same entry.
@@ -905,9 +929,10 @@ export function useAgent() {
   const connector = connectors.find((c) => c.id === connectorId)
 
   const send = useCallback(
-    (text: string) => {
+    (text: string, images: Image[] = []) => {
       if (!connector || running) return false
-      if (!post({ type: "prompt", connectorId: connector.id, text })) return false
+      const attached = images.length ? { images } : {}
+      if (!post({ type: "prompt", connectorId: connector.id, text, ...attached })) return false
       const target = [
         connector.name,
         ...(session?.options.map(describeOption) ?? []),
@@ -918,7 +943,7 @@ export function useAgent() {
       const notice = commitMessageNotice(text)
       setEntries((prev) => [
         ...prev,
-        notice ? { role: "notice", text: notice } : { role: "user", text, target },
+        notice ? { role: "notice", text: notice } : { role: "user", text, target, ...attached },
       ])
       setRunning(true)
       return true

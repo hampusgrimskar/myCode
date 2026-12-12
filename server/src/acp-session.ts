@@ -12,6 +12,12 @@ export interface Choice {
   description?: string
 }
 
+/** An image attached to a message (base64). */
+export interface Image {
+  mimeType: string
+  data: string
+}
+
 /** A slash command the agent offers (`available_commands_update`). */
 export interface Command {
   name: string
@@ -136,6 +142,8 @@ export type AgentEvent =
   | { type: "agent_thought"; text: string; subagent?: string }
   /** A user message; only sent while an opened session replays its history. */
   | { type: "user_text"; text: string; subagent?: string }
+  /** An image of a user message; only sent while an opened session replays its history. */
+  | { type: "user_image"; image: Image; subagent?: string }
   /** The agent named or renamed the session. */
   | { type: "title"; title: string }
   /** A tool call started or changed; the whole current state. */
@@ -291,6 +299,8 @@ export class AgentSession {
   /** The agent supports `session/list`. */
   /** The agent supports `session/load` (opening a saved session, also in another folder). */
   canLoad = false
+  /** The agent takes images in prompts. */
+  canImage = false
 
   private constructor(
     readonly connector: Connector,
@@ -436,6 +446,9 @@ export class AgentSession {
           onEvent({ type: "agent_thought", text: update.content.text, ...tag })
         } else if (update.sessionUpdate === "user_message_chunk" && update.content.type === "text") {
           onEvent({ type: "user_text", text: update.content.text, ...tag })
+        } else if (update.sessionUpdate === "user_message_chunk" && update.content.type === "image") {
+          const { mimeType, data } = update.content
+          onEvent({ type: "user_image", image: { mimeType, data }, ...tag })
         } else if (child) {
           // A subagent's own settings, title, ... are not the session's.
           if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return
@@ -600,6 +613,7 @@ export class AgentSession {
       session.sessionId = response.sessionId
       rootId = response.sessionId
       session.canLoad = Boolean(init.agentCapabilities?.loadSession)
+      session.canImage = Boolean(init.agentCapabilities?.promptCapabilities?.image)
       if (response.modes) {
         session.legacy.agents = response.modes.availableModes.map((m) =>
           choice(m.id, m.name, m.description)
@@ -724,18 +738,23 @@ export class AgentSession {
   }
 
   /** Sends one prompt; resolves when the agent ends its turn. */
-  async prompt(text: string): Promise<acp.StopReason> {
+  async prompt(text: string, images: Image[] = []): Promise<acp.StopReason> {
+    if (images.length > 0 && !this.canImage) throw new UserError(`${this.connector.name} does not take images`)
     // Kiro answers a prompt sent right after a cancelled turn with "cancelled" and shifts its
     // replies by one turn; a short pause after a cancel avoids that (200 ms was enough in tests).
     const sinceCancel = Date.now() - this.cancelledAt
     if (sinceCancel < CANCEL_SETTLE_MS) {
       await new Promise((resolve) => setTimeout(resolve, CANCEL_SETTLE_MS - sinceCancel))
     }
+    const prompt: acp.ContentBlock[] = [
+      ...(text ? [{ type: "text" as const, text }] : []),
+      ...images.map((image) => ({ type: "image" as const, ...image })),
+    ]
     this.prompting = true
     try {
       const response = await this.connection.agent.request(acp.methods.agent.session.prompt, {
         sessionId: this.sessionId,
-        prompt: [{ type: "text", text }],
+        prompt,
       })
       return response.stopReason
     } finally {

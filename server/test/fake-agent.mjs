@@ -93,7 +93,10 @@ const app = acp
     subagentsDeclared = Boolean(params.clientCapabilities?.subagents)
     return {
       protocolVersion: acp.PROTOCOL_VERSION,
-      agentCapabilities: v3 ? { loadSession: true, sessionCapabilities: { list: {} } } : {},
+      agentCapabilities: {
+        promptCapabilities: { image: true },
+        ...(v3 ? { loadSession: true, sessionCapabilities: { list: {} } } : {}),
+      },
       authMethods: [],
     }
   })
@@ -323,6 +326,12 @@ const app = acp
         },
       })
       await say("Listed.")
+      return { stopReason: "end_turn" }
+    }
+
+    if (text === "look") {
+      const images = params.prompt.filter((block) => block.type === "image")
+      await say(`saw ${images.map((i) => `${i.mimeType} ${i.data}`).join(", ")}`)
       return { stopReason: "end_turn" }
     }
 

@@ -347,6 +347,8 @@ export function App() {
               )}
               <PromptInput
                 commands={agent.commands}
+                cwd={cwd}
+                takesImages={session?.images ?? false}
                 pickers={{
                   connectorName: agent.connector?.name ?? null,
                   options: session?.options ?? null,
