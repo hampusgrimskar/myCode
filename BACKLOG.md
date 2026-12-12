@@ -25,7 +25,7 @@ MyCode, of all agents and folders, from `~/.my-code/sessions.json`, each with it
 can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. A session left while it replies or waits for an answer works on in the background (spinner / amber dot in the sidebar) and can be opened again mid-reply. Subagents the agent starts show as cards in the conversation, their work in the right panel. The git branch of the folder is shown above the
 prompt box and can be switched there, or a new one created; pull and push buttons with ahead/behind counts sit at the right end of that row. A Changes panel on the right lists the files that differ from
 the last commit, live while the agent works, with their diffs; a History tab next to it shows the commit graph (all branches or the current one, with labels) and the files and diffs of a commit, and a Stash tab the stashes (apply / pop / drop); the commit box has a Stash button. A bar at the right edge opens the Git panel or a Terminal (a real shell, always dark) in the same place. A file edit that asks permission shows
-its change in context above Allow/Deny. The Changes panel also has a commit box (tick files, message, Commit; "Write message" asks the agent in the chat).
+its change in context above Allow/Deny. The Changes panel also has a commit box (tick files, message, Commit; "Write message" asks the agent in the chat). The prompt box has a `/` command menu, `@file` completion, image paste / drop / pick, and queues a message sent during a reply; the agent's plan opens from the row above it, the context % sits by the model picker with details (and Claude's plan limits) in the settings dialog. Sessions can be searched, renamed (from the header breadcrumb) and deleted; notifications tell when a reply is done or needs an answer. `npm run package` builds the installable app (AppImage / .deb, .dmg on macOS).
 
 | Area | State |
 |---|---|
@@ -37,55 +37,20 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-### Daily-use features, a stack of branches (user: "implement all these 7 things")
-Order, each on the one before: `feat/slash-commands`, `feat/attachments`, `feat/notifications`,
-`feat/plans-context`, `feat/session-cleanup`, `feat/queued-messages`, `feat/ui-polish`,
-`feat/electron-builds`.
-Committed locally only; push / PRs / merge after the user has tested.
-- Done so far: all seven are implemented and committed, one per branch. 134 tests, lint, typecheck
-  and build pass on the top branch. New: `/` menu; image paste/drop and `@file` completion;
-  notifications; plan panel and context %; session search / rename / delete; queued messages;
-  `npm run package` (AppImage + .deb) and `.github/workflows/desktop.yml` (also the macOS .dmg).
-- Verified: features in the browser with the fake agent; with real Claude Code the commands, an
-  image, context %, the plan and deleting from Claude's history. Linux packages built; the unpacked
-  app (headless, `--no-sandbox`) started Claude Code and a terminal.
-- Verified with real Kiro CLI 3.10.2: commands, `@file`, images (also after reopening), context %
-  and credits (read from `session_info_update._meta.kiro`, commit on `feat/plans-context`),
-  notifications (done, approval with Autopilot set to Supervised), queue, Stop, rename, search,
-  delete. No plan panel: Kiro sends no `plan`, and its `update_session_information` tool has no
-  task list (also none seen in its Plan mode).
-- Kiro's `/compact` (user found it missing): Kiro's command list has only its skills and a
-  "/compact" prompt goes to the model; MyCode adds compact when Kiro lists
-  `_kiro/session/compact` (in `agentCapabilities._meta.kiro.extensionMethods`) and calls it.
-  Verified with real Kiro (menu, compact, still remembers after). Other Kiro built-ins
-  (`/context`, `/recap`, ...) are not offered yet.
-- Context use (user): "x%" left of the model picker; the settings dialog shows the details
-  (tokens + bar, model and cost for Claude Code, breakdown and credits for Kiro, Compact). The
-  last usage is stored with the session (`sessions.json`) and sent on reopen, as agents report
-  it only during a reply. Verified with real Claude Code (reopened: 2%, model, cost) and Kiro.
-- Plan limits (user, Claude only): the adapter's unstable `quota/status` / `quota/status_update`
-  (5-hour and weekly limits, reset times) in the settings dialog, a warning in the branch row from 80%,
-  and a clear message with the reset time when a limit refuses a prompt (session kept).
-  Verified with the real account (85% / 21%, no prompt sent). Kiro V3 has no such method; V2's
-  `/usage` (via `_kiro.dev/commands/execute`) has plan credits, left out (user's choice).
-- Not verified: installing the .deb, running the AppImage, anything on macOS, the CI workflow (needs
-  a push), desktop notifications as the OS shows them.
-- UI review (user asked; `feat/ui-polish`): plan as a popover in the branch row, context % there
-  with Compact at 80%+, session breadcrumb in the header (agent · folder / name, in line with the chat column; click
-  the name to rename; sidebar has only a red
-  delete), image button + drag outline + full-size view, one-time notification prompt + bell
-  toggle, edit a queued message, small search text, wrapping branch row. Verified in the browser
-  with the fake agent (light, 700 px).
-- Next step: the user tries it; iterate, then push, PRs and merge in branch order.
+_Nothing in progress._
 
 ## Next up
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-Items 1–7 (slash commands, attachments, notifications, Electron builds, plans, session cleanup,
-queued messages) are in progress above.
+1. **Check the installable apps** (follow-up of PR #59): install the `.deb` on Ubuntu 24.04 and
+   start it from the launcher (agents found on PATH?), try the AppImage, run the "Desktop apps"
+   workflow and try the `.dmg` on the Mac. Decide on macOS signing / notarization.
+2. **Maybe** (offered, not decided): a muted per-reply line ("+18k tokens · $0.04") under each
+   finished reply; Kiro's `/recap` and `/context` (methods exist, see Decisions); Kiro plan credits
+   through a short-lived V2 process (`/usage`), left out for now.
 
-8. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
+3. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
    History tab, new branch. Next, in this order (user asked for stash, rebase, a history graph and
    remote branches on top of the original list): (c) ~~pull / push~~ (done; the ↓ count needs fetch, step d) with ahead/behind counts
    (pull = `--ff-only`, push sets the upstream the first time, never force), (d) ~~remote branches~~ (done): fetch, remote branches in the branch list (switching creates the local tracking
@@ -97,39 +62,39 @@ queued messages) are in progress above.
    Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
    are known), and `MultiEdit` of Claude Code. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-9. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
+4. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
    that outlive the turn; check Kiro on the Mac (does it send ACP subagents, or need its own
    handling); report upstream that claude-agent-acp passes the background-launch acknowledgment on
    as the subagent's message. Maybe: running subagents under their session in the sidebar.
    Separate idea (user asked, not decided): delegate work to a new session, in its own worktree.
-10. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+5. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-11. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+6. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-12. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-13. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-14. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+9. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
     500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-15. **Electron install step.** The Electron binary did not download during `npm install` on the
+10. **Electron install step.** The Electron binary did not download during `npm install` on the
     first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
     On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
     `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
     for `node_modules/electron/dist/electron`. Both need sudo.
-16. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+11. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-17. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-18. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+12. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+13. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-19. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+14. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-20. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
+15. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
     no longer exists (opening them is an error).
-21. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+16. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
-22. Later: offer agents from the ACP Registry
+17. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 
 ## Done
@@ -181,6 +146,15 @@ queued messages) are in progress above.
 - 2026-12-12: Subagents (agent-started): card in the conversation, transcript in the right panel with Stop and a switcher, via ACP subagent sessions (`clientCapabilities.subagents`). 123 tests; verified with the fake agent and real Claude Code. PR #48.
 - 2026-12-12: Lighter right bar (user): Lucide icons at 20 px, no shade behind it. PR #49.
 - 2026-12-12: Reconnect: the page retries, reopens the session on screen and marks a cut-off reply. Verified with the fake agent (server restarts); not with real Claude Code. PR #51.
+
+- 2026-12-12: Slash commands: a `/` menu from the agent's `available_commands_update`. PR #52.
+- 2026-12-12: Attachments: paste / drop / pick images (also replayed), `@file` completion via `GET /api/files`. PR #53.
+- 2026-12-12: Notifications when a reply is done or needs an answer while away (opt-in line, bell toggle). PR #54.
+- 2026-12-12: Plans and context use (Claude `plan` with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`; `usage_update`; Kiro's percent and credits from `session_info_update._meta`). PR #55.
+- 2026-12-12: Session cleanup: search, rename, delete (also from the agent's history via `session/delete`). PR #56.
+- 2026-12-12: Queued messages (server-side queue; remove, edit, given back on Stop / error). PR #57.
+- 2026-12-12: UI polish after a review with the user: plan popover, "x%" by the model picker with details in the settings dialog (kept for reopened sessions), Claude plan limits (`quota/status`, warning from 80%, clear limit-reached message), header breadcrumb in line with the chat, red delete-only sidebar rows, image button / drag outline / full-size view, Kiro `/compact` via `_kiro/session/compact`. 134 tests; verified with real Claude Code and Kiro CLI 3.10.2. PR #58.
+- 2026-12-12: Electron builds: `npm run package` (AppImage + .deb, .dmg on macOS), manual "Desktop apps" workflow, login-shell PATH, single instance, fixed port 41730. Linux packages built and the unpacked app smoke-tested; not yet installed or tried on macOS. PR #59.
 
 ## Decisions
 
@@ -327,3 +301,6 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **No message broker (Kafka etc.)** for concurrency: one local Node process, nothing has to survive a restart; plain promise queues per lane (agent, git, later per session) and AbortController do it.
 - **Background sessions stay alive only while busy** (replying or waiting for a permission answer); an idle one is closed when left and reopened with `session/load` (fewer agent processes; proposed, not objected to). Git writes (commit, stash, branch switch, pull) stay locked while the reply on screen runs.
 - **Subagents are shown inline** (a card where they start) with the right panel as the detail view, not a separate list tab: it keeps cause and effect together (agreed with the user).
+- **Kiro's built-in slash commands are not offered** beyond `/compact` (user: "we dont need any of them for now"). Over ACP they are separate methods (`_kiro/session/recap`, ...), not in `available_commands_update`; the rest is TUI-only or covered by MyCode's own UI.
+- **Plan limits only for Claude Code** (user): its adapter offers ACP `quota/status`; Kiro V3 has no such method, and asking Kiro's V2 engine was judged too unofficial for now.
+- **Context % stays in the prompt bar, plan-limit warning in the row above it** (user agreed): the context belongs to the session and model; the limit is account-wide and only shown near a limit.
