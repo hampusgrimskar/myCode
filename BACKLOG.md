@@ -99,6 +99,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Done
 
+- 2026-12-12: No default menu bar (File, Edit, View, Window) on Linux/Windows: `Menu.setApplicationMenu(null)` except on macOS; F12 / Ctrl+Shift+I toggles DevTools in dev. Verified by the user in the built `.deb`. PR #PRNUM.
 - 2026-12-10: Agent choice in the empty conversation (cards; last agent remembered; start error on its card; not in the prompt bar any more; placeholder "Ask <agent>…"; agent logos on the cards and in the sidebar, `components/agent-icon.tsx` from the shadcn `@svgl` registry; the folder picker sits under the cards in a new conversation and moves to the header once it starts); own session store `~/.my-code/sessions.json` (replaces `session-folders.json`): sidebar lists MyCode sessions of all agents with the agent's name, titles from the agents' events, no agent started to draw it; "not installed" start message. 60 tests; verified with Playwright and the real Claude Code (prompt, title "Pong", new session, reopen, reload). PR #27.
 - 2026-12-10: Monorepo scaffold: web (shadcn/ui), server, desktop (Electron). PR #1.
 - 2026-12-10: Agent environment: `scripts/app.mjs`, Playwright CLI, skill, AGENTS.md. PR #1.
@@ -160,6 +161,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 Record decisions here so they are not re-discussed. Include the reason.
 
+- **No application menu on Linux/Windows** (2026-12-12): the user found Electron's default bar ugly; macOS keeps the default menu because Cmd+C/V/Q depend on it.
 - **Vite, not Next.js**: the desktop app loads static files; no server rendering needed.
 - **Electron, not Tauri**: one language (TypeScript) for UI, backend and desktop shell.
 - **shadcn/ui with Base UI**, nova preset; uses shadcn's `cn` package instead of clsx + tailwind-merge.

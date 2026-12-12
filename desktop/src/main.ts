@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import os from "node:os"
 import path from "node:path"
-import { app, BrowserWindow, nativeTheme, shell } from "electron"
+import { app, BrowserWindow, Menu, nativeTheme, shell } from "electron"
 import { loadOrCreateToken, startServer, type RunningServer } from "@my-code/server"
 
 // Set by `npm run dev:desktop` so the window uses Vite's dev server (hot reload).
@@ -82,6 +82,19 @@ async function createWindow(url: string) {
     },
   })
 
+  // Without the menu (see whenReady) there is no DevTools shortcut; keep one in dev.
+  if (!app.isPackaged) {
+    win.webContents.on("before-input-event", (event, input) => {
+      const toggle =
+        input.type === "keyDown" &&
+        (input.key === "F12" || (input.control && input.shift && input.key.toLowerCase() === "i"))
+      if (toggle) {
+        win.webContents.toggleDevTools()
+        event.preventDefault()
+      }
+    })
+  }
+
   // Open external links in the default browser instead of inside the app.
   win.webContents.setWindowOpenHandler(({ url: target }) => {
     if (/^https?:\/\//.test(target)) void shell.openExternal(target)
@@ -102,6 +115,11 @@ if (app.isPackaged) {
 }
 
 app.whenReady().then(async () => {
+  // Electron's default menu (File, Edit, View, Window) is drawn inside the window on Linux and
+  // Windows; the app has no use for it. macOS keeps it: it lives in the system menu bar and
+  // carries Cmd+C/V/Q there. Copy and paste work without it elsewhere.
+  if (process.platform !== "darwin") Menu.setApplicationMenu(null)
+
   // The backend runs inside the Electron main process.
   // Dev: fixed port 3001, which Vite proxies /api and /ws to.
   // Otherwise: also serving the built web UI (see startAppServer for the port).
