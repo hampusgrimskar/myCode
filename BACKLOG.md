@@ -22,7 +22,7 @@ choice (cards: Kiro CLI, Claude Code; the last one used is preselected, a start 
 card) with the folder picker below it; the agent is fixed from the first prompt on, and the folder
 picker then moves to the top right. A left sidebar lists the sessions started in
 MyCode, of all agents and folders, from `~/.my-code/sessions.json`, each with its agent's name; one
-can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. A session left while it replies or waits for an answer works on in the background (spinner / amber dot in the sidebar) and can be opened again mid-reply. The git branch of the folder is shown above the
+can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. A session left while it replies or waits for an answer works on in the background (spinner / amber dot in the sidebar) and can be opened again mid-reply. Subagents the agent starts show as cards in the conversation, their work in the right panel. The git branch of the folder is shown above the
 prompt box and can be switched there, or a new one created; pull and push buttons with ahead/behind counts sit at the right end of that row. A Changes panel on the right lists the files that differ from
 the last commit, live while the agent works, with their diffs; a History tab next to it shows the commit graph (all branches or the current one, with labels) and the files and diffs of a commit, and a Stash tab the stashes (apply / pop / drop); the commit box has a Stash button. A bar at the right edge opens the Git panel or a Terminal (a real shell, always dark) in the same place. A file edit that asks permission shows
 its change in context above Allow/Deny. The Changes panel also has a commit box (tick files, message, Commit; "Write message" asks the agent in the chat).
@@ -33,58 +33,11 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 112 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 123 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
-### Subagents (branch `feat/subagents`)
-- Why (user): show the work an agent hands to its helper agents (agent-started only; user-started
-  delegation is a separate idea, not in this task).
-- UX agreed: inline first. A card in the parent's conversation where the subagent was started
-  (type / task, live status, elapsed time, tool-call count, its current step, its result folded
-  when done); clicking it opens its full transcript in the right panel (live). Maybe later:
-  running subagents as children of their session in the sidebar. Final shape depends on what
-  the agents send over ACP.
-- Done so far: research for Claude Code (probe `.agent/probe/subagents.mjs`, git-ignored; probe
-  sessions deleted). ACP v1 has subagents in our SDK (2.13.2) and claude-agent-acp 0.117 uses them
-  once the client declares `clientCapabilities.subagents: {}`:
-  - parent gets `subagent_update` {sessionId (child), title (task), description (agent type, e.g.
-    "Explore"), capabilities.cancel, state running / idle+stopReason / requires_action / unknown};
-  - the task and the result are `session_message` updates (sender / recipient session ids), sent
-    on both sessions; the parent then shows **no** Agent tool call;
-  - the child's own updates (thoughts, tool calls, config) come as `session/update` with the
-    child's sessionId; cancel = `session/cancel` on the child; `session/load` replays children.
-  - Without the capability (today) the subagent's tool calls come flat in the parent, with
-    `_meta.claudeCode.parentToolUseId` = the Agent tool call's id; our handler ignores
-    `params.sessionId`, so with the capability on, child updates would mix into the parent.
-  - Not seen yet: a permission request from a child (Explore needed none), background subagents.
-  - Kiro: not installed on this machine (user: this one uses Claude Code); check on the Mac later.
-- Server: `acp-session.ts` declares `subagents: {}`, keeps the announced children (also nested),
-  routes updates by sessionId (unknown sessions dropped; a child's settings, title, mode never touch
-  the session), task / result from `session_message` (+ `_chunk`), on the parent's copy only;
-  `cancelSubagent(id)`. `/ws`: "subagent" message (whole state, logged for reopening),
-  `subagent: id` on agent_text / agent_thought / user_text / tool_call / permission_request,
-  `cancel_subagent`. Fake agent `subagent`, `subagent-permission`, `subagent-slow`; 122 tests pass.
-- Web: `lib/agent.ts` keeps `subagents` (state + own entries; entry updates are shared pure
-  functions); a `{ role: "subagent" }` entry places the card. `components/subagent-card.tsx` (title,
-  type, status: Running · time · current step / Needs approval / Done · n tool calls · time /
-  Stopped / Failed; the child's open questions answerable in the card; result folded),
-  `components/subagent-panel.tsx` (right panel: task, its conversation, result, own Stop, back to the
-  parent for nested ones), `components/chat-entry.tsx` (Entry moved out of App.tsx), a Subagents
-  button in the right bar (count of working ones). A subagent's question counts as waiting.
-- Verified in the browser (light + dark, no console errors): fake agent (question in the card,
-  panel, Stop stops only the child); real Claude Code (Explore subagent live with its current file,
-  pickers unchanged, panel with task / tool calls / result, reopened session replays it). Test
-  sessions deleted. Typecheck, lint, build OK.
-- User feedback, fixed: (1) a background subagent showed Claude Code's "Async agent launched…"
-  answer as its result: claude-agent-acp 0.117 holds it back only for `run_in_background: true`, but
-  Claude Code backgrounds subagents on its own (seen in the user's session: 4 launches without the
-  flag); the server now never takes that text as a result (`BACKGROUND_LAUNCH_ACK`), the real one
-  comes with the hand-back. Fake `subagent-background` + test (123 pass). Worth reporting upstream.
-  (2) The panel header is a switcher (dropdown of all subagents with status icon, "2 of 4") when
-  there is more than one. Both checked in the browser with the fake agent.
-- Next step: user's go, then commit (BACKLOG with it), PR. Not seen with a real agent yet: a child's
-  permission request, background subagents (turn ends while a child runs). Kiro: check on the Mac.
+_Nothing in progress._
 
 ## Next up
 
@@ -102,11 +55,11 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
    are known), and `MultiEdit` of Claude Code. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-2. **Subagents**: show the work an agent hands to its helper agents (user; a new item next to
-   background sessions). First find out how Kiro and Claude Code report them over ACP: Kiro has
-   subagent sessions (leads: session relationships on disk, `GetSubagentSessions` /
-   `SpawnOrchestratedSession` in the `kiro-cli` binary), Claude Code runs them as tool calls. Then
-   show them in the parent's conversation, e.g. nested inside the tool call that started them.
+2. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
+   that outlive the turn; check Kiro on the Mac (does it send ACP subagents, or need its own
+   handling); report upstream that claude-agent-acp passes the background-launch acknowledgment on
+   as the subagent's message. Maybe: running subagents under their session in the sidebar.
+   Separate idea (user asked, not decided): delegate work to a new session, in its own worktree.
 3. **Plans** from `session/update` `plan`.
 4. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
@@ -195,6 +148,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-11: The model's reasoning: `agent_thought` forwarded, shown folded above the reply ("Thinking…", "Thought for N s"); Claude Code connector sets `CLAUDE_CODE_THINKING_DISPLAY=summarized`. 113 tests; verified with real `kiro-cli` in the browser and both agents over `/ws`. PR #45.
 - 2026-12-11: Don't wait for the agent: git actions have their own queue (never behind a reply or a start), an agent start is called off when another agent / session / folder is chosen (a folder change restarts it there), the UI stays usable while an agent starts. 116 tests; checked with real Kiro and Claude Code over `/ws`. PR #46.
 - 2026-12-11: Background sessions: a replying (or waiting) session works on when another is opened, is shown again mid-reply from what it kept, and closes when its reply ends; prompts no longer block the agent queue; sidebar shows working / waiting. 119 tests; verified with the fake agent and real `kiro-cli`. PR #47.
+- 2026-12-12: Subagents (agent-started): card in the conversation, transcript in the right panel with Stop and a switcher, via ACP subagent sessions (`clientCapabilities.subagents`). 123 tests; verified with the fake agent and real Claude Code. PR #48.
 
 ## Decisions
 
@@ -340,3 +294,4 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **Terminal = real PTY via `node-pty`** (user: yes to the native module): full terminal behaviour (vim, `git rebase -i`, password prompts). It is N-API with prebuilds, so it loads in Electron without a rebuild. The shell is the user's `$SHELL` as a login shell; `/term` has the same local-origin + token protection as `/ws`, no extra folder restrictions (the app runs locally only).
 - **No message broker (Kafka etc.)** for concurrency: one local Node process, nothing has to survive a restart; plain promise queues per lane (agent, git, later per session) and AbortController do it.
 - **Background sessions stay alive only while busy** (replying or waiting for a permission answer); an idle one is closed when left and reopened with `session/load` (fewer agent processes; proposed, not objected to). Git writes (commit, stash, branch switch, pull) stay locked while the reply on screen runs.
+- **Subagents are shown inline** (a card where they start) with the right panel as the detail view, not a separate list tab: it keeps cause and effect together (agreed with the user).
