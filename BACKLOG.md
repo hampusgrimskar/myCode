@@ -33,7 +33,7 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 130 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 131 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -41,15 +41,20 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 Order, each on the one before: `feat/slash-commands`, `feat/attachments`, `feat/notifications`,
 `feat/plans-context`, `feat/session-cleanup`, `feat/queued-messages`, `feat/electron-builds`.
 Committed locally only; push / PRs / merge after the user has tested.
-- Done so far: all seven are implemented and committed, one per branch. 130 tests, lint, typecheck
+- Done so far: all seven are implemented and committed, one per branch. 131 tests, lint, typecheck
   and build pass on the top branch. New: `/` menu; image paste/drop and `@file` completion;
   notifications; plan panel and context %; session search / rename / delete; queued messages;
   `npm run package` (AppImage + .deb) and `.github/workflows/desktop.yml` (also the macOS .dmg).
 - Verified: features in the browser with the fake agent; with real Claude Code the commands, an
   image, context %, the plan and deleting from Claude's history. Linux packages built; the unpacked
   app (headless, `--no-sandbox`) started Claude Code and a terminal.
+- Verified with real Kiro CLI 3.10.2: commands, `@file`, images (also after reopening), context %
+  and credits (read from `session_info_update._meta.kiro`, commit on `feat/plans-context`),
+  notifications (done, approval with Autopilot set to Supervised), queue, Stop, rename, search,
+  delete. No plan panel: Kiro sends no `plan`, and its `update_session_information` tool has no
+  task list (also none seen in its Plan mode).
 - Not verified: installing the .deb, running the AppImage, anything on macOS, the CI workflow (needs
-  a push), desktop notifications as the OS shows them, Kiro CLI with any of the new features.
+  a push), desktop notifications as the OS shows them.
 - Next step: the user tries it; iterate, then push, PRs and merge in branch order.
 
 ## Next up
