@@ -57,12 +57,16 @@ const tokens = (n: number) =>
 
 /** "12% context", with the numbers and the cost in the tooltip. */
 export function ContextUsage({ usage }: { usage: Usage | null }) {
-  if (!usage || usage.size <= 0) return null
-  const percent = Math.round((usage.used / usage.size) * 100)
+  if (!usage) return null
+  const percent = Math.round(usage.percent)
+  const counts =
+    usage.used !== null && usage.size !== null
+      ? `${tokens(usage.used)} of ${tokens(usage.size)} tokens in the context window`
+      : `${percent}% of the context window is used`
   const cost = usage.cost ? ` · ${usage.cost.amount.toFixed(2)} ${usage.cost.currency} this session` : ""
   return (
     <span
-      title={`${tokens(usage.used)} of ${tokens(usage.size)} tokens in the context window${cost}`}
+      title={`${counts}${cost}`}
       className={cn(
         "shrink-0 text-xs text-muted-foreground",
         percent >= 80 && "text-amber-600 dark:text-amber-400"

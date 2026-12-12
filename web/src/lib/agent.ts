@@ -124,8 +124,10 @@ export interface PlanStep {
 }
 
 export interface Usage {
-  used: number
-  size: number
+  /** How full the context window is, 0–100. */
+  percent: number
+  used: number | null
+  size: number | null
   cost: { amount: number; currency: string } | null
 }
 
@@ -802,7 +804,12 @@ export function useAgent() {
           setPlan(message.entries)
           break
         case "usage":
-          setUsage({ used: message.used, size: message.size, cost: message.cost })
+          setUsage({
+            percent: message.percent,
+            used: message.used,
+            size: message.size,
+            cost: message.cost,
+          })
           break
         case "user_text":
           // Chunks of one replayed message are appended to the same entry.

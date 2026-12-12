@@ -96,8 +96,9 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "commands", commands: [{ name, description, hint }] }   the agent's slash commands
  *                                              (sent in a prompt as "/name input")
  *   { type: "plan", entries: [{ content, status }] }   the agent's task list (the whole list)
- *   { type: "usage", used, size, cost }        tokens in the context window, its size, and the
- *                                              session's cost { amount, currency } or null
+ *   { type: "usage", percent, used, size, cost }   how full the context window is (0–100), in
+ *                                              tokens too if known (else null), and the session's
+ *                                              cost { amount, currency } or null
  *   { type: "conversation", sessionId }        a new (null) or opened session replaces the
  *                                              conversation; an opened one replays its history
  *                                              (user_text, agent_text, agent_thought, tool_call), then "session".

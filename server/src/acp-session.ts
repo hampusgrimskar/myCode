@@ -24,6 +24,15 @@ export interface PlanStep {
   status: "pending" | "in_progress" | "completed"
 }
 
+export type Usage = {
+  /** How full the context window is, 0–100. */
+  percent: number
+  /** The same in tokens; Kiro reports only the percentage. */
+  used: number | null
+  size: number | null
+  cost: { amount: number; currency: string } | null
+}
+
 /** A slash command the agent offers (`available_commands_update`). */
 export interface Command {
   name: string
@@ -158,8 +167,8 @@ export type AgentEvent =
   | { type: "subagent"; info: SubagentInfo }
   /** The agent's plan (the whole list; empty: none). */
   | { type: "plan"; entries: PlanStep[] }
-  /** How full the context window is (tokens), and what the session cost so far if told. */
-  | { type: "usage"; used: number; size: number; cost: { amount: number; currency: string } | null }
+  /** How full the context window is, and what the session cost so far if told. */
+  | ({ type: "usage" } & Usage)
   /** The slash commands the agent offers (the whole list). */
   | { type: "commands"; commands: Command[] }
   /** The agent changed the selection itself (e.g. a new agent brings its own model). */
@@ -203,6 +212,15 @@ interface SessionModelState {
 }
 
 // Kiro extension notification: sent after the agent changes, with the agent's model.
+/** The parts of Kiro's `session_info_update._meta` that are shown. */
+interface KiroInfoMeta {
+  kiro?: {
+    kind?: string
+    usagePercentage?: number
+    credits?: Array<{ usage: number }>
+  }
+}
+
 const KIRO_AGENT_SWITCHED = "_kiro.dev/agent/switched"
 interface KiroAgentSwitched {
   sessionId: string
@@ -387,6 +405,8 @@ export class AgentSession {
     const messages = new Map<string, { sender: string | null; recipient: string | null; text: string }>()
     /** The session's own id; known at once for an opened one, else once session/new answered. */
     let rootId = openId
+    /** Kiro's context use and credits come one at a time; the latest of both is reported. */
+    const kiroUsage: Usage = { percent: 0, used: null, size: null, cost: null }
 
     const app = acp
       .client({ name: CLIENT_INFO.name })
@@ -473,7 +493,8 @@ export class AgentSession {
           })
         } else if (update.sessionUpdate === "usage_update") {
           const cost = update.cost ? { amount: update.cost.amount, currency: update.cost.currency } : null
-          onEvent({ type: "usage", used: update.used, size: update.size, cost })
+          const percent = update.size > 0 ? (update.used / update.size) * 100 : 0
+          onEvent({ type: "usage", percent, used: update.used, size: update.size, cost })
         } else if (update.sessionUpdate === "available_commands_update") {
           onEvent({
             type: "commands",
@@ -483,8 +504,19 @@ export class AgentSession {
               hint: c.input && "hint" in c.input ? String(c.input.hint) : null,
             })),
           })
-        } else if (update.sessionUpdate === "session_info_update" && update.title) {
-          onEvent({ type: "title", title: update.title })
+        } else if (update.sessionUpdate === "session_info_update") {
+          if (update.title) onEvent({ type: "title", title: update.title })
+          // Kiro has no usage_update: it puts the same into the session's info.
+          const kiro = (update._meta as KiroInfoMeta | null | undefined)?.kiro
+          if (child || !kiro) return
+          if (kiro.kind === "context_usage" && typeof kiro.usagePercentage === "number") {
+            kiroUsage.percent = kiro.usagePercentage
+          } else if (kiro.kind === "session_usage" && kiro.credits?.[0]) {
+            kiroUsage.cost = { amount: kiro.credits[0].usage, currency: "credits" }
+          } else {
+            return
+          }
+          onEvent({ type: "usage", ...kiroUsage })
         } else if (
           update.sessionUpdate === "tool_call" ||
           update.sessionUpdate === "tool_call_update"

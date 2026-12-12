@@ -351,6 +351,18 @@ const app = acp
       return { stopReason: "end_turn" }
     }
 
+    if (text === "kiro-usage") {
+      const info = (kiro) =>
+        client.notify(acp.methods.client.session.update, {
+          sessionId: params.sessionId,
+          update: { sessionUpdate: "session_info_update", _meta: { kiro } },
+        })
+      await info({ kind: "context_usage", usagePercentage: 12.5 })
+      await info({ kind: "session_usage", credits: [{ usage: 0.25, unit: "credit" }] })
+      await say("Counted.")
+      return { stopReason: "end_turn" }
+    }
+
     if (text === "env") {
       await say(`FAKE_AGENT_ENV=${process.env.FAKE_AGENT_ENV ?? "(unset)"}`)
       return { stopReason: "end_turn" }

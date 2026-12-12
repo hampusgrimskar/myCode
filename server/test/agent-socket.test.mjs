@@ -685,6 +685,17 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
+  test("Kiro's context usage and credits are forwarded as usage", async () => {
+    const c = await open(server)
+    c.prompt("kiro-usage")
+    const usage = await c.until((m) => m.type === "usage" && m.cost)
+    assert.deepEqual(
+      [usage.percent, usage.used, usage.cost],
+      [12.5, null, { amount: 0.25, currency: "credits" }]
+    )
+    c.socket.close()
+  })
+
   test("cancel with nothing running does nothing", async () => {
     const c = await open(server)
     c.socket.send(JSON.stringify({ type: "cancel" })) // no session yet
