@@ -33,7 +33,7 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk`) starts the chosen connector (`connectors.ts`: `kiro-cli acp`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 123 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 130 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -41,27 +41,24 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 Order, each on the one before: `feat/slash-commands`, `feat/attachments`, `feat/notifications`,
 `feat/plans-context`, `feat/session-cleanup`, `feat/queued-messages`, `feat/electron-builds`.
 Committed locally only; push / PRs / merge after the user has tested.
-- Done so far: nothing yet.
-- Next step: slash commands.
+- Done so far: all seven are implemented and committed, one per branch. 130 tests, lint, typecheck
+  and build pass on the top branch. New: `/` menu; image paste/drop and `@file` completion;
+  notifications; plan panel and context %; session search / rename / delete; queued messages;
+  `npm run package` (AppImage + .deb) and `.github/workflows/desktop.yml` (also the macOS .dmg).
+- Verified: features in the browser with the fake agent; with real Claude Code the commands, an
+  image, context %, the plan and deleting from Claude's history. Linux packages built; the unpacked
+  app (headless, `--no-sandbox`) started Claude Code and a terminal.
+- Not verified: installing the .deb, running the AppImage, anything on macOS, the CI workflow (needs
+  a push), desktop notifications as the OS shows them, Kiro CLI with any of the new features.
+- Next step: the user tries it; iterate, then push, PRs and merge in branch order.
 
 ## Next up
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Slash commands** (user): a `/` menu from the agent's `available_commands_update` (ignored today).
-2. **Attachments** (user): `@file` completion and pasting a screenshot / image into the prompt.
-3. **Notifications** (user): when a reply is done or an agent needs approval while the window is not
-   in front.
-4. **Electron builds for Linux and macOS** (user): installable apps (e.g. electron-builder): a `.deb`
-   (sets up the sandbox helper at install) and/or AppImage, and a macOS `.dmg`. Each built on its own
-   system or in CI (the Claude Code connector brings a per-platform binary). Agents must be found on
-   PATH when started from the Dock / launcher (minimal PATH); optionally the native folder picker.
-   macOS signing / notarization to be decided. Test on Ubuntu 24.04 and on the Mac.
-5. **Plans and context use** (user): the agent's task list from `session/update` `plan`, and how full
-   the context window is (`usage_update`).
-6. **Session cleanup** (user): rename, delete (V3 offers `session/delete`; titles come from the
-   agent) and search sessions.
-7. **Queued messages** (user): send a follow-up while a reply runs; it goes out when the turn ends.
+Items 1–7 (slash commands, attachments, notifications, Electron builds, plans, session cleanup,
+queued messages) are in progress above.
+
 8. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
    History tab, new branch. Next, in this order (user asked for stash, rebase, a history graph and
    remote branches on top of the original list): (c) ~~pull / push~~ (done; the ↓ count needs fetch, step d) with ahead/behind counts

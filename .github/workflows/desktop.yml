@@ -1,0 +1,32 @@
+# Builds the installable apps (see scripts/package.mjs). Each on its own system: the Claude Code
+# connector brings a program for the system it is installed on. Run it by hand from the Actions tab.
+name: Desktop apps
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: my-code-${{ runner.os }}
+          path: |
+            out/release/*.AppImage
+            out/release/*.deb
+            out/release/*.dmg

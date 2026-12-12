@@ -34,6 +34,17 @@ Run from the repo root:
 | `npm run build` / `lint` / `typecheck` | Build, lint or type-check all workspaces |
 | `npm test` | Run the server tests (`node:test`) |
 
+## Installable app
+
+`npm run package` builds the app for the system it runs on, into `out/release/`: an AppImage and a
+`.deb` on Linux, a `.dmg` on macOS. The "Desktop apps" workflow on GitHub (run by hand) builds
+both. Claude Code is included; Kiro CLI has to be installed, and is found through your shell's PATH.
+
+- **Linux:** `sudo apt install ./out/release/my-code_*_amd64.deb`. On Ubuntu 24.04 the AppImage may
+  refuse to start because of the sandbox restriction; prefer the `.deb`.
+- **macOS:** open the `.dmg` and drag MyCode to Applications. It is not notarized, so the first
+  start has to be allowed in System Settings → Privacy & Security.
+
 ## Access token
 
 The server only accepts `/api/*` and `/ws` requests that carry a secret token, so other web pages
