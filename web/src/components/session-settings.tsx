@@ -10,7 +10,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { InputGroupButton } from "@/components/ui/input-group"
-import { describeOption, type ConfigOption } from "@/lib/agent"
+import { QuotaDetails, UsageDetails } from "@/components/usage-details"
+import type { QuotaPool } from "@/lib/quota"
+import { describeOption, type ConfigOption, type Usage } from "@/lib/agent"
 
 interface SessionSettingsProps {
   /** Dialog title, e.g. "Claude Code settings". */
@@ -20,15 +22,30 @@ interface SessionSettingsProps {
   /** Values cannot be changed (session starting, reply running, ...). */
   locked: boolean
   onOptionChange: (optionId: string, value: string) => void
+  /** The context use, shown above the settings. */
+  usage: Usage | null
+  /** Sends /compact; only when the agent has it and nothing runs. */
+  onCompact?: () => void
+  /** The plan's limits, below the context window. */
+  quota: QuotaPool[]
 }
 
 /**
  * Cogwheel button for the prompt bar that opens the agent's other settings (Mode, Fast mode,
  * Agent, ...). A change applies at once to the current conversation.
  */
-export function SessionSettings({ title, options, locked, onOptionChange }: SessionSettingsProps) {
+export function SessionSettings({
+  title,
+  options,
+  locked,
+  onOptionChange,
+  usage,
+  onCompact,
+  quota,
+}: SessionSettingsProps) {
   const [open, setOpen] = useState(false)
-  if (options.length === 0) return null
+  const hasQuota = quota.some((pool) => pool.meters.length > 0)
+  if (options.length === 0 && !usage && !hasQuota) return null
 
   // The tooltip tells the current values without opening the dialog.
   const summary = options.map(describeOption).filter(Boolean).join(" · ")
@@ -53,6 +70,27 @@ export function SessionSettings({ title, options, locked, onOptionChange }: Sess
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription>Apply to this conversation.</DialogDescription>
           </DialogHeader>
+          {usage && (
+            <>
+              <UsageDetails
+                usage={usage}
+                onCompact={
+                  onCompact &&
+                  (() => {
+                    onCompact()
+                    setOpen(false)
+                  })
+                }
+              />
+              {(hasQuota || options.length > 0) && <hr className="border-border" />}
+            </>
+          )}
+          {hasQuota && (
+            <>
+              <QuotaDetails pools={quota} />
+              {options.length > 0 && <hr className="border-border" />}
+            </>
+          )}
           <div className="flex flex-col gap-4">
             {options.map((option) => (
               <div key={option.id} className="flex items-center justify-between gap-4">

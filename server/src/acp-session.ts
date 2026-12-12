@@ -31,6 +31,46 @@ export type Usage = {
   used: number | null
   size: number | null
   cost: { amount: number; currency: string } | null
+  /** The model the usage belongs to, if told (Claude Code). */
+  model?: string | null
+  /** What fills the context window, if told (Kiro): e.g. "Tools", 5,000 tokens, 2.5%. */
+  parts?: Array<{ name: string; tokens: number | null; percent: number }> | null
+}
+
+/** One limit of the account's plan, e.g. Claude's "5-hour limit" (ACP `quota/status`). */
+export type QuotaMeter = {
+  label: string
+  /** 0–100, if known. */
+  usedPercent: number | null
+  /** ISO 8601 time it resets, if known. */
+  resetsAt: string | null
+  /** "ok", "warning" or "exceeded", if told. */
+  status: string | null
+}
+
+/** A group of limits, e.g. "Plan usage" or "Extra usage". */
+export type QuotaPool = { label: string; state: string; meters: QuotaMeter[] }
+
+// Unstable ACP methods (not in the SDK's stable surface yet): the account's plan limits, asked
+// for and pushed. Claude Code's adapter offers them (`agentCapabilities.quota`).
+const QUOTA_STATUS = "quota/status"
+const QUOTA_STATUS_UPDATE = "quota/status_update"
+
+/** The plan's limits from a `quota/status` answer or `quota/status_update`. */
+function readQuota(value: unknown): QuotaPool[] {
+  const pools = (value as { pools?: unknown } | null)?.pools
+  if (!Array.isArray(pools)) return []
+  const text = (v: unknown) => (typeof v === "string" ? v : null)
+  return pools.map((pool) => ({
+    label: text(pool?.label) ?? "Usage",
+    state: text(pool?.state) ?? "available",
+    meters: (Array.isArray(pool?.meters) ? pool.meters : []).map((meter: Record<string, unknown>) => ({
+      label: text(meter?.label) ?? "Limit",
+      usedPercent: typeof meter?.usedPercent === "number" ? meter.usedPercent : null,
+      resetsAt: text(meter?.resetsAt),
+      status: text(meter?.status),
+    })),
+  }))
 }
 
 /** A slash command the agent offers (`available_commands_update`). */
@@ -169,6 +209,8 @@ export type AgentEvent =
   | { type: "plan"; entries: PlanStep[] }
   /** How full the context window is, and what the session cost so far if told. */
   | ({ type: "usage" } & Usage)
+  /** The account's plan limits (the whole list), e.g. Claude's 5-hour and weekly limits. */
+  | { type: "quota"; pools: QuotaPool[] }
   /** The slash commands the agent offers (the whole list). */
   | { type: "commands"; commands: Command[] }
   /** The agent changed the selection itself (e.g. a new agent brings its own model). */
@@ -198,6 +240,18 @@ const CANCEL_SETTLE_MS = 500
 /** Invalid input from the user (unknown agent, model, ...). The session stays usable. */
 export class UserError extends Error {}
 
+/** A prompt refused because a limit of the account is reached (ACP error -32003). */
+export class QuotaExceeded extends UserError {
+  constructor(
+    message: string,
+    /** ISO 8601 time the limit resets, if told. */
+    readonly resetsAt: string | null
+  ) {
+    super(message)
+  }
+}
+
+
 /** The start of an agent was called off (the user chose something else meanwhile). */
 export class StartCancelled extends Error {
   constructor() {
@@ -218,7 +272,33 @@ interface KiroInfoMeta {
     kind?: string
     usagePercentage?: number
     credits?: Array<{ usage: number }>
+    contextUsage?: { usagePercentage?: number }
+    breakdown?: Record<string, { tokens?: number; percent?: number } | undefined>
   }
+}
+
+/** Names for the parts of Kiro's context breakdown; others are spelled out from their key. */
+const KIRO_PARTS: Record<string, string> = {
+  contextFiles: "Context files",
+  tools: "Tools",
+  memory: "Memory",
+  kiroResponses: "Kiro's replies",
+  yourPrompts: "Your prompts",
+  sessionFiles: "Session files",
+}
+
+function kiroParts(breakdown: NonNullable<NonNullable<KiroInfoMeta["kiro"]>["breakdown"]>) {
+  return Object.entries(breakdown).flatMap(([key, part]) =>
+    typeof part?.percent === "number"
+      ? [
+          {
+            name: KIRO_PARTS[key] ?? key.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase()),
+            tokens: typeof part.tokens === "number" ? part.tokens : null,
+            percent: part.percent,
+          },
+        ]
+      : []
+  )
 }
 
 const KIRO_AGENT_SWITCHED = "_kiro.dev/agent/switched"
@@ -234,6 +314,17 @@ const KIRO_METADATA = "_kiro.dev/metadata"
 interface KiroMetadata {
   sessionId: string
   reasoning?: { support?: string; effort?: string | null; effortLevels?: string[] } | null
+}
+
+// Kiro V3 extension request: compacts the session (Kiro's `/compact`). Kiro's built-in commands
+// are not in `available_commands_update` (that lists its skills), and a "/compact" prompt goes to
+// the model as text; this method is listed in `agentCapabilities._meta.kiro.extensionMethods`.
+const KIRO_COMPACT = "_kiro/session/compact"
+/** The command added to Kiro's list for it. */
+const KIRO_COMPACT_COMMAND: Command = {
+  name: "compact",
+  description: "Summarize the conversation to free up the context window",
+  hint: null,
 }
 
 // Kiro extension request: runs a slash command. Used for `/effort <level>`.
@@ -329,6 +420,8 @@ export class AgentSession {
   canLoad = false
   /** The agent takes images in prompts. */
   canImage = false
+  /** "/compact" is run with Kiro's compact method instead of being sent as a prompt. */
+  canCompact = false
 
   private constructor(
     readonly connector: Connector,
@@ -406,7 +499,9 @@ export class AgentSession {
     /** The session's own id; known at once for an opened one, else once session/new answered. */
     let rootId = openId
     /** Kiro's context use and credits come one at a time; the latest of both is reported. */
-    const kiroUsage: Usage = { percent: 0, used: null, size: null, cost: null }
+    const kiroUsage: Usage = { percent: 0, used: null, size: null, cost: null, parts: null }
+    /** Kiro can compact the session (KIRO_COMPACT); known once `initialize` answered. */
+    let kiroCompact = false
 
     const app = acp
       .client({ name: CLIENT_INFO.name })
@@ -494,22 +589,34 @@ export class AgentSession {
         } else if (update.sessionUpdate === "usage_update") {
           const cost = update.cost ? { amount: update.cost.amount, currency: update.cost.currency } : null
           const percent = update.size > 0 ? (update.used / update.size) * 100 : 0
-          onEvent({ type: "usage", percent, used: update.used, size: update.size, cost })
-        } else if (update.sessionUpdate === "available_commands_update") {
+          const model = (update._meta as Record<string, unknown> | null | undefined)?.["_claude/model"]
           onEvent({
-            type: "commands",
-            commands: update.availableCommands.map((c) => ({
-              name: c.name,
-              description: c.description,
-              hint: c.input && "hint" in c.input ? String(c.input.hint) : null,
-            })),
+            type: "usage",
+            percent,
+            used: update.used,
+            size: update.size,
+            cost,
+            model: typeof model === "string" ? model : null,
           })
+        } else if (update.sessionUpdate === "available_commands_update") {
+          const commands: Command[] = update.availableCommands.map((c) => ({
+            name: c.name,
+            description: c.description,
+            hint: c.input && "hint" in c.input ? String(c.input.hint) : null,
+          }))
+          if (kiroCompact && !commands.some((c) => c.name === "compact")) commands.push(KIRO_COMPACT_COMMAND)
+          onEvent({ type: "commands", commands })
         } else if (update.sessionUpdate === "session_info_update") {
           if (update.title) onEvent({ type: "title", title: update.title })
           // Kiro has no usage_update: it puts the same into the session's info.
           const kiro = (update._meta as KiroInfoMeta | null | undefined)?.kiro
           if (child || !kiro) return
-          if (kiro.kind === "context_usage" && typeof kiro.usagePercentage === "number") {
+          if (kiro.breakdown) {
+            kiroUsage.parts = kiroParts(kiro.breakdown)
+            if (typeof kiro.contextUsage?.usagePercentage === "number") {
+              kiroUsage.percent = kiro.contextUsage.usagePercentage
+            }
+          } else if (kiro.kind === "context_usage" && typeof kiro.usagePercentage === "number") {
             kiroUsage.percent = kiro.usagePercentage
           } else if (kiro.kind === "session_usage" && kiro.credits?.[0]) {
             kiroUsage.cost = { amount: kiro.credits[0].usage, currency: "credits" }
@@ -588,6 +695,11 @@ export class AgentSession {
           }
         }
       )
+      .onNotification(
+        QUOTA_STATUS_UPDATE,
+        (params) => params,
+        ({ params }) => onEvent({ type: "quota", pools: readQuota(params) })
+      )
       .onRequest(acp.methods.client.session.requestPermission, async ({ params, signal }) => {
         const call = { ...toolCalls.get(params.toolCall.toolCallId), ...params.toolCall }
         const input = call.rawInput as { command?: unknown } | null | undefined
@@ -641,6 +753,10 @@ export class AgentSession {
       if (openId !== undefined && !init.agentCapabilities?.loadSession) {
         throw new UserError(`${connector.name} cannot open saved sessions`)
       }
+      const extensions = (
+        init.agentCapabilities?._meta as { kiro?: { extensionMethods?: unknown } } | null | undefined
+      )?.kiro?.extensionMethods
+      kiroCompact = Array.isArray(extensions) && extensions.includes(KIRO_COMPACT)
       const response =
         openId === undefined
           ? await Promise.race([
@@ -664,6 +780,14 @@ export class AgentSession {
       rootId = response.sessionId
       session.canLoad = Boolean(init.agentCapabilities?.loadSession)
       session.canImage = Boolean(init.agentCapabilities?.promptCapabilities?.image)
+      session.canCompact = kiroCompact
+      // The plan's limits (Claude Code); later changes come as quota/status_update.
+      if ((init.agentCapabilities as { quota?: unknown } | undefined)?.quota) {
+        connection.agent.request(QUOTA_STATUS, {}).then(
+          (status) => onEvent({ type: "quota", pools: readQuota(status) }),
+          () => {}
+        )
+      }
       if (response.modes) {
         session.legacy.agents = response.modes.availableModes.map((m) =>
           choice(m.id, m.name, m.description)
@@ -831,6 +955,14 @@ export class AgentSession {
     }
   }
 
+  /** Kiro's `/compact`: the agent goes on from a summary of the conversation. */
+  async compact() {
+    const result = await this.connection.agent.request<{ success?: boolean }>(KIRO_COMPACT, {
+      sessionId: this.sessionId,
+    })
+    if (!result?.success) throw new UserError(`${this.connector.name} could not compact the conversation`)
+  }
+
   /** Sends one prompt; resolves when the agent ends its turn. */
   async prompt(text: string, images: Image[] = []): Promise<acp.StopReason> {
     if (images.length > 0 && !this.canImage) throw new UserError(`${this.connector.name} does not take images`)
@@ -851,6 +983,16 @@ export class AgentSession {
         prompt,
       })
       return response.stopReason
+    } catch (error) {
+      const { code, message, data } = (error ?? {}) as { code?: number; message?: string; data?: unknown }
+      if (code === -32003) {
+        const resetsAt = (data as { resetsAt?: unknown } | null)?.resetsAt
+        throw new QuotaExceeded(
+          `${this.connector.name}: a usage limit of your plan is reached${message && message !== "Quota exceeded" ? ` (${message})` : ""}.`,
+          typeof resetsAt === "string" ? resetsAt : null
+        )
+      }
+      throw error
     } finally {
       this.prompting = false
     }

@@ -34,6 +34,18 @@ const slowStart = Number(process.argv.find((a) => a.startsWith("--slow-start="))
 // session/list and session/load: a new session is titled "New Session" until its first prompt
 // names it after the prompt; like Kiro, it keeps the folder it was created in, also when it is
 // opened in another one.
+/** The plan's limits it reports, like Claude Code's. */
+const QUOTA = [
+  {
+    poolId: "plan",
+    label: "Plan usage",
+    state: "available",
+    meters: [
+      { meterId: "five_hour", label: "5-hour limit", usedPercent: 85, resetsAt: "2030-01-01T10:00:00.000Z" },
+      { meterId: "seven_day", label: "Weekly limit", usedPercent: 20, resetsAt: "2030-01-05T10:00:00.000Z" },
+    ],
+  },
+]
 const v3 = process.argv.includes("--v3")
 const STORE =
   process.argv.find((a) => a.startsWith("--store="))?.slice("--store=".length) ??
@@ -95,7 +107,16 @@ const app = acp
       protocolVersion: acp.PROTOCOL_VERSION,
       agentCapabilities: {
         promptCapabilities: { image: true },
-        ...(v3 ? { loadSession: true, sessionCapabilities: { list: {}, delete: {} } } : {}),
+        ...(v3
+          ? {
+              loadSession: true,
+              sessionCapabilities: { list: {}, delete: {} },
+              // Like Kiro V3: its own compact method.
+              _meta: { kiro: { extensionMethods: ["_kiro/session/compact"] } },
+              // Like Claude Code: the plan's limits (quota/status).
+              quota: {},
+            }
+          : {}),
       },
       authMethods: [],
     }
@@ -226,6 +247,16 @@ const app = acp
       return { success: true, message: `Effort set to ${value}` }
     }
   )
+  .onRequest(
+    "quota/status",
+    (params) => params,
+    () => ({ pools: QUOTA })
+  )
+  .onRequest(
+    "_kiro/session/compact",
+    (params) => params,
+    () => ({ success: true })
+  )
   .onRequest(acp.methods.agent.session.delete, async ({ params }) => {
     const store = loadStore()
     delete store[params.sessionId]
@@ -317,6 +348,23 @@ const app = acp
       for (const on of [child, root]) await message(on, `result-${child}`, child, root, "It is read in config.ts.")
       await update(root, { sessionUpdate: "subagent_update", sessionId: child, state: { state: "idle", stopReason: "end_turn" } })
       await say("The helper found it.")
+      return { stopReason: "end_turn" }
+    }
+
+    if (text === "limit") {
+      // Like Claude Code when a limit of the plan is reached.
+      throw new acp.RequestError(-32003, "Quota exceeded", { resetsAt: "2030-01-01T10:00:00.000Z" })
+    }
+
+    if (text === "skills") {
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "a-skill", description: "A skill" }],
+        },
+      })
+      await say("Skills.")
       return { stopReason: "end_turn" }
     }
 
