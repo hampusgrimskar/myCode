@@ -31,6 +31,10 @@ export type Usage = {
   used: number | null
   size: number | null
   cost: { amount: number; currency: string } | null
+  /** The model the usage belongs to, if told (Claude Code). */
+  model?: string | null
+  /** What fills the context window, if told (Kiro): e.g. "Tools", 5,000 tokens, 2.5%. */
+  parts?: Array<{ name: string; tokens: number | null; percent: number }> | null
 }
 
 /** A slash command the agent offers (`available_commands_update`). */
@@ -218,7 +222,33 @@ interface KiroInfoMeta {
     kind?: string
     usagePercentage?: number
     credits?: Array<{ usage: number }>
+    contextUsage?: { usagePercentage?: number }
+    breakdown?: Record<string, { tokens?: number; percent?: number } | undefined>
   }
+}
+
+/** Names for the parts of Kiro's context breakdown; others are spelled out from their key. */
+const KIRO_PARTS: Record<string, string> = {
+  contextFiles: "Context files",
+  tools: "Tools",
+  memory: "Memory",
+  kiroResponses: "Kiro's replies",
+  yourPrompts: "Your prompts",
+  sessionFiles: "Session files",
+}
+
+function kiroParts(breakdown: NonNullable<NonNullable<KiroInfoMeta["kiro"]>["breakdown"]>) {
+  return Object.entries(breakdown).flatMap(([key, part]) =>
+    typeof part?.percent === "number"
+      ? [
+          {
+            name: KIRO_PARTS[key] ?? key.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase()),
+            tokens: typeof part.tokens === "number" ? part.tokens : null,
+            percent: part.percent,
+          },
+        ]
+      : []
+  )
 }
 
 const KIRO_AGENT_SWITCHED = "_kiro.dev/agent/switched"
@@ -419,7 +449,7 @@ export class AgentSession {
     /** The session's own id; known at once for an opened one, else once session/new answered. */
     let rootId = openId
     /** Kiro's context use and credits come one at a time; the latest of both is reported. */
-    const kiroUsage: Usage = { percent: 0, used: null, size: null, cost: null }
+    const kiroUsage: Usage = { percent: 0, used: null, size: null, cost: null, parts: null }
     /** Kiro can compact the session (KIRO_COMPACT); known once `initialize` answered. */
     let kiroCompact = false
 
@@ -509,7 +539,15 @@ export class AgentSession {
         } else if (update.sessionUpdate === "usage_update") {
           const cost = update.cost ? { amount: update.cost.amount, currency: update.cost.currency } : null
           const percent = update.size > 0 ? (update.used / update.size) * 100 : 0
-          onEvent({ type: "usage", percent, used: update.used, size: update.size, cost })
+          const model = (update._meta as Record<string, unknown> | null | undefined)?.["_claude/model"]
+          onEvent({
+            type: "usage",
+            percent,
+            used: update.used,
+            size: update.size,
+            cost,
+            model: typeof model === "string" ? model : null,
+          })
         } else if (update.sessionUpdate === "available_commands_update") {
           const commands: Command[] = update.availableCommands.map((c) => ({
             name: c.name,
@@ -523,7 +561,12 @@ export class AgentSession {
           // Kiro has no usage_update: it puts the same into the session's info.
           const kiro = (update._meta as KiroInfoMeta | null | undefined)?.kiro
           if (child || !kiro) return
-          if (kiro.kind === "context_usage" && typeof kiro.usagePercentage === "number") {
+          if (kiro.breakdown) {
+            kiroUsage.parts = kiroParts(kiro.breakdown)
+            if (typeof kiro.contextUsage?.usagePercentage === "number") {
+              kiroUsage.percent = kiro.contextUsage.usagePercentage
+            }
+          } else if (kiro.kind === "context_usage" && typeof kiro.usagePercentage === "number") {
             kiroUsage.percent = kiro.usagePercentage
           } else if (kiro.kind === "session_usage" && kiro.credits?.[0]) {
             kiroUsage.cost = { amount: kiro.credits[0].usage, currency: "credits" }

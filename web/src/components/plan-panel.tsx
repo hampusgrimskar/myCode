@@ -70,41 +70,30 @@ export function PlanButton({ plan, running }: { plan: PlanStep[]; running: boole
   )
 }
 
-const tokens = (n: number) =>
+export const tokens = (n: number) =>
   n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
 
-/**
- * "12% context", with the numbers and the cost in the tooltip. From 80% on it turns amber and,
- * if the agent can shorten the conversation, offers to.
- */
-export function ContextUsage({ usage, onCompact }: { usage: Usage | null; onCompact?: () => void }) {
+/** The cost line: "$0.50" for USD, else "0.10 credits". */
+export const costText = (cost: NonNullable<Usage["cost"]>) =>
+  cost.currency === "USD" ? `$${cost.amount.toFixed(2)}` : `${cost.amount.toFixed(2)} ${cost.currency}`
+
+/** "12%" in the prompt bar; amber from 80%. The details are in the settings dialog. */
+export function ContextUsage({ usage }: { usage: Usage | null }) {
   if (!usage) return null
   const percent = Math.round(usage.percent)
   const counts =
     usage.used !== null && usage.size !== null
-      ? `${tokens(usage.used)} of ${tokens(usage.size)} tokens in the context window`
-      : `${percent}% of the context window is used`
-  const cost = usage.cost ? ` · ${usage.cost.amount.toFixed(2)} ${usage.cost.currency} this session` : ""
-  const full = percent >= 80
+      ? `${tokens(usage.used)} of ${tokens(usage.size)} tokens`
+      : `${percent}% used`
   return (
-    <span className="flex shrink-0 items-center gap-1">
-      <span
-        title={`${counts}${cost}`}
-        className={cn("text-xs text-muted-foreground", full && "text-amber-600 dark:text-amber-400")}
-      >
-        {percent}% context
-      </span>
-      {full && onCompact && (
-        <Button
-          variant="ghost"
-          size="xs"
-          title="Send /compact: the agent summarizes the conversation to free up the context window"
-          onClick={onCompact}
-          className="text-amber-600 hover:text-amber-700 dark:text-amber-400"
-        >
-          Compact
-        </Button>
+    <span
+      title={`Context window: ${counts}. Details under Settings.`}
+      className={cn(
+        "shrink-0 px-1 text-xs text-muted-foreground tabular-nums",
+        percent >= 80 && "text-amber-600 dark:text-amber-400"
       )}
+    >
+      {percent}%
     </span>
   )
 }

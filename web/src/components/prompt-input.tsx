@@ -3,6 +3,7 @@ import { ArrowUpIcon, BrainIcon, ImagePlusIcon, SquareIcon, XIcon } from "lucide
 
 import { ChoiceSelect } from "@/components/choice-select"
 import { SuggestionMenu, type Suggestion } from "@/components/command-menu"
+import { ContextUsage } from "@/components/plan-panel"
 import { SessionSettings } from "@/components/session-settings"
 import {
   InputGroup,
@@ -10,7 +11,14 @@ import {
   InputGroupButton,
   InputGroupTextarea,
 } from "@/components/ui/input-group"
-import { isMainOption, type Command, type ConfigOption, type Image, type QueuedMessage } from "@/lib/agent"
+import {
+  isMainOption,
+  type Command,
+  type ConfigOption,
+  type Image,
+  type QueuedMessage,
+  type Usage,
+} from "@/lib/agent"
 import { cn } from "@/lib/utils"
 import { IMAGE_TYPES, matchFiles, MAX_IMAGE_BYTES, MAX_IMAGES, readImage, useFiles } from "@/lib/attachments"
 
@@ -28,6 +36,10 @@ interface PromptInputProps {
   pickers: Pickers
   /** The agent's slash commands. */
   commands: Command[]
+  /** How full the context window is: a percentage by the pickers, details under the cogwheel. */
+  usage: Usage | null
+  /** Sends /compact (offered with the details); undefined when it cannot run. */
+  onCompact?: () => void
   /** Messages waiting for the reply to end. */
   queue: QueuedMessage[]
   onRemoveQueued: (id: string) => void
@@ -51,6 +63,8 @@ interface PromptInputProps {
 export function PromptInput({
   pickers,
   commands,
+  usage,
+  onCompact,
   queue,
   onRemoveQueued,
   returned,
@@ -298,6 +312,7 @@ export function PromptInput({
               />
             </>
           )}
+          <ContextUsage usage={usage} />
           {/* Model and effort here; the agent's other settings behind the cogwheel. */}
           {options?.filter(isMainOption).map((option) => (
             <ChoiceSelect
@@ -320,6 +335,8 @@ export function PromptInput({
             options={options?.filter((o) => !isMainOption(o)) ?? []}
             locked={locked}
             onOptionChange={pickers.onOptionChange}
+            usage={usage}
+            onCompact={onCompact}
           />
           {/* aria-disabled, not disabled: InputGroup dims itself when any child is disabled. */}
           {running && (

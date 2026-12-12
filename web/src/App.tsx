@@ -9,7 +9,7 @@ import { ChangesPanel } from "@/components/changes-panel"
 import { DirectoryPicker } from "@/components/directory-picker"
 import { Logo } from "@/components/logo"
 import { NotificationPrompt } from "@/components/notification-controls"
-import { ContextUsage, PlanButton } from "@/components/plan-panel"
+import { PlanButton } from "@/components/plan-panel"
 import { SessionTitle } from "@/components/session-title"
 import { PromptInput } from "@/components/prompt-input"
 import { ResizeHandle } from "@/components/resize-handle"
@@ -358,7 +358,7 @@ export function App() {
               {notifications.undecided && entries.length > 0 && (
                 <NotificationPrompt setting={notifications} />
               )}
-              {(agent.gitBranch || agent.usage || agent.plan.length > 0) && (
+              {(agent.gitBranch || agent.plan.length > 0) && (
                 // Wraps on narrow windows: the right-hand group moves to a line of its own.
                 <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 pb-1">
                   {agent.gitBranch && (
@@ -389,30 +389,26 @@ export function App() {
                     </Button>
                   )}
                   <PlanButton plan={agent.plan} running={running} />
-                  <div className="ml-auto flex min-w-0 items-center gap-1">
-                    <ContextUsage
-                      usage={agent.usage}
-                      onCompact={canCompact ? () => agent.send("/compact") : undefined}
-                    />
-                    {agent.gitSync && (
-                      <>
-                        <SyncNote
-                          result={agent.syncResult}
-                          onClear={agent.clearSync}
-                        />
-                        <SyncButtons
-                          sync={agent.gitSync}
-                          result={agent.syncResult}
-                          disabled={!connected || running}
-                          onSync={agent.sync}
-                        />
-                      </>
-                    )}
-                  </div>
+                  {agent.gitSync && (
+                    <div className="ml-auto flex min-w-0 items-center gap-1">
+                      <SyncNote
+                        result={agent.syncResult}
+                        onClear={agent.clearSync}
+                      />
+                      <SyncButtons
+                        sync={agent.gitSync}
+                        result={agent.syncResult}
+                        disabled={!connected || running}
+                        onSync={agent.sync}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
               <PromptInput
                 commands={agent.commands}
+                usage={agent.usage}
+                onCompact={canCompact ? () => agent.send("/compact") : undefined}
                 queue={agent.queue}
                 onRemoveQueued={agent.removeQueued}
                 returned={agent.returned}

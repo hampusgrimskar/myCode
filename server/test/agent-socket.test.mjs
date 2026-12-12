@@ -703,6 +703,21 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
+  test("the last context use of a session is shown again when it is opened", async () => {
+    const c = await open(server)
+    c.prompt("plan", "v3")
+    await c.until((m) => m.type === "turn_end")
+    const { sessionId } = c.lastSession
+    send(c, { type: "new_session", connectorId: "v3" })
+    await c.until((m) => m.type === "session" && m.sessionId !== sessionId)
+    c.messages.length = 0
+    send(c, { type: "open_session", connectorId: "v3", sessionId })
+    // The fake agent, like Claude Code, reports none when a session is loaded.
+    const usage = await c.until((m) => m.type === "usage")
+    assert.deepEqual([usage.percent, usage.used, usage.size], [85, 170000, 200000])
+    c.socket.close()
+  })
+
   test("Kiro's context usage and credits are forwarded as usage", async () => {
     const c = await open(server)
     c.prompt("kiro-usage")

@@ -2,6 +2,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
+import type { Usage } from "./acp-session.js"
+
 /** Where the sessions started in MyCode are kept. */
 export const DEFAULT_SESSIONS_FILE = path.join(os.homedir(), ".my-code", "sessions.json")
 
@@ -22,6 +24,8 @@ export interface StoredSession {
   updatedAt: string
   /** The user named it: the agent's titles no longer replace it. */
   renamed?: boolean
+  /** How full its context window was last (agents report it only during a reply). */
+  usage?: Usage
 }
 
 const key = (connectorId: string, sessionId: string) => `${connectorId}\u0000${sessionId}`
@@ -83,7 +87,7 @@ export class SessionStore {
   async update(
     connectorId: string,
     sessionId: string,
-    changes: Partial<Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed">>
+    changes: Partial<Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "usage">>
   ) {
     const sessions = await this.load()
     const stored = sessions.get(key(connectorId, sessionId))

@@ -129,6 +129,10 @@ export interface Usage {
   used: number | null
   size: number | null
   cost: { amount: number; currency: string } | null
+  /** The model it belongs to, if told. */
+  model?: string | null
+  /** What fills the context window, if told (Kiro). */
+  parts?: Array<{ name: string; tokens: number | null; percent: number }> | null
 }
 
 /** A message waiting for the reply to end. */
@@ -841,6 +845,8 @@ export function useAgent() {
             used: message.used,
             size: message.size,
             cost: message.cost,
+            model: message.model ?? null,
+            parts: message.parts ?? null,
           })
           break
         case "user_text":

@@ -102,9 +102,11 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "commands", commands: [{ name, description, hint }] }   the agent's slash commands
  *                                              (sent in a prompt as "/name input")
  *   { type: "plan", entries: [{ content, status }] }   the agent's task list (the whole list)
- *   { type: "usage", percent, used, size, cost }   how full the context window is (0–100), in
- *                                              tokens too if known (else null), and the session's
- *                                              cost { amount, currency } or null
+ *   { type: "usage", percent, used, size, cost, model?, parts? }   how full the context window
+ *                                              is (0–100), in tokens too if known (else null), the
+ *                                              session's cost { amount, currency } or null, the
+ *                                              model, and what fills it ([{ name, tokens, percent }]);
+ *                                              also the last one known when a session is opened
  *   { type: "conversation", sessionId }        a new (null) or opened session replaces the
  *                                              conversation; an opened one replays its history
  *                                              (user_text, agent_text, agent_thought, tool_call), then "session".
@@ -650,6 +652,11 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           if (event.type === "commands" || event.type === "plan" || event.type === "usage") {
             slot.state.set(event.type, event)
             if (slot === view) send(event)
+            // Kept, to show again when the session is opened later.
+            if (event.type === "usage" && slot.session) {
+              const { type: _, ...usage } = event
+              void sessionStore.update(slot.session.connector.id, slot.session.id, { usage })
+            }
             return
           }
           if (quiet && !started && event.type !== "config_changed") return
@@ -965,6 +972,13 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       }
       send({ type: "conversation", sessionId })
       await ensureSession(connectorId, sessionId)
+      // Agents report the context use only during a reply: until then, the last one known.
+      const usage = (await sessionStore.get(connectorId, sessionId))?.usage
+      if (usage && view && !view.state.has("usage")) {
+        const message = { type: "usage", ...usage }
+        view.state.set("usage", message)
+        send(message)
+      }
     },
   }
 
