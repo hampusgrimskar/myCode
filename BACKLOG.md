@@ -3,7 +3,7 @@
 The single source of truth for where this project stands. Read it at the start of every
 session and update it before you finish (see "Working with the backlog" in AGENTS.md).
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
 
 ## Project goal
 
@@ -37,7 +37,54 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 
 ## In progress
 
-_Nothing in progress._
+### Subagents (branch `feat/subagents`)
+- Why (user): show the work an agent hands to its helper agents (agent-started only; user-started
+  delegation is a separate idea, not in this task).
+- UX agreed: inline first. A card in the parent's conversation where the subagent was started
+  (type / task, live status, elapsed time, tool-call count, its current step, its result folded
+  when done); clicking it opens its full transcript in the right panel (live). Maybe later:
+  running subagents as children of their session in the sidebar. Final shape depends on what
+  the agents send over ACP.
+- Done so far: research for Claude Code (probe `.agent/probe/subagents.mjs`, git-ignored; probe
+  sessions deleted). ACP v1 has subagents in our SDK (2.13.2) and claude-agent-acp 0.117 uses them
+  once the client declares `clientCapabilities.subagents: {}`:
+  - parent gets `subagent_update` {sessionId (child), title (task), description (agent type, e.g.
+    "Explore"), capabilities.cancel, state running / idle+stopReason / requires_action / unknown};
+  - the task and the result are `session_message` updates (sender / recipient session ids), sent
+    on both sessions; the parent then shows **no** Agent tool call;
+  - the child's own updates (thoughts, tool calls, config) come as `session/update` with the
+    child's sessionId; cancel = `session/cancel` on the child; `session/load` replays children.
+  - Without the capability (today) the subagent's tool calls come flat in the parent, with
+    `_meta.claudeCode.parentToolUseId` = the Agent tool call's id; our handler ignores
+    `params.sessionId`, so with the capability on, child updates would mix into the parent.
+  - Not seen yet: a permission request from a child (Explore needed none), background subagents.
+  - Kiro: not installed on this machine (user: this one uses Claude Code); check on the Mac later.
+- Server: `acp-session.ts` declares `subagents: {}`, keeps the announced children (also nested),
+  routes updates by sessionId (unknown sessions dropped; a child's settings, title, mode never touch
+  the session), task / result from `session_message` (+ `_chunk`), on the parent's copy only;
+  `cancelSubagent(id)`. `/ws`: "subagent" message (whole state, logged for reopening),
+  `subagent: id` on agent_text / agent_thought / user_text / tool_call / permission_request,
+  `cancel_subagent`. Fake agent `subagent`, `subagent-permission`, `subagent-slow`; 122 tests pass.
+- Web: `lib/agent.ts` keeps `subagents` (state + own entries; entry updates are shared pure
+  functions); a `{ role: "subagent" }` entry places the card. `components/subagent-card.tsx` (title,
+  type, status: Running · time · current step / Needs approval / Done · n tool calls · time /
+  Stopped / Failed; the child's open questions answerable in the card; result folded),
+  `components/subagent-panel.tsx` (right panel: task, its conversation, result, own Stop, back to the
+  parent for nested ones), `components/chat-entry.tsx` (Entry moved out of App.tsx), a Subagents
+  button in the right bar (count of working ones). A subagent's question counts as waiting.
+- Verified in the browser (light + dark, no console errors): fake agent (question in the card,
+  panel, Stop stops only the child); real Claude Code (Explore subagent live with its current file,
+  pickers unchanged, panel with task / tool calls / result, reopened session replays it). Test
+  sessions deleted. Typecheck, lint, build OK.
+- User feedback, fixed: (1) a background subagent showed Claude Code's "Async agent launched…"
+  answer as its result: claude-agent-acp 0.117 holds it back only for `run_in_background: true`, but
+  Claude Code backgrounds subagents on its own (seen in the user's session: 4 launches without the
+  flag); the server now never takes that text as a result (`BACKGROUND_LAUNCH_ACK`), the real one
+  comes with the hand-back. Fake `subagent-background` + test (123 pass). Worth reporting upstream.
+  (2) The panel header is a switcher (dropdown of all subagents with status icon, "2 of 4") when
+  there is more than one. Both checked in the browser with the fake agent.
+- Next step: user's go, then commit (BACKLOG with it), PR. Not seen with a real agent yet: a child's
+  permission request, background subagents (turn ends while a child runs). Kiro: check on the Mac.
 
 ## Next up
 

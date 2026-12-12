@@ -1,11 +1,11 @@
-import { SquareTerminalIcon } from "lucide-react"
+import { BotIcon, SquareTerminalIcon } from "lucide-react"
 import type { ReactNode } from "react"
 
 import { GitIcon } from "@/components/git-icon"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-export type RightPanel = "git" | "terminal"
+export type RightPanel = "git" | "terminal" | "subagent"
 
 interface RightBarProps {
   /** The panel that is open, if any. */
@@ -14,6 +14,9 @@ interface RightBarProps {
   hasGit: boolean
   /** Files changed since the last commit, shown on the git button. */
   changed: number
+  /** Subagents of the conversation, and how many of them work; none: no subagent button. */
+  subagents: number
+  subagentsWorking: number
   onToggle: (panel: RightPanel) => void
 }
 
@@ -48,9 +51,9 @@ function BarButton({
 
 /**
  * The narrow bar at the right edge of the window: one button per panel that can open on the
- * right (Git, Terminal). It sits on its own shade like the sessions panel on the left.
+ * right (Git, Terminal, and Subagents once the agent started one). It sits on its own shade like the sessions panel on the left.
  */
-export function RightBar({ active, hasGit, changed, onToggle }: RightBarProps) {
+export function RightBar({ active, hasGit, changed, subagents, subagentsWorking, onToggle }: RightBarProps) {
   return (
     <nav
       aria-label="Panels"
@@ -77,6 +80,20 @@ export function RightBar({ active, hasGit, changed, onToggle }: RightBarProps) {
       >
         <SquareTerminalIcon />
       </BarButton>
+      {subagents > 0 && (
+        <BarButton
+          label={active === "subagent" ? "Hide subagents" : "Show subagents"}
+          active={active === "subagent"}
+          onClick={() => onToggle("subagent")}
+        >
+          <BotIcon />
+          {subagentsWorking > 0 && (
+            <span className="absolute top-0.5 right-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] leading-4 text-primary-foreground">
+              {subagentsWorking}
+            </span>
+          )}
+        </BarButton>
+      )}
     </nav>
   )
 }

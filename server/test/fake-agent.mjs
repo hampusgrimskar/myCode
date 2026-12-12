@@ -11,6 +11,15 @@
 // "small": none) and sets them with `_kiro.dev/commands/execute` (`/effort`).
 // Agents "fast" and "deep" bring their own model ("small" / "big"), like Kiro agents with their
 // own model (reported through the Kiro `_kiro.dev/agent/switched` extension notification).
+// "subagent" runs a helper agent the way Claude Code does when the client declares
+// `clientCapabilities.subagents` (else it says "no subagents"): `subagent_update` and the task as
+// `session_message` on both sessions, the child's own work (settings, reasoning, a tool call) with
+// the child's session id, then its result and idle state. Also sends an update of an unknown
+// session. "subagent-permission": the child asks to run a command first. "subagent-slow": the
+// child works until it is cancelled on its own (`session/cancel` with its id), then the parent
+// replies "after cancel". "subagent-background": like Claude Code moving a subagent to the
+// background on its own, the launch's "Async agent launched…" answer comes as the child's message
+// first (claude-agent-acp 0.117), the real result later.
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Readable, Writable } from "node:stream"
@@ -38,6 +47,9 @@ let effort = "medium"
 let autopilot = "on"
 const EFFORTS = { big: ["low", "medium", "high"], small: [] }
 let cancelled = false // set by session/cancel for the running prompt
+let subagentsDeclared = false // the client declared clientCapabilities.subagents
+const cancelledChildren = new Set() // child sessions stopped with session/cancel
+let nextChild = 1
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function metadata(sessionId) {
@@ -76,12 +88,15 @@ function sendMetadata(client, sessionId) {
 
 const app = acp
   .agent({ name: "fake-agent" })
-  .onRequest(acp.methods.agent.initialize, async () => ({
-    ...(slowStart ? await sleep(slowStart) : {}),
-    protocolVersion: acp.PROTOCOL_VERSION,
-    agentCapabilities: v3 ? { loadSession: true, sessionCapabilities: { list: {} } } : {},
-    authMethods: [],
-  }))
+  .onRequest(acp.methods.agent.initialize, async ({ params }) => {
+    if (slowStart) await sleep(slowStart)
+    subagentsDeclared = Boolean(params.clientCapabilities?.subagents)
+    return {
+      protocolVersion: acp.PROTOCOL_VERSION,
+      agentCapabilities: v3 ? { loadSession: true, sessionCapabilities: { list: {} } } : {},
+      authMethods: [],
+    }
+  })
   .onRequest(acp.methods.agent.session.new, async ({ params, client }) => {
     const sessionId = v3 ? `v3-${process.pid}-${nextSession++}` : `s${nextSession++}`
     if (v3) {
@@ -208,8 +223,9 @@ const app = acp
       return { success: true, message: `Effort set to ${value}` }
     }
   )
-  .onNotification(acp.methods.agent.session.cancel, () => {
-    cancelled = true
+  .onNotification(acp.methods.agent.session.cancel, ({ params }) => {
+    if (params.sessionId.startsWith("child-")) cancelledChildren.add(params.sessionId)
+    else cancelled = true
   })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
     cancelled = false
@@ -230,6 +246,68 @@ const app = acp
         await sleep(30)
       }
       await say("The answer.")
+      return { stopReason: "end_turn" }
+    }
+
+    if (text === "subagent" || text === "subagent-permission" || text === "subagent-slow" || text === "subagent-background") {
+      if (!subagentsDeclared) {
+        await say("no subagents")
+        return { stopReason: "end_turn" }
+      }
+      const root = params.sessionId
+      const child = `child-${nextChild++}`
+      const update = (sessionId, u) => client.notify(acp.methods.client.session.update, { sessionId, update: u })
+      const message = (on, messageId, sender, recipient, content) =>
+        update(on, { sessionUpdate: "session_message", messageId, senderSessionId: sender, recipientSessionId: recipient, content: [{ type: "text", text: content }] })
+      await update(root, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Asking a helper." } })
+      await update(root, {
+        sessionUpdate: "subagent_update",
+        sessionId: child,
+        title: "Find the config",
+        description: "Explore",
+        capabilities: { cancel: {} },
+        state: { state: "running" },
+      })
+      for (const on of [root, child]) await message(on, `task-${child}`, root, child, "Find where the config is read.")
+      if (text === "subagent-background") {
+        await message(root, `launch-${child}:reply`, child, root, "Async agent launched successfully. (This tool result is internal metadata.) agentId: a123 The agent is working in the background.")
+      }
+      // The child's own settings: not the parent's.
+      await update(child, { sessionUpdate: "config_option_update", configOptions: [{ type: "select", id: "model", name: "Model", category: "model", currentValue: "tiny", options: [{ value: "tiny", name: "Tiny" }] }] })
+      // A session nobody announced: dropped.
+      await update("stranger", { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "not yours" } })
+      await update(child, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Looking around." } })
+      await update(child, { sessionUpdate: "tool_call", toolCallId: `${child}-read`, title: "Read config.ts", kind: "read", status: "pending" })
+      await update(child, { sessionUpdate: "tool_call_update", toolCallId: `${child}-read`, status: "completed", content: [{ type: "content", content: { type: "text", text: "export const config = {}" } }] })
+      if (text === "subagent-permission") {
+        await update(root, { sessionUpdate: "subagent_update", sessionId: child, state: { state: "requires_action" } })
+        const toolCall = { toolCallId: `${child}-run`, title: "Running: ls", rawInput: { command: "ls" } }
+        await update(child, { sessionUpdate: "tool_call", kind: "execute", status: "pending", ...toolCall })
+        const response = await client.request(acp.methods.client.session.requestPermission, {
+          sessionId: child,
+          toolCall,
+          options: [
+            { optionId: "allow_once", name: "Yes", kind: "allow_once" },
+            { optionId: "reject_once", name: "No", kind: "reject_once" },
+          ],
+        })
+        const outcome = response.outcome.outcome === "selected" ? response.outcome.optionId : "cancelled"
+        await update(child, { sessionUpdate: "tool_call_update", toolCallId: toolCall.toolCallId, status: "completed" })
+        await update(child, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `child outcome: ${outcome}` } })
+        await update(root, { sessionUpdate: "subagent_update", sessionId: child, state: { state: "running" } })
+      }
+      if (text === "subagent-slow") {
+        for (let i = 1; i <= 400 && !cancelledChildren.has(child) && !cancelled; i++) {
+          await update(child, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: `step ${i} ` } })
+          await sleep(50)
+        }
+        await update(root, { sessionUpdate: "subagent_update", sessionId: child, state: { state: "idle", stopReason: "cancelled" } })
+        await say("after cancel")
+        return { stopReason: cancelled ? "cancelled" : "end_turn" }
+      }
+      for (const on of [child, root]) await message(on, `result-${child}`, child, root, "It is read in config.ts.")
+      await update(root, { sessionUpdate: "subagent_update", sessionId: child, state: { state: "idle", stopReason: "end_turn" } })
+      await say("The helper found it.")
       return { stopReason: "end_turn" }
     }
 

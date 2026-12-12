@@ -230,6 +230,7 @@ describe("agent socket", () => {
         { id: "allow_always", name: "Always", kind: "allow_always" },
         { id: "reject_once", name: "No", kind: "reject_once" },
       ],
+      subagent: null, // the session's own agent asks
     })
   })
 
@@ -554,6 +555,96 @@ describe("agent socket", () => {
     assert.equal(closed.id, request.id)
     const end = await c.until((m) => m.type === "turn_end")
     assert.equal(end.stopReason, "cancelled")
+    c.socket.close()
+  })
+
+  test("a subagent's work is routed to it; its settings and unknown sessions are dropped", async () => {
+    const c = await open(server)
+    c.prompt("subagent")
+    await c.until((m) => m.type === "turn_end")
+    const states = c.messages.filter((m) => m.type === "subagent")
+    const id = states[0].id
+    assert.deepEqual(states[0], {
+      type: "subagent",
+      id,
+      parent: null,
+      title: "Find the config",
+      description: "Explore",
+      state: "running",
+      stopReason: null,
+      error: null,
+      canCancel: true,
+      task: null,
+      result: null,
+    })
+    const last = states.at(-1)
+    assert.deepEqual(
+      [last.state, last.stopReason, last.task, last.result],
+      ["idle", "end_turn", "Find where the config is read.", "It is read in config.ts."]
+    )
+    // The task and the result each come once (the copy on the child's session is not used).
+    assert.equal(states.length, 4)
+    // The child's own work carries its id; the parent's does not.
+    const thoughts = c.messages.filter((m) => m.type === "agent_thought")
+    assert.deepEqual(
+      thoughts.map((m) => [m.text, m.subagent]),
+      [
+        ["Asking a helper.", undefined],
+        ["Looking around.", id],
+      ]
+    )
+    const calls = c.messages.filter((m) => m.type === "tool_call")
+    assert.deepEqual(
+      calls.map((m) => [m.title, m.status, m.subagent]),
+      [
+        ["Read config.ts", "pending", id],
+        ["Read config.ts", "completed", id],
+      ]
+    )
+    // The parent's reply only: nothing of the unknown session, the child's model not taken.
+    assert.equal(textOf(c.messages), "The helper found it.")
+    assert.ok(!c.messages.some((m) => m.type === "session" && cur(m, "model") === "tiny"))
+    c.socket.close()
+  })
+
+  test("Claude Code's answer to a background launch is not taken as the subagent's result", async () => {
+    const c = await open(server)
+    c.prompt("subagent-background")
+    await c.until((m) => m.type === "turn_end")
+    const results = c.messages.filter((m) => m.type === "subagent").map((m) => m.result)
+    assert.ok(results.every((r) => r === null || !r.startsWith("Async")), JSON.stringify(results))
+    assert.equal(results.at(-1), "It is read in config.ts.")
+    c.socket.close()
+  })
+
+  test("a subagent's permission request carries its id; the answer goes back to it", async () => {
+    const c = await open(server)
+    c.prompt("subagent-permission")
+    const request = await c.until((m) => m.type === "permission_request")
+    const child = c.messages.find((m) => m.type === "subagent").id
+    assert.deepEqual([request.subagent, request.command], [child, "ls"])
+    assert.ok(c.messages.some((m) => m.type === "subagent" && m.state === "requires_action"))
+    c.socket.send(JSON.stringify({ type: "permission_response", id: request.id, optionId: "allow_once" }))
+    await c.until((m) => m.type === "turn_end")
+    const childText = c.messages.filter((m) => m.type === "agent_text" && m.subagent === child)
+    assert.deepEqual(childText.map((m) => m.text), ["child outcome: allow_once"])
+    c.socket.close()
+  })
+
+  test("cancel_subagent stops only that subagent; the reply goes on", async () => {
+    const c = await open(server)
+    c.prompt("subagent-slow")
+    const step = await c.until((m) => m.type === "agent_thought" && m.text === "step 3 ")
+    c.socket.send(JSON.stringify({ type: "cancel_subagent", id: step.subagent }))
+    const end = await c.until((m) => m.type === "turn_end")
+    assert.equal(end.stopReason, "end_turn")
+    const last = c.messages.filter((m) => m.type === "subagent").at(-1)
+    assert.deepEqual([last.id, last.state, last.stopReason], [step.subagent, "idle", "cancelled"])
+    assert.ok(!c.messages.some((m) => m.text === "step 400 "))
+    assert.equal(textOf(c.messages), "after cancel")
+    // A bad message is an error.
+    c.socket.send(JSON.stringify({ type: "cancel_subagent" }))
+    await c.until((m) => m.type === "error" && /cancel_subagent/.test(m.message))
     c.socket.close()
   })
 
