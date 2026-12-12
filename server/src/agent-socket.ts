@@ -1,5 +1,12 @@
 import type { WebSocket } from "ws"
-import { AgentSession, StartCancelled, UserError, type Image, type PermissionRequest } from "./acp-session.js"
+import {
+  AgentSession,
+  QuotaExceeded,
+  StartCancelled,
+  UserError,
+  type Image,
+  type PermissionRequest,
+} from "./acp-session.js"
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
 import { layoutGraph } from "./graph.js"
@@ -107,6 +114,9 @@ import type { SessionStore } from "./session-store.js"
  *                                              session's cost { amount, currency } or null, the
  *                                              model, and what fills it ([{ name, tokens, percent }]);
  *                                              also the last one known when a session is opened
+ *   { type: "quota", connectorId, pools: [{ label, state, meters: [{ label, usedPercent,
+ *     resetsAt, status }] }] }                 the account's plan limits (Claude Code: 5-hour and
+ *                                              weekly), sent again with each "session" of that agent
  *   { type: "conversation", sessionId }        a new (null) or opened session replaces the
  *                                              conversation; an opened one replays its history
  *                                              (user_text, agent_text, agent_thought, tool_call), then "session".
@@ -190,6 +200,7 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "permission_answered", id, optionId }   (only when a session is shown again) how a
  *                                              permission_request was answered
  *   { type: "error", message, connectorId? }   connectorId: that connector could not start
+ *     resetsAt?                                a usage limit of the plan is reached until then
  */
 export type ClientMessage =
   | { type: "start"; connectorId: string }
@@ -484,7 +495,10 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
   }
 
-  const sendSession = (active: AgentSession) =>
+  /** The latest plan limits of each agent (they belong to the account, not a session). */
+  const quotas = new Map<string, Record<string, unknown>>()
+
+  const sendSession = (active: AgentSession) => {
     send({
       type: "session",
       connectorId: active.connector.id,
@@ -492,6 +506,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       images: active.canImage,
       ...active.config,
     })
+    const quota = quotas.get(active.connector.id)
+    if (quota) send(quota)
+  }
 
   /** Sends the sessions started in MyCode, of all connectors (the sidebar). */
   async function sendSessions() {
@@ -649,6 +666,12 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             return
           }
           // Not part of the conversation: the latest one counts, also before the start ends.
+          if (event.type === "quota") {
+            const message = { ...event, connectorId: connector.id }
+            quotas.set(connector.id, message)
+            if (slot === view || view?.session?.connector.id === connector.id) send(message)
+            return
+          }
           if (event.type === "commands" || event.type === "plan" || event.type === "usage") {
             slot.state.set(event.type, event)
             if (slot === view) send(event)
@@ -758,11 +781,16 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         }
       }
     } catch (error) {
-      // The agent may be broken (e.g. its process died): a new one starts next time.
-      emit(slot, { type: "error", message: error instanceof Error ? error.message : String(error) })
+      emit(slot, {
+        type: "error",
+        message: error instanceof Error ? error.message : String(error),
+        ...(error instanceof QuotaExceeded && error.resetsAt ? { resetsAt: error.resetsAt } : {}),
+      })
       returnQueue(slot)
       slot.busy = false
-      closeSlot(slot)
+      // The agent may be broken (e.g. its process died): a new one starts next time. A refused
+      // prompt (e.g. a usage limit) leaves it as it was.
+      if (!(error instanceof UserError)) closeSlot(slot)
     } finally {
       slot.busy = false
       updatePolling()

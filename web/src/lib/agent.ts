@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 import { token, wsUrl } from "@/lib/api"
 import { commitMessageNotice } from "@/lib/commit-message"
+import { resetText, type QuotaPool } from "@/lib/quota"
 
 // Mirrors the /ws messages in server/src/agent-socket.ts.
 export interface ConnectorInfo {
@@ -361,7 +362,8 @@ type ServerMessage =
   /** How a replayed permission request was answered (when a session is shown again). */
   | { type: "permission_answered"; id: string; optionId: string }
   /** connectorId: that connector could not start. */
-  | { type: "error"; message: string; connectorId?: string }
+  | { type: "error"; message: string; connectorId?: string; resetsAt?: string }
+  | { type: "quota"; connectorId: string; pools: QuotaPool[] }
 
 export type ChatEntry =
   /**
@@ -543,6 +545,8 @@ export function useAgent() {
   const [commands, setCommands] = useState<Command[]>([])
   const [plan, setPlan] = useState<PlanStep[]>([])
   const [usage, setUsage] = useState<Usage | null>(null)
+  /** The plan's limits of the agent that last reported them (they belong to the account). */
+  const [quota, setQuota] = useState<{ connectorId: string; pools: QuotaPool[] } | null>(null)
   const [queue, setQueue] = useState<QueuedMessage[]>([])
   /** Queued messages that were not sent, for the prompt box; `count` marks each new return. */
   const [returned, setReturned] = useState<{ items: QueuedMessage[]; count: number }>({ items: [], count: 0 })
@@ -936,8 +940,14 @@ export function useAgent() {
             setEntries((prev) => [...prev, { role: "notice", text: "Stopped." }])
           }
           break
+        case "quota":
+          setQuota({ connectorId: message.connectorId, pools: message.pools })
+          break
         case "error": {
-          const { connectorId, message: text } = message
+          const { connectorId } = message
+          const text = message.resetsAt
+            ? `${message.message} It resets ${resetText(message.resetsAt)}.`
+            : message.message
           if (connectorId) setStartErrors((prev) => ({ ...prev, [connectorId]: text }))
           // An agent that could not start: in an empty conversation its card shows why.
           setEntries((prev) =>
@@ -1215,6 +1225,8 @@ export function useAgent() {
     commands,
     plan,
     usage,
+    /** The current agent's plan limits (none if it does not report them). */
+    quota: quota && quota.connectorId === connector?.id ? quota.pools : [],
     queue,
     returned,
     removeQueued,

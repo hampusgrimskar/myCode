@@ -37,6 +37,42 @@ export type Usage = {
   parts?: Array<{ name: string; tokens: number | null; percent: number }> | null
 }
 
+/** One limit of the account's plan, e.g. Claude's "5-hour limit" (ACP `quota/status`). */
+export type QuotaMeter = {
+  label: string
+  /** 0–100, if known. */
+  usedPercent: number | null
+  /** ISO 8601 time it resets, if known. */
+  resetsAt: string | null
+  /** "ok", "warning" or "exceeded", if told. */
+  status: string | null
+}
+
+/** A group of limits, e.g. "Plan usage" or "Extra usage". */
+export type QuotaPool = { label: string; state: string; meters: QuotaMeter[] }
+
+// Unstable ACP methods (not in the SDK's stable surface yet): the account's plan limits, asked
+// for and pushed. Claude Code's adapter offers them (`agentCapabilities.quota`).
+const QUOTA_STATUS = "quota/status"
+const QUOTA_STATUS_UPDATE = "quota/status_update"
+
+/** The plan's limits from a `quota/status` answer or `quota/status_update`. */
+function readQuota(value: unknown): QuotaPool[] {
+  const pools = (value as { pools?: unknown } | null)?.pools
+  if (!Array.isArray(pools)) return []
+  const text = (v: unknown) => (typeof v === "string" ? v : null)
+  return pools.map((pool) => ({
+    label: text(pool?.label) ?? "Usage",
+    state: text(pool?.state) ?? "available",
+    meters: (Array.isArray(pool?.meters) ? pool.meters : []).map((meter: Record<string, unknown>) => ({
+      label: text(meter?.label) ?? "Limit",
+      usedPercent: typeof meter?.usedPercent === "number" ? meter.usedPercent : null,
+      resetsAt: text(meter?.resetsAt),
+      status: text(meter?.status),
+    })),
+  }))
+}
+
 /** A slash command the agent offers (`available_commands_update`). */
 export interface Command {
   name: string
@@ -173,6 +209,8 @@ export type AgentEvent =
   | { type: "plan"; entries: PlanStep[] }
   /** How full the context window is, and what the session cost so far if told. */
   | ({ type: "usage" } & Usage)
+  /** The account's plan limits (the whole list), e.g. Claude's 5-hour and weekly limits. */
+  | { type: "quota"; pools: QuotaPool[] }
   /** The slash commands the agent offers (the whole list). */
   | { type: "commands"; commands: Command[] }
   /** The agent changed the selection itself (e.g. a new agent brings its own model). */
@@ -201,6 +239,18 @@ const CANCEL_SETTLE_MS = 500
 
 /** Invalid input from the user (unknown agent, model, ...). The session stays usable. */
 export class UserError extends Error {}
+
+/** A prompt refused because a limit of the account is reached (ACP error -32003). */
+export class QuotaExceeded extends UserError {
+  constructor(
+    message: string,
+    /** ISO 8601 time the limit resets, if told. */
+    readonly resetsAt: string | null
+  ) {
+    super(message)
+  }
+}
+
 
 /** The start of an agent was called off (the user chose something else meanwhile). */
 export class StartCancelled extends Error {
@@ -645,6 +695,11 @@ export class AgentSession {
           }
         }
       )
+      .onNotification(
+        QUOTA_STATUS_UPDATE,
+        (params) => params,
+        ({ params }) => onEvent({ type: "quota", pools: readQuota(params) })
+      )
       .onRequest(acp.methods.client.session.requestPermission, async ({ params, signal }) => {
         const call = { ...toolCalls.get(params.toolCall.toolCallId), ...params.toolCall }
         const input = call.rawInput as { command?: unknown } | null | undefined
@@ -726,6 +781,13 @@ export class AgentSession {
       session.canLoad = Boolean(init.agentCapabilities?.loadSession)
       session.canImage = Boolean(init.agentCapabilities?.promptCapabilities?.image)
       session.canCompact = kiroCompact
+      // The plan's limits (Claude Code); later changes come as quota/status_update.
+      if ((init.agentCapabilities as { quota?: unknown } | undefined)?.quota) {
+        connection.agent.request(QUOTA_STATUS, {}).then(
+          (status) => onEvent({ type: "quota", pools: readQuota(status) }),
+          () => {}
+        )
+      }
       if (response.modes) {
         session.legacy.agents = response.modes.availableModes.map((m) =>
           choice(m.id, m.name, m.description)
@@ -921,6 +983,16 @@ export class AgentSession {
         prompt,
       })
       return response.stopReason
+    } catch (error) {
+      const { code, message, data } = (error ?? {}) as { code?: number; message?: string; data?: unknown }
+      if (code === -32003) {
+        const resetsAt = (data as { resetsAt?: unknown } | null)?.resetsAt
+        throw new QuotaExceeded(
+          `${this.connector.name}: a usage limit of your plan is reached${message && message !== "Quota exceeded" ? ` (${message})` : ""}.`,
+          typeof resetsAt === "string" ? resetsAt : null
+        )
+      }
+      throw error
     } finally {
       this.prompting = false
     }

@@ -10,7 +10,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { InputGroupButton } from "@/components/ui/input-group"
-import { UsageDetails } from "@/components/usage-details"
+import { QuotaDetails, UsageDetails } from "@/components/usage-details"
+import type { QuotaPool } from "@/lib/quota"
 import { describeOption, type ConfigOption, type Usage } from "@/lib/agent"
 
 interface SessionSettingsProps {
@@ -25,6 +26,8 @@ interface SessionSettingsProps {
   usage: Usage | null
   /** Sends /compact; only when the agent has it and nothing runs. */
   onCompact?: () => void
+  /** The plan's limits, below the context window. */
+  quota: QuotaPool[]
 }
 
 /**
@@ -38,9 +41,11 @@ export function SessionSettings({
   onOptionChange,
   usage,
   onCompact,
+  quota,
 }: SessionSettingsProps) {
   const [open, setOpen] = useState(false)
-  if (options.length === 0 && !usage) return null
+  const hasQuota = quota.some((pool) => pool.meters.length > 0)
+  if (options.length === 0 && !usage && !hasQuota) return null
 
   // The tooltip tells the current values without opening the dialog.
   const summary = options.map(describeOption).filter(Boolean).join(" · ")
@@ -77,6 +82,12 @@ export function SessionSettings({
                   })
                 }
               />
+              {(hasQuota || options.length > 0) && <hr className="border-border" />}
+            </>
+          )}
+          {hasQuota && (
+            <>
+              <QuotaDetails pools={quota} />
               {options.length > 0 && <hr className="border-border" />}
             </>
           )}

@@ -9,8 +9,9 @@ import { ChangesPanel } from "@/components/changes-panel"
 import { DirectoryPicker } from "@/components/directory-picker"
 import { Logo } from "@/components/logo"
 import { NotificationPrompt } from "@/components/notification-controls"
-import { PlanButton } from "@/components/plan-panel"
+import { PlanButton, QuotaWarning } from "@/components/plan-panel"
 import { SessionTitle } from "@/components/session-title"
+import { nearestLimit } from "@/lib/quota"
 import { PromptInput } from "@/components/prompt-input"
 import { ResizeHandle } from "@/components/resize-handle"
 import { RightBar, type RightPanel } from "@/components/right-bar"
@@ -358,7 +359,7 @@ export function App() {
               {notifications.undecided && entries.length > 0 && (
                 <NotificationPrompt setting={notifications} />
               )}
-              {(agent.gitBranch || agent.plan.length > 0) && (
+              {(agent.gitBranch || agent.plan.length > 0 || nearestLimit(agent.quota)) && (
                 // Wraps on narrow windows: the right-hand group moves to a line of its own.
                 <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 pb-1">
                   {agent.gitBranch && (
@@ -389,25 +390,30 @@ export function App() {
                     </Button>
                   )}
                   <PlanButton plan={agent.plan} running={running} />
-                  {agent.gitSync && (
-                    <div className="ml-auto flex min-w-0 items-center gap-1">
-                      <SyncNote
-                        result={agent.syncResult}
-                        onClear={agent.clearSync}
-                      />
-                      <SyncButtons
-                        sync={agent.gitSync}
-                        result={agent.syncResult}
-                        disabled={!connected || running}
-                        onSync={agent.sync}
-                      />
-                    </div>
-                  )}
+                  {/* The account's plan limit when one is close, then pull / push. */}
+                  <div className="ml-auto flex min-w-0 items-center gap-1">
+                    <QuotaWarning pools={agent.quota} />
+                    {agent.gitSync && (
+                      <>
+                        <SyncNote
+                          result={agent.syncResult}
+                          onClear={agent.clearSync}
+                        />
+                        <SyncButtons
+                          sync={agent.gitSync}
+                          result={agent.syncResult}
+                          disabled={!connected || running}
+                          onSync={agent.sync}
+                        />
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
               <PromptInput
                 commands={agent.commands}
                 usage={agent.usage}
+                quota={agent.quota}
                 onCompact={canCompact ? () => agent.send("/compact") : undefined}
                 queue={agent.queue}
                 onRemoveQueued={agent.removeQueued}

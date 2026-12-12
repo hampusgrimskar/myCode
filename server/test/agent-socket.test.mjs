@@ -718,6 +718,30 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
+  test("the plan's limits are forwarded; a reached limit keeps the session", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "v3" })
+    const quota = await c.until((m) => m.type === "quota")
+    assert.equal(quota.connectorId, "v3")
+    assert.deepEqual(
+      quota.pools[0].meters.map((m) => [m.label, m.usedPercent]),
+      [
+        ["5-hour limit", 85],
+        ["Weekly limit", 20],
+      ]
+    )
+    const { sessionId } = await c.until((m) => m.type === "session")
+    c.prompt("limit", "v3")
+    const error = await c.until((m) => m.type === "error")
+    assert.match(error.message, /usage limit of your plan is reached/)
+    assert.equal(error.resetsAt, "2030-01-01T10:00:00.000Z")
+    c.messages.length = 0
+    c.prompt("hi", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`session ${sessionId}`))
+    c.socket.close()
+  })
+
   test("Kiro's context usage and credits are forwarded as usage", async () => {
     const c = await open(server)
     c.prompt("kiro-usage")

@@ -4,6 +4,7 @@ import { CheckIcon, CircleIcon, ListTodoIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import type { PlanStep, Usage } from "@/lib/agent"
+import { nearestLimit, resetText, type QuotaPool } from "@/lib/quota"
 import { cn } from "@/lib/utils"
 
 /**
@@ -94,6 +95,26 @@ export function ContextUsage({ usage }: { usage: Usage | null }) {
       )}
     >
       {percent}%
+    </span>
+  )
+}
+
+/** "5-hour limit 85% · resets in 20 min" above the prompt box once a plan limit is close. */
+export function QuotaWarning({ pools }: { pools: QuotaPool[] }) {
+  const meter = nearestLimit(pools)
+  if (!meter) return null
+  const reached = meter.status === "exceeded" || (meter.usedPercent ?? 0) >= 100
+  const reset = meter.resetsAt ? `, resets ${resetText(meter.resetsAt)}` : ""
+  return (
+    <span
+      title={`${meter.label}: ${reached ? "reached" : `${Math.round(meter.usedPercent ?? 0)}% used`}${reset}. Details under Settings.`}
+      className={cn(
+        "shrink-0 px-1 text-xs tabular-nums",
+        reached ? "text-destructive" : "text-amber-600 dark:text-amber-400"
+      )}
+    >
+      {meter.label} {reached ? "reached" : `${Math.round(meter.usedPercent ?? 0)}%`}
+      {meter.resetsAt && <span className="text-muted-foreground"> · resets {resetText(meter.resetsAt)}</span>}
     </span>
   )
 }

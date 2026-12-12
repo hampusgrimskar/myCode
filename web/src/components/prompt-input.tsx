@@ -4,6 +4,7 @@ import { ArrowUpIcon, BrainIcon, ImagePlusIcon, SquareIcon, XIcon } from "lucide
 import { ChoiceSelect } from "@/components/choice-select"
 import { SuggestionMenu, type Suggestion } from "@/components/command-menu"
 import { ContextUsage } from "@/components/plan-panel"
+import type { QuotaPool } from "@/lib/quota"
 import { SessionSettings } from "@/components/session-settings"
 import {
   InputGroup,
@@ -40,6 +41,8 @@ interface PromptInputProps {
   usage: Usage | null
   /** Sends /compact (offered with the details); undefined when it cannot run. */
   onCompact?: () => void
+  /** The plan's limits, under the cogwheel (the warning is in the row above the box). */
+  quota: QuotaPool[]
   /** Messages waiting for the reply to end. */
   queue: QueuedMessage[]
   onRemoveQueued: (id: string) => void
@@ -65,6 +68,7 @@ export function PromptInput({
   commands,
   usage,
   onCompact,
+  quota,
   queue,
   onRemoveQueued,
   returned,
@@ -337,6 +341,7 @@ export function PromptInput({
             onOptionChange={pickers.onOptionChange}
             usage={usage}
             onCompact={onCompact}
+            quota={quota}
           />
           {/* aria-disabled, not disabled: InputGroup dims itself when any child is disabled. */}
           {running && (
