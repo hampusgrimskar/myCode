@@ -697,6 +697,33 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
+  test("messages sent during a reply are queued, sent after it, and can be removed", async () => {
+    const c = await open(server)
+    c.prompt("slow")
+    await c.until((m) => m.type === "agent_text")
+    c.prompt("first")
+    c.prompt("never")
+    const queue = await c.until((m) => m.type === "queue" && m.items.length === 2)
+    c.socket.send(JSON.stringify({ type: "remove_queued", id: queue.items[1].id }))
+    await c.until((m) => m.type === "queued_sent" && m.text === "first")
+    await c.until((m) => m.type === "agent_text" && m.text.startsWith("first"))
+    assert.ok(!c.messages.some((m) => m.type === "queued_sent" && m.text === "never"))
+    c.socket.close()
+  })
+
+  test("stopping gives the queued messages back", async () => {
+    const c = await open(server)
+    c.prompt("slow")
+    await c.until((m) => m.type === "agent_text")
+    c.prompt("later")
+    await c.until((m) => m.type === "queue")
+    c.socket.send(JSON.stringify({ type: "cancel" }))
+    const back = await c.until((m) => m.type === "queue_returned")
+    assert.deepEqual(back.items.map((i) => i.text), ["later"])
+    assert.ok(!c.messages.some((m) => m.type === "queued_sent"))
+    c.socket.close()
+  })
+
   test("cancel with nothing running does nothing", async () => {
     const c = await open(server)
     c.socket.send(JSON.stringify({ type: "cancel" })) // no session yet

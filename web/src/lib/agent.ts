@@ -131,6 +131,13 @@ export interface Usage {
   cost: { amount: number; currency: string } | null
 }
 
+/** A message waiting for the reply to end. */
+export interface QueuedMessage {
+  id: string
+  text: string
+  images: Image[]
+}
+
 /** A slash command of the agent. */
 export interface Command {
   name: string
@@ -319,6 +326,9 @@ type ServerMessage =
   | { type: "conversation"; sessionId: string | null }
   | { type: "commands"; commands: Command[] }
   | { type: "plan"; entries: PlanStep[] }
+  | { type: "queue"; items: QueuedMessage[] }
+  | { type: "queued_sent"; text: string; images?: Image[] }
+  | { type: "queue_returned"; items: QueuedMessage[] }
   | ({ type: "usage" } & Usage)
   | { type: "cwd"; path: string }
   | { type: "git"; branch: string | null; branches: string[]; remoteBranches?: string[]; sync?: SyncInfo | null }
@@ -529,6 +539,9 @@ export function useAgent() {
   const [commands, setCommands] = useState<Command[]>([])
   const [plan, setPlan] = useState<PlanStep[]>([])
   const [usage, setUsage] = useState<Usage | null>(null)
+  const [queue, setQueue] = useState<QueuedMessage[]>([])
+  /** Queued messages that were not sent, for the prompt box; `count` marks each new return. */
+  const [returned, setReturned] = useState<{ items: QueuedMessage[]; count: number }>({ items: [], count: 0 })
   /** The subagents of this conversation, by id (each card in `entries` names one). */
   const [subagents, setSubagents] = useState<Record<string, Subagent>>({})
   /** The sessions started in MyCode, of all connectors, newest first. */
@@ -773,6 +786,7 @@ export function useAgent() {
           setCommands([])
           setPlan([])
           setUsage(null)
+          setQueue([])
           setConversation((n) => n + 1)
           setChangesSeen(false)
           // The session left may still be replying, in the background: that is not this one.
@@ -802,6 +816,24 @@ export function useAgent() {
           break
         case "plan":
           setPlan(message.entries)
+          break
+        case "queue":
+          setQueue(message.items)
+          break
+        case "queued_sent": {
+          const notice = commitMessageNotice(message.text)
+          const attached = message.images ? { images: message.images } : {}
+          setEntries((prev) => [
+            ...prev,
+            notice
+              ? { role: "notice", text: notice }
+              : { role: "user", text: message.text, target: "", ...attached },
+          ])
+          setRunning(true)
+          break
+        }
+        case "queue_returned":
+          setReturned((prev) => ({ items: message.items, count: prev.count + 1 }))
           break
         case "usage":
           setUsage({
@@ -925,6 +957,11 @@ export function useAgent() {
         resume = { session: stored ? current : null, cwd: folder, cutOff: runningRef.current }
       }
       setStatus("offline")
+      // The queue was the server's: what waited goes back to the prompt box.
+      setQueue((waiting) => {
+        if (waiting.length) setReturned((prev) => ({ items: waiting, count: prev.count + 1 }))
+        return []
+      })
       setRunning(false)
       setStopping(false)
       setPending(false)
@@ -961,8 +998,10 @@ export function useAgent() {
 
   const send = useCallback(
     (text: string, images: Image[] = []) => {
-      if (!connector || running) return false
+      if (!connector) return false
       const attached = images.length ? { images } : {}
+      // While a reply runs the server keeps it, and reports it in "queue".
+      if (running) return post({ type: "prompt", connectorId: connector.id, text, queued: true, ...attached })
       if (!post({ type: "prompt", connectorId: connector.id, text, ...attached })) return false
       const target = [
         connector.name,
@@ -1000,6 +1039,10 @@ export function useAgent() {
   /** Stops the running reply (ACP session/cancel); the server answers with turn_end. */
   const stop = useCallback(() => {
     if (post({ type: "cancel" })) setStopping(true)
+  }, [])
+
+  const removeQueued = useCallback((id: string) => {
+    post({ type: "remove_queued", id })
   }, [])
 
   /** Stops one subagent; the reply goes on. Its "subagent" update reports the stop. */
@@ -1166,6 +1209,9 @@ export function useAgent() {
     commands,
     plan,
     usage,
+    queue,
+    returned,
+    removeQueued,
     subagents,
     stopSubagent,
     running,

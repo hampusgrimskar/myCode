@@ -75,6 +75,8 @@ import type { SessionStore } from "./session-store.js"
  *                                              stopped; the one on screen is replaced by a new one
  *   { type: "permission_response", id, optionId }   answer a permission_request (null = cancel);
  *                                              handled at once, not after the running prompt
+ *   (a "prompt" sent while the session replies is queued; it goes out when the reply ends)
+ *   { type: "remove_queued", id }              take a queued message back out (handled at once)
  *   { type: "cancel" }                         stop the running prompt (handled at once); it
  *                                              ends with turn_end { stopReason: "cancelled" }
  *   { type: "cancel_subagent", id }            stop one subagent of the session on screen (handled
@@ -178,6 +180,10 @@ import type { SessionStore } from "./session-store.js"
  *                                              the agent waits until the UI answers
  *   { type: "permission_closed", id }          the request was withdrawn (e.g. session ended)
  *   { type: "turn_end", stopReason }           the reply is complete
+ *   { type: "queue", items: [{ id, text, images }] }   the messages waiting to be sent
+ *   { type: "queued_sent", text, images? }     a queued message is sent now; its reply follows
+ *   { type: "queue_returned", items }          stopped or failed: the queued messages were not
+ *                                              sent and are given back
  *   { type: "turn_start" }                     the session shown again is still replying
  *   { type: "permission_answered", id, optionId }   (only when a session is shown again) how a
  *                                              permission_request was answered
@@ -208,6 +214,7 @@ export type ClientMessage =
   | { type: "commit"; files: string[]; message: string }
   | { type: "permission_response"; id: string; optionId: string | null }
   | { type: "cancel" }
+  | { type: "remove_queued"; id: string }
   | { type: "cancel_subagent"; id: string }
 
 export interface AgentSocketOptions {
@@ -293,6 +300,8 @@ interface Slot {
   folderNote: string | null
   /** A reply is running. */
   busy: boolean
+  /** Messages sent meanwhile, to send when it ends. */
+  queue: Array<{ id: string; text: string; images: Image[] }>
   /** Latest state the agent reported, by message type (sent again when shown again). */
   state: Map<string, Record<string, unknown>>
 }
@@ -320,6 +329,7 @@ const LOGGED = new Set([
   "user_image",
   "agent_text",
   "agent_thought",
+  "queued_sent",
   "tool_call",
   "subagent",
   "permission_request",
@@ -327,6 +337,8 @@ const LOGGED = new Set([
   "turn_end",
   "error",
 ])
+
+const MAX_QUEUED = 10
 
 /** Kiro's title for a session until its first prompt; such sessions are empty. */
 const UNTITLED = "New Session"
@@ -360,6 +372,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   /** Unanswered permission requests by id; calling one answers it (null = cancel). */
   const pendingPermissions = new Map<string, (optionId: string | null) => void>()
   let nextPermissionId = 1
+  let nextQueuedId = 1
   /** Commits the user made from the Changes panel that the agent has not been told about. */
   let pendingCommits: { session: AgentSession; commits: MadeCommit[] } | null = null
 
@@ -501,6 +514,21 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     if (slot === view) send(message)
   }
 
+  /** Reports the messages waiting in a session (also when it is shown again). */
+  function queueChanged(slot: Slot) {
+    const message = { type: "queue", items: [...slot.queue] }
+    slot.state.set("queue", message)
+    if (slot === view) send(message)
+  }
+
+  /** The reply did not end as usual: what waited is not sent, but given back. */
+  function returnQueue(slot: Slot) {
+    if (slot.queue.length === 0) return
+    const items = slot.queue.splice(0)
+    queueChanged(slot)
+    if (slot === view) send({ type: "queue_returned", items })
+  }
+
   /** Ends a session for good: its open questions are withdrawn and its agent stopped. */
   function closeSlot(slot: Slot) {
     for (const [id, answer] of slot.asks) {
@@ -605,7 +633,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     let started: AgentSession | undefined
     const controller = new AbortController()
     starting = { controller, connectorId: connector.id }
-    const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, busy: false, state: new Map() }
+    const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, busy: false, queue: [], state: new Map() }
     view = slot
     try {
       session = await AgentSession.start(
@@ -688,6 +716,54 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     if (JSON.stringify(next.config) !== before) sendSession(next)
   }
 
+  /** Sends a message and then the ones queued meanwhile, until none waits. */
+  async function reply(slot: Slot, active: AgentSession, first: { text: string; images: Image[] }) {
+    try {
+      let next: { text: string; images: Image[] } | undefined = first
+      while (next) {
+        const note = slot.folderNote
+        // Commits of the user, told to this session only (a new one never saw those changes).
+        const commits = pendingCommits?.session === active ? pendingCommits.commits : []
+        pendingCommits = null
+        const stopReason = await active.prompt(
+          (note ? folderNote(note) : "") + (commits.length > 0 ? commitNote(commits) : "") + next.text,
+          next.images
+        )
+        if (slot.folderNote === note) slot.folderNote = null
+        emit(slot, { type: "turn_end", stopReason })
+        if (stopReason === "cancelled") returnQueue(slot)
+        next = slot.queue.shift()
+        if (next) {
+          queueChanged(slot)
+          emit(slot, {
+            type: "queued_sent",
+            text: next.text,
+            ...(next.images.length ? { images: next.images } : {}),
+          })
+        }
+      }
+    } catch (error) {
+      // The agent may be broken (e.g. its process died): a new one starts next time.
+      emit(slot, { type: "error", message: error instanceof Error ? error.message : String(error) })
+      returnQueue(slot)
+      slot.busy = false
+      closeSlot(slot)
+    } finally {
+      slot.busy = false
+      updatePolling()
+      await sessionStore.update(active.connector.id, active.id, {
+        updatedAt: new Date().toISOString(),
+      })
+      // Done in the background: nothing keeps it alive any more.
+      if (slot !== view) closeSlot(slot)
+      await sendSessions()
+      if (slot === view) {
+        await sendGit()
+        await sendChanges()
+      }
+    }
+  }
+
   function requireSession() {
     if (!session) throw new UserError("No agent session yet: pick a connector first")
     return session
@@ -701,14 +777,19 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       if (next === current) sendSession(next)
     },
 
-    async prompt({ connectorId, text, images: attached }) {
+    async prompt({ connectorId, text, images: attached, queued }) {
       const images = readImages(attached)
       if (typeof text !== "string" || (!text.trim() && images.length === 0)) {
         throw new UserError("Expected { type: 'prompt', connectorId, text }")
       }
       const active = await ensureSession(connectorId)
       const slot = view!
-      if (slot.busy) throw new UserError("The agent is still replying")
+      if (slot.busy) {
+        if (slot.queue.length >= MAX_QUEUED) throw new UserError("Too many messages are waiting")
+        slot.queue.push({ id: `q${nextQueuedId++}`, text, images })
+        queueChanged(slot)
+        return
+      }
       // The first prompt makes it a session worth listing (empty ones are not stored).
       const added = await sessionStore.add({
         connectorId: active.connector.id,
@@ -719,44 +800,16 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         updatedAt: new Date().toISOString(),
       })
       if (added) await sendSessions()
-      const note = slot.folderNote
-      // Commits of the user, told to this session only (a new one never saw those changes).
-      const commits = pendingCommits?.session === active ? pendingCommits.commits : []
-      pendingCommits = null
-      // The UI shows what it sent itself; kept to show it again later.
-      slot.log.push({ type: "user_text", text, ...(images.length ? { images } : {}) })
+      const attachments = images.length ? { images } : {}
+      // The UI shows what it sent itself; kept to show it again later. One it meant to queue
+      // (the reply ended meanwhile) it has not shown yet.
+      if (queued) emit(slot, { type: "queued_sent", text, ...attachments })
+      else slot.log.push({ type: "user_text", text, ...attachments })
       slot.busy = true
       updatePolling()
       void sendSessions()
       // The reply runs on its own: other messages (another session, git) do not wait for it.
-      void (async () => {
-        try {
-          const stopReason = await active.prompt(
-            (note ? folderNote(note) : "") + (commits.length > 0 ? commitNote(commits) : "") + text,
-            images
-          )
-          if (slot.folderNote === note) slot.folderNote = null
-          emit(slot, { type: "turn_end", stopReason })
-        } catch (error) {
-          // The agent may be broken (e.g. its process died): a new one starts next time.
-          emit(slot, { type: "error", message: error instanceof Error ? error.message : String(error) })
-          slot.busy = false
-          closeSlot(slot)
-        } finally {
-          slot.busy = false
-          updatePolling()
-          await sessionStore.update(active.connector.id, active.id, {
-            updatedAt: new Date().toISOString(),
-          })
-          // Done in the background: nothing keeps it alive any more.
-          if (slot !== view) closeSlot(slot)
-          await sendSessions()
-          if (slot === view) {
-            await sendGit()
-            await sendChanges()
-          }
-        }
-      })()
+      void reply(slot, active, { text, images })
     },
 
     async set_option({ optionId, value }) {
@@ -1043,6 +1096,13 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
     if (message?.type === "refresh_changes") {
       void sendChanges(true)
+      return
+    }
+    if (message?.type === "remove_queued") {
+      if (view) {
+        view.queue = view.queue.filter((item) => item.id !== message.id)
+        queueChanged(view)
+      }
       return
     }
     if (message?.type === "cancel") {
