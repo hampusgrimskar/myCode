@@ -1,10 +1,10 @@
-import { BotIcon, GitBranchIcon, SquareTerminalIcon } from "lucide-react"
+import { BotIcon, GitBranchIcon, SquareTerminalIcon, TableOfContentsIcon } from "lucide-react"
 import type { ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-export type RightPanel = "git" | "terminal" | "subagent"
+export type RightPanel = "git" | "terminal" | "subagent" | "outline"
 
 interface RightBarProps {
   /** The panel that is open, if any. */
@@ -16,6 +16,8 @@ interface RightBarProps {
   /** Subagents of the conversation, and how many of them work; none: no subagent button. */
   subagents: number
   subagentsWorking: number
+  /** The conversation has prompts: the outline button is shown. */
+  outline: boolean
   onToggle: (panel: RightPanel) => void
 }
 
@@ -50,9 +52,9 @@ function BarButton({
 
 /**
  * The narrow bar at the right edge of the window: one button per panel that can open on the
- * right (Git, Terminal, and Subagents once the agent started one).
+ * right (Git, Terminal, the conversation's Outline, and Subagents once the agent started one).
  */
-export function RightBar({ active, hasGit, changed, subagents, subagentsWorking, onToggle }: RightBarProps) {
+export function RightBar({ active, hasGit, changed, subagents, subagentsWorking, outline, onToggle }: RightBarProps) {
   return (
     <nav
       aria-label="Panels"
@@ -79,6 +81,15 @@ export function RightBar({ active, hasGit, changed, subagents, subagentsWorking,
       >
         <SquareTerminalIcon />
       </BarButton>
+      {outline && (
+        <BarButton
+          label={active === "outline" ? "Hide outline" : "Show outline"}
+          active={active === "outline"}
+          onClick={() => onToggle("outline")}
+        >
+          <TableOfContentsIcon />
+        </BarButton>
+      )}
       {subagents > 0 && (
         <BarButton
           label={active === "subagent" ? "Hide subagents" : "Show subagents"}
