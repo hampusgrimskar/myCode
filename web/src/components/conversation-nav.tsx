@@ -148,6 +148,8 @@ interface Layout {
 
 /** Space left above a prompt the view jumps to. */
 const JUMP_MARGIN = 12
+/** Space the timeline needs beside the conversation's text (px). */
+const RAIL_ROOM = 32
 /** Quiet time after the last resize before measuring again (ms). */
 const RESIZE_SETTLE = 120
 
@@ -179,6 +181,20 @@ export function useConversationNav(
   // the App, so anything that changes every frame would re-render the whole conversation.
   const [position, setPosition] = useState({ current: -1, pinned: -1 })
   const layoutRef = useRef<Layout | null>(null)
+  // Whether the timeline has room beside the text. Checked on every resize, not only once they
+  // settle, so it hides and shows while a side panel is dragged; it is state only as a boolean.
+  const [fits, setFits] = useState(true)
+
+  const checkRoom = useCallback(() => {
+    const el = scrollRef.current
+    const content = contentRef.current
+    if (!el || !content) return
+    const room =
+      el.getBoundingClientRect().right -
+      (el.offsetWidth - el.clientWidth) -
+      content.getBoundingClientRect().right
+    setFits(room >= RAIL_ROOM)
+  }, [scrollRef, contentRef])
 
   const updatePosition = useCallback(() => {
     const el = scrollRef.current
@@ -222,7 +238,8 @@ export function useConversationNav(
       setLayout(next)
     }
     updatePosition()
-  }, [scrollRef, updatePosition])
+    checkRoom()
+  }, [scrollRef, updatePosition, checkRoom])
 
   useLayoutEffect(measure, [measure, entries])
 
@@ -239,6 +256,7 @@ export function useConversationNav(
     // Replies grow, code blocks highlight and images load after the entries change. Resizes come
     // every frame while a side panel slides open, so measure once they stop.
     const observer = new ResizeObserver(() => {
+      checkRoom()
       clearTimeout(timer)
       timer = window.setTimeout(measure, RESIZE_SETTLE)
     })
@@ -250,7 +268,7 @@ export function useConversationNav(
       cancelAnimationFrame(frame)
       clearTimeout(timer)
     }
-  }, [scrollRef, contentRef, measure, updatePosition])
+  }, [scrollRef, contentRef, measure, updatePosition, checkRoom])
 
   // Where a jump is heading while it scrolls, so a second Alt+↓ goes one further.
   // `index` stays set until the jump has landed on its prompt.
@@ -354,7 +372,7 @@ export function useConversationNav(
   }, [layout, scrollRef, jumpTo])
 
   const { current, pinned } = position
-  return { turns, layout, current, pinned, jumpTo }
+  return { turns, layout, current, pinned, fits, jumpTo }
 }
 
 export type ConversationNav = ReturnType<typeof useConversationNav>
@@ -393,6 +411,9 @@ export function TurnRail({ nav }: { nav: ConversationNav }) {
   const { turns, layout, current, jumpTo } = nav
   if (!layout || turns.length < 2 || layout.scrollHeight <= layout.clientHeight)
     return null
+  // No room beside the text, e.g. a side panel opened up to the conversation: leave it out
+  // rather than crowd the text (Alt+↑/↓ and the pinned prompt still work).
+  if (!nav.fits) return null
 
   const pad = 12
   const ys = timelinePositions(
