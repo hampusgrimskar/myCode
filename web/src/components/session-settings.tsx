@@ -28,6 +28,9 @@ interface SessionSettingsProps {
   onCompact?: () => void
   /** The plan's limits, below the context window. */
   quota: QuotaPool[]
+  /** Choices as buttons: an app setting for all conversations, at the bottom. */
+  choices: boolean
+  onChoicesChange: (enabled: boolean) => void
 }
 
 /**
@@ -42,10 +45,11 @@ export function SessionSettings({
   usage,
   onCompact,
   quota,
+  choices,
+  onChoicesChange,
 }: SessionSettingsProps) {
   const [open, setOpen] = useState(false)
   const hasQuota = quota.some((pool) => pool.meters.length > 0)
-  if (options.length === 0 && !usage && !hasQuota) return null
 
   // The tooltip tells the current values without opening the dialog.
   const summary = options.map(describeOption).filter(Boolean).join(" · ")
@@ -111,6 +115,28 @@ export function SessionSettings({
                 />
               </div>
             ))}
+          </div>
+          <hr className="border-border" />
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="font-medium">Choices as buttons</div>
+              <div className="text-muted-foreground text-xs">
+                MyCode tells the agent, with every message, how to ask you to choose between
+                options so they show as buttons. For all conversations.
+              </div>
+            </div>
+            <ChoiceSelect
+              label="Choices as buttons"
+              choices={[
+                { id: "on", name: "On" },
+                { id: "off", name: "Off" },
+              ]}
+              value={choices ? "on" : "off"}
+              placeholder="On"
+              readOnly={false}
+              onChange={(value) => onChoicesChange(value === "on")}
+              className="w-44 max-w-none shrink-0 justify-between"
+            />
           </div>
         </DialogContent>
       </Dialog>

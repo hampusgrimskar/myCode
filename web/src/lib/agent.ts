@@ -370,7 +370,14 @@ export type ChatEntry =
    * `target`: who the prompt went to, e.g. "Kiro CLI · kiro_default · claude-sonnet-5.5 · high";
    * empty for messages replayed from a saved session.
    */
-  | { role: "user"; text: string; target: string; images?: Image[] }
+  | {
+      role: "user"
+      text: string
+      target: string
+      images?: Image[]
+      /** An answer picked in a choices card (lib/choices.ts): shown on the card, not as a message. */
+      choice?: boolean
+    }
   | { role: "agent"; text: string }
   /**
    * The model's reasoning. `started` / `updated`: when its first and last chunk came (ms), to
@@ -399,8 +406,17 @@ export type Status = "connecting" | "connected" | "offline" | "no token"
  */
 const FOLDER_NOTE = /^(?:<my-code-context>[\s\S]*?<\/my-code-context>\s*)+/
 
+/**
+ * Put before an answer picked in a choices card, so a replayed history still tells it from a typed
+ * message (the agent reads it too).
+ */
+const CHOICE_ANSWER = "<my-code-context>The user picked this answer with a button.</my-code-context>\n\n"
+
 /** The connector chosen last, for the next conversation. */
 const CONNECTOR_KEY = "my-code.connector"
+
+/** "off" when the user turned choices as buttons off (lib/choices.ts); on by default. */
+const CHOICES_KEY = "my-code.choices"
 
 function withoutKey<T>(record: Record<string, T>, key: string) {
   if (!(key in record)) return record
@@ -445,14 +461,15 @@ export const subagentWaiting = (subagent: Subagent) =>
 /** A user message chunk (replays): appended to the user entry before it. */
 function addUserText(entries: ChatEntry[], chunk: string): ChatEntry[] {
   const last = entries.at(-1)
+  const choice = chunk.match(FOLDER_NOTE)?.[0].includes(CHOICE_ANSWER.trim()) ? { choice: true } : {}
   if (last?.role === "user") {
     const text = (last.text + chunk).replace(FOLDER_NOTE, "")
     const notice = commitMessageNotice(text)
-    return [...entries.slice(0, -1), notice ? { role: "notice", text: notice } : { ...last, text }]
+    return [...entries.slice(0, -1), notice ? { role: "notice", text: notice } : { ...last, text, ...choice }]
   }
   const text = chunk.replace(FOLDER_NOTE, "")
   const notice = commitMessageNotice(text)
-  return [...entries, notice ? { role: "notice", text: notice } : { role: "user", text, target: "" }]
+  return [...entries, notice ? { role: "notice", text: notice } : { role: "user", text, target: "", ...choice }]
 }
 
 /** An image of a replayed user message. */
@@ -533,6 +550,9 @@ export function useAgent() {
   const [startErrors, setStartErrors] = useState<Record<string, string>>({})
   /** The agent's working directory, as reported by the server. */
   const [cwd, setCwdState] = useState<string | null>(null)
+  // Whether prompts tell the agent that ```choices blocks show as buttons (server: choicesNote).
+  const [choices, setChoicesState] = useState(() => localStorage.getItem(CHOICES_KEY) !== "off")
+  const choicesRef = useRef(choices)
   /** Git branch of the working directory (short hash when detached); null outside a repo. */
   const [gitBranch, setGitBranch] = useState<string | null>(null)
   /** Local branches of the repository, to switch to. */
@@ -637,6 +657,7 @@ export function useAgent() {
       const message = JSON.parse(event.data) as ServerMessage
       switch (message.type) {
         case "hello": {
+          post({ type: "set_choices", enabled: choicesRef.current })
           setConnectors(message.connectors)
           setCwdState(message.cwd)
           folder = message.cwd
@@ -1012,13 +1033,21 @@ export function useAgent() {
 
   const connector = connectors.find((c) => c.id === connectorId)
 
+  const setChoices = useCallback((enabled: boolean) => {
+    choicesRef.current = enabled
+    setChoicesState(enabled)
+    localStorage.setItem(CHOICES_KEY, enabled ? "on" : "off")
+    post({ type: "set_choices", enabled })
+  }, [])
+
   const send = useCallback(
-    (text: string, images: Image[] = []) => {
+    (text: string, images: Image[] = [], { choice = false }: { choice?: boolean } = {}) => {
       if (!connector) return false
       const attached = images.length ? { images } : {}
+      const sent = choice ? CHOICE_ANSWER + text : text
       // While a reply runs the server keeps it, and reports it in "queue".
-      if (running) return post({ type: "prompt", connectorId: connector.id, text, queued: true, ...attached })
-      if (!post({ type: "prompt", connectorId: connector.id, text, ...attached })) return false
+      if (running) return post({ type: "prompt", connectorId: connector.id, text: sent, queued: true, ...attached })
+      if (!post({ type: "prompt", connectorId: connector.id, text: sent, ...attached })) return false
       const target = [
         connector.name,
         ...(session?.options.map(describeOption) ?? []),
@@ -1029,7 +1058,9 @@ export function useAgent() {
       const notice = commitMessageNotice(text)
       setEntries((prev) => [
         ...prev,
-        notice ? { role: "notice", text: notice } : { role: "user", text, target, ...attached },
+        notice
+          ? { role: "notice", text: notice }
+          : { role: "user", text, target, ...attached, ...(choice ? { choice: true } : {}) },
       ])
       setRunning(true)
       return true
@@ -1236,5 +1267,8 @@ export function useAgent() {
     stopping,
     stop,
     send,
+    /** Choices blocks as buttons, and the instructions for them in every prompt. */
+    choices,
+    setChoices,
   }
 }

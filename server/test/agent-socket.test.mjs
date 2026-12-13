@@ -1344,6 +1344,28 @@ describe("agent socket", () => {
     await rm(repo, { recursive: true, force: true })
   })
 
+  test("with set_choices on, every prompt tells the agent about choices blocks; off again, none", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+    send(c, { type: "set_choices", enabled: true })
+    for (const text of ["one", "two"]) {
+      c.messages.length = 0
+      c.prompt(text)
+      await c.until((m) => m.type === "turn_end")
+      const reply = textOf(c.messages)
+      assert.ok(reply.startsWith("echo: <my-code-context>The user reads this conversation in MyCode"), reply)
+      assert.ok(reply.includes("```choices\n{"), reply)
+      assert.ok(new RegExp(`</my-code-context>\\s*${text} \\(`).test(reply), reply)
+    }
+    send(c, { type: "set_choices", enabled: false })
+    c.messages.length = 0
+    c.prompt("three")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /^echo: three \(/)
+    c.socket.close()
+  })
+
   test("a commit from the panel is told to the agent of that session with its next message only", async () => {
     const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-told-")))
     const g = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()

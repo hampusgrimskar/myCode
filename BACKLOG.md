@@ -43,11 +43,12 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Maybe** (offered, not decided): a muted per-reply line ("+18k tokens · $0.04") under each
+1. **Choices, follow-ups** (not decided): Claude Code's own AskUserQuestion through ACP form elicitation in the same card; a text fallback for Kiro's plan-agent format (`[1]: … a. b. c.`).
+2. **Maybe** (offered, not decided): a muted per-reply line ("+18k tokens · $0.04") under each
    finished reply; Kiro's `/recap` and `/context` (methods exist, see Decisions); Kiro plan credits
    through a short-lived V2 process (`/usage`), left out for now.
 
-2. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
+3. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
    History tab, new branch. Next, in this order (user asked for stash, rebase, a history graph and
    remote branches on top of the original list): (c) ~~pull / push~~ (done; the ↓ count needs fetch, step d) with ahead/behind counts
    (pull = `--ff-only`, push sets the upstream the first time, never force), (d) ~~remote branches~~ (done): fetch, remote branches in the branch list (switching creates the local tracking
@@ -59,44 +60,45 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
    are known), and `MultiEdit` of Claude Code. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-3. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
+4. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
    that outlive the turn; check Kiro on the Mac (does it send ACP subagents, or need its own
    handling); report upstream that claude-agent-acp passes the background-launch acknowledgment on
    as the subagent's message. Maybe: running subagents under their session in the sidebar.
    Separate idea (user asked, not decided): delegate work to a new session, in its own worktree.
-4. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+5. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-5. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+6. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-6. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-7. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-8. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+9. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
     500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-9. **Electron install step.** The Electron binary did not download during `npm install` on the
+10. **Electron install step.** The Electron binary did not download during `npm install` on the
     first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
     On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
     `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
     for `node_modules/electron/dist/electron`. Both need sudo.
-10. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+11. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-11. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-12. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+12. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+13. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-13. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+14. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-14. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
+15. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
     no longer exists (opening them is an error).
-15. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+16. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
-16. Later: offer agents from the ACP Registry
+17. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
-17. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
+18. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
 
 ## Done
 
+- 2026-12-13: Choices as buttons: every prompt carries a hidden note (`choicesNote`, toggled with `set_choices`; "Choices as buttons" in the settings dialog, on by default) telling the agent to end with a ```choices block when it asks the user to choose; the chat shows it as a card (one click, or Send for several questions / multi-select; recommended option marked). The pick is sent with a marker and shown on the card, not as a message, also after reopening. Verified with real Kiro and Claude Code (cards, follow-up card, titles unaffected, replay). 136 server tests. PR #65.
 - 2026-12-13: The conversation timeline hides when there is no room beside the text (under 32 px, e.g. a side panel dragged up to the chat) and comes back when there is, live while the panel edge is dragged. Alt+↑/↓ and the pinned prompt keep working. Checked with a mouse drag; user: "better". PR #64.
 - 2026-12-13: Images named in agent replies are shown in the chat (thumbnails below the reply, `![alt](path)` inline, click for full size), like attached images. Paths absolute, `~/` or relative to the conversation's folder; not in code blocks or URLs; missing files show nothing. `GET /api/image` (token, image types only, ≤ 25 MB, 204 when none). Verified with a real Claude Code reply; no console errors; 135 server tests. PR #63.
 - 2026-12-13: Long conversations no longer make the side panels and the sessions pane sluggish: chat entries memoized, off-screen entries skip layout and paint (`content-visibility: auto`), the timeline no longer re-renders the page every frame while a panel slides. Trace of a 355-entry session: React work ~1.2 s gone, hit-testing 663 → 226 ms, layout 312 → ~125 ms; timeline jumps still exact. User: "seems better". PR #62.
@@ -311,3 +313,4 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **Plan limits only for Claude Code** (user): its adapter offers ACP `quota/status`; Kiro V3 has no such method, and asking Kiro's V2 engine was judged too unofficial for now.
 - **Context % stays in the prompt bar, plan-limit warning in the row above it** (user agreed): the context belongs to the session and model; the limit is account-wide and only shown near a limit.
 - `/api/image` answers 204 (not 404) when a named image does not exist: replies often name images that are not there, and each 404 would be a console error that agents take for a bug.
+- **Choices as buttons through a note in every prompt, not a skill or an MCP tool** (user agreed, 2026-12-13): a skill would also apply in the terminal; Kiro keeps MCP tools behind tool search and agent configs with a `tools` list filter them out. The note is sent with every prompt so it stays in view in long sessions and after compaction; it is listed (and can be turned off) in the settings dialog.

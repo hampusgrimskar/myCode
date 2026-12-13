@@ -43,6 +43,9 @@ interface PromptInputProps {
   onCompact?: () => void
   /** The plan's limits, under the cogwheel (the warning is in the row above the box). */
   quota: QuotaPool[]
+  /** Choices as buttons (an app setting, under the cogwheel). */
+  choices: boolean
+  onChoicesChange: (enabled: boolean) => void
   /** Messages waiting for the reply to end. */
   queue: QueuedMessage[]
   onRemoveQueued: (id: string) => void
@@ -69,6 +72,8 @@ export function PromptInput({
   usage,
   onCompact,
   quota,
+  choices,
+  onChoicesChange,
   queue,
   onRemoveQueued,
   returned,
@@ -342,6 +347,8 @@ export function PromptInput({
             usage={usage}
             onCompact={onCompact}
             quota={quota}
+            choices={choices}
+            onChoicesChange={onChoicesChange}
           />
           {/* aria-disabled, not disabled: InputGroup dims itself when any child is disabled. */}
           {running && (

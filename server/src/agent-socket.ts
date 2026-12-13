@@ -84,6 +84,9 @@ import type { SessionStore } from "./session-store.js"
  *                                              handled at once, not after the running prompt
  *   (a "prompt" sent while the session replies is queued; it goes out when the reply ends)
  *   { type: "remove_queued", id }              take a queued message back out (handled at once)
+ *   { type: "set_choices", enabled }           whether prompts of this connection tell the agent
+ *                                              that the app shows ```choices blocks as buttons
+ *                                              (choicesNote; off until the UI turns it on)
  *   { type: "cancel" }                         stop the running prompt (handled at once); it
  *                                              ends with turn_end { stopReason: "cancelled" }
  *   { type: "cancel_subagent", id }            stop one subagent of the session on screen (handled
@@ -228,6 +231,7 @@ export type ClientMessage =
   | { type: "permission_response"; id: string; optionId: string | null }
   | { type: "cancel" }
   | { type: "remove_queued"; id: string }
+  | { type: "set_choices"; enabled: boolean }
   | { type: "cancel_subagent"; id: string }
 
 export interface AgentSocketOptions {
@@ -286,6 +290,30 @@ export function commitNote(commits: MadeCommit[]) {
   return (
     "<my-code-context>Since your last message the user committed with git; the app did it, " +
     `not you:\n${lines.join("\n")}\nThose files are no longer uncommitted.</my-code-context>\n\n`
+  )
+}
+
+/**
+ * Put before every prompt while the UI shows ```choices blocks as buttons (web/src/lib/choices.ts):
+ * how to ask the user to choose. Sent each time, not once, so it stays in view in long sessions
+ * and after the agent compacts its history. Hidden in replayed history like folderNote.
+ */
+export function choicesNote() {
+  return (
+    "<my-code-context>The user reads this conversation in MyCode, an app that shows a fenced " +
+    "`choices` block as a question with one button per option. When you ask the user to choose " +
+    "between alternatives (approaches, designs, what to do next), explain them as usual, then end " +
+    "your reply with one block per question (at most three) and wait for the answer:\n" +
+    "```choices\n" +
+    '{"question": "Where should recently viewed files be stored?", "options": [' +
+    '{"label": "localStorage", "description": "Simple; lost when browser data is cleared"}, ' +
+    '{"label": "Backend database", "description": "Persistent; needs an API and a migration"}], ' +
+    '"recommended": 0}\n' +
+    "```\n" +
+    "2-5 options; label: a few words; description: one line; recommended: index of the option you " +
+    'suggest (optional); "multiple": true if several may be picked. The user may also type ' +
+    "another answer. Do not use the block for anything else, and do not mention it." +
+    "</my-code-context>\n\n"
   )
 }
 
@@ -388,6 +416,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   let nextQueuedId = 1
   /** Commits the user made from the Changes panel that the agent has not been told about. */
   let pendingCommits: { session: AgentSession; commits: MadeCommit[] } | null = null
+  // Whether prompts carry choicesNote ("set_choices").
+  let choices = false
 
   const send = (message: object) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
@@ -763,7 +793,10 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           const commits = pendingCommits?.session === active ? pendingCommits.commits : []
           pendingCommits = null
           stopReason = await active.prompt(
-            (note ? folderNote(note) : "") + (commits.length > 0 ? commitNote(commits) : "") + next.text,
+            (choices ? choicesNote() : "") +
+              (note ? folderNote(note) : "") +
+              (commits.length > 0 ? commitNote(commits) : "") +
+              next.text,
             next.images
           )
           if (slot.folderNote === note) slot.folderNote = null
@@ -1153,6 +1186,10 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         view.queue = view.queue.filter((item) => item.id !== message.id)
         queueChanged(view)
       }
+      return
+    }
+    if (message?.type === "set_choices") {
+      choices = message.enabled === true
       return
     }
     if (message?.type === "cancel") {
