@@ -8,12 +8,9 @@ import {
   type RefObject,
 } from "react"
 import { isWaitingForAnswer, type ChatEntry } from "@/lib/agent"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
+import { TableOfContentsIcon, XIcon } from "lucide-react"
+
+import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 /** One prompt of the user and everything up to the next one. */
@@ -149,8 +146,6 @@ interface Layout {
 
 /** Space left above a prompt the view jumps to. */
 const JUMP_MARGIN = 12
-/** Space the timeline needs beside the conversation's text (px). */
-const RAIL_ROOM = 32
 /** Quiet time after the last resize before measuring again (ms). */
 const RESIZE_SETTLE = 120
 
@@ -182,20 +177,6 @@ export function useConversationNav(
   // the App, so anything that changes every frame would re-render the whole conversation.
   const [position, setPosition] = useState({ current: -1, pinned: -1 })
   const layoutRef = useRef<Layout | null>(null)
-  // Whether the timeline has room beside the text. Checked on every resize, not only once they
-  // settle, so it hides and shows while a side panel is dragged; it is state only as a boolean.
-  const [fits, setFits] = useState(true)
-
-  const checkRoom = useCallback(() => {
-    const el = scrollRef.current
-    const content = contentRef.current
-    if (!el || !content) return
-    const room =
-      el.getBoundingClientRect().right -
-      (el.offsetWidth - el.clientWidth) -
-      content.getBoundingClientRect().right
-    setFits(room >= RAIL_ROOM)
-  }, [scrollRef, contentRef])
 
   const updatePosition = useCallback(() => {
     const el = scrollRef.current
@@ -239,8 +220,7 @@ export function useConversationNav(
       setLayout(next)
     }
     updatePosition()
-    checkRoom()
-  }, [scrollRef, updatePosition, checkRoom])
+  }, [scrollRef, updatePosition])
 
   useLayoutEffect(measure, [measure, entries])
 
@@ -257,7 +237,6 @@ export function useConversationNav(
     // Replies grow, code blocks highlight and images load after the entries change. Resizes come
     // every frame while a side panel slides open, so measure once they stop.
     const observer = new ResizeObserver(() => {
-      checkRoom()
       clearTimeout(timer)
       timer = window.setTimeout(measure, RESIZE_SETTLE)
     })
@@ -269,7 +248,7 @@ export function useConversationNav(
       cancelAnimationFrame(frame)
       clearTimeout(timer)
     }
-  }, [scrollRef, contentRef, measure, updatePosition, checkRoom])
+  }, [scrollRef, contentRef, measure, updatePosition])
 
   // Where a jump is heading while it scrolls, so a second Alt+↓ goes one further.
   // `index` stays set until the jump has landed on its prompt.
@@ -373,113 +352,122 @@ export function useConversationNav(
   }, [layout, scrollRef, jumpTo])
 
   const { current, pinned } = position
-  return { turns, layout, current, pinned, fits, jumpTo }
+  return { turns, layout, current, pinned, jumpTo }
 }
 
 export type ConversationNav = ReturnType<typeof useConversationNav>
 
-/** Smallest distance between two circles of the timeline (px), while they fit. */
-const MIN_GAP = 18
-
 /**
- * Where each prompt's circle goes on a timeline `height` px tall: where the prompt is in the
- * conversation, but pushed apart so close prompts do not overlap.
+ * The Outline panel (right bar): the conversation as a vertical timeline, one row per prompt with
+ * the first sentence of its reply and what the turn did. The prompt being read is highlighted and
+ * kept in view; a click jumps to a prompt (Alt+↑/↓ go to the previous / next one).
  */
-function timelinePositions(layout: Layout, count: number, height: number) {
-  const ys = Array.from(
-    { length: count },
-    (_, i) =>
-      (Math.min(layout.tops[i] ?? 0, layout.scrollHeight) /
-        layout.scrollHeight) *
-      height
-  )
-  const gap = Math.min(MIN_GAP, count > 1 ? height / (count - 1) : 0)
-  for (let i = 1; i < count; i++) ys[i] = Math.max(ys[i], ys[i - 1] + gap)
-  // Pushed past the end: pull back from the bottom.
-  for (let i = count - 1; i >= 0; i--) {
-    ys[i] = Math.min(ys[i], i === count - 1 ? height : ys[i + 1] - gap)
-  }
-  return ys
-}
+export function OutlinePanel({
+  nav,
+  onClose,
+}: {
+  nav: ConversationNav
+  onClose: () => void
+}) {
+  const { turns, current, jumpTo } = nav
+  const listRef = useRef<HTMLOListElement>(null)
 
-/**
- * A vertical timeline along the conversation's right edge: a thin line with a small circle for
- * each prompt, where it is in the conversation, the one being read filled. A coloured circle marks
- * a turn that waits for an answer (amber), got no reply at all (red) or edited files (blue). Hover shows
- * the prompt; a click jumps to it.
- */
-export function TurnRail({ nav }: { nav: ConversationNav }) {
-  const { turns, layout, current, jumpTo } = nav
-  if (!layout || turns.length < 2 || layout.scrollHeight <= layout.clientHeight)
-    return null
-  // No room beside the text, e.g. a side panel opened up to the conversation: leave it out
-  // rather than crowd the text (Alt+↑/↓ and the pinned prompt still work).
-  if (!nav.fits) return null
-
-  const pad = 12
-  const ys = timelinePositions(
-    layout,
-    turns.length,
-    layout.clientHeight - 2 * pad
-  ).map((y) => y + pad)
+  // Keep the prompt being read in view while the conversation scrolls.
+  useEffect(() => {
+    const row = listRef.current?.children[current] as HTMLElement | undefined
+    row?.scrollIntoView({ block: "nearest" })
+  }, [current])
 
   return (
-    <TooltipProvider>
-      <nav
-        aria-label="Prompts in this conversation"
-        className="absolute top-0 bottom-0 z-10 w-5"
-        style={{ right: layout.scrollbarWidth + 2 }}
-      >
-        {/* The line through the circles, from the first prompt to the last. */}
-        <div
-          aria-hidden
-          className="absolute left-1/2 w-px -translate-x-1/2 bg-border"
-          style={{ top: ys[0], height: ys[ys.length - 1] - ys[0] }}
-        />
-        {turns.map((turn, index) => {
-          const label = summary(turn)
-          const tone = turn.waiting
-            ? "border-amber-500 data-current:bg-amber-500"
-            : turn.noReply
-              ? "border-destructive data-current:bg-destructive"
-              : turn.edited
-                ? "border-sky-500 data-current:bg-sky-500"
-                : "border-muted-foreground/60 data-current:border-foreground data-current:bg-foreground"
-          return (
-            <Tooltip key={index}>
-              <TooltipTrigger
-                aria-label={`Prompt ${index + 1}: ${turn.label}${label ? ` (${label})` : ""}`}
-                aria-current={index === current ? "location" : undefined}
-                onClick={(event) => {
-                  jumpTo(index)
-                  // A mouse click leaves no focus behind (Alt+↑/↓ would show its ring).
-                  if (event.detail > 0) event.currentTarget.blur()
-                }}
-                className="group absolute left-0 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full outline-none"
-                style={{ top: ys[index] }}
-              >
-                <span
-                  data-current={index === current ? "" : undefined}
-                  className={cn(
-                    "size-2.5 rounded-full border-2 bg-background transition-transform group-hover:scale-125 group-focus-visible:scale-125 group-focus-visible:ring-2 group-focus-visible:ring-ring/50 motion-reduce:transition-none",
-                    tone
-                  )}
-                />
-              </TooltipTrigger>
-              <TooltipContent side="left" className="block max-w-72">
-                <div className="line-clamp-2 font-medium">{turn.label}</div>
-                {turn.outcome && (
-                  <div className="mt-0.5 line-clamp-3 italic opacity-70">
-                    {turn.outcome}
-                  </div>
+    <section
+      aria-label="Outline"
+      className="flex h-full w-full min-w-0 flex-col overflow-hidden rounded-lg border bg-background"
+    >
+      <header className="flex items-center justify-between gap-2 border-b py-1.5 pr-1 pl-3">
+        <h2 className="flex items-center gap-2 font-medium">
+          <TableOfContentsIcon
+            className="size-4 text-muted-foreground"
+            aria-hidden
+          />
+          Outline
+          <span className="text-xs font-normal text-muted-foreground">
+            {turns.length} prompt{turns.length === 1 ? "" : "s"}
+          </span>
+        </h2>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Close outline"
+          onClick={onClose}
+        >
+          <XIcon />
+        </Button>
+      </header>
+      {turns.length === 0 ? (
+        <p className="p-3 text-xs text-muted-foreground">No prompts yet.</p>
+      ) : (
+        <ol ref={listRef} className="min-h-0 flex-1 overflow-y-auto py-2">
+          {turns.map((turn, index) => {
+            const label = summary(turn)
+            const isCurrent = index === current
+            const tone = turn.waiting
+              ? "border-amber-500 data-current:bg-amber-500"
+              : turn.noReply
+                ? "border-destructive data-current:bg-destructive"
+                : turn.edited
+                  ? "border-sky-500 data-current:bg-sky-500"
+                  : "border-muted-foreground/60 data-current:border-foreground data-current:bg-foreground"
+            return (
+              <li key={index} className="relative">
+                {/* The line through the circles: from this circle down to the next one. */}
+                {index < turns.length - 1 && (
+                  <span
+                    aria-hidden
+                    className="absolute top-[15px] -bottom-[15px] left-[18.5px] w-px bg-border"
+                  />
                 )}
-                {label && <div className="mt-0.5 opacity-70">{label}</div>}
-              </TooltipContent>
-            </Tooltip>
-          )
-        })}
-      </nav>
-    </TooltipProvider>
+                <button
+                  type="button"
+                  aria-current={isCurrent ? "location" : undefined}
+                  onClick={(event) => {
+                    jumpTo(index)
+                    if (event.detail > 0) event.currentTarget.blur()
+                  }}
+                  className={cn(
+                    "group mx-1.5 flex w-[calc(100%-0.75rem)] items-start gap-3 rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
+                    isCurrent && "bg-muted"
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    data-current={isCurrent ? "" : undefined}
+                    className={cn(
+                      "relative z-10 mt-1 size-2.5 shrink-0 rounded-full border-2 bg-background",
+                      tone
+                    )}
+                  />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="line-clamp-2 font-medium">
+                      {turn.label}
+                    </span>
+                    {turn.outcome && (
+                      <span className="line-clamp-2 text-xs text-muted-foreground italic">
+                        {turn.outcome}
+                      </span>
+                    )}
+                    {label && (
+                      <span className="text-xs text-muted-foreground">
+                        {label}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+    </section>
   )
 }
 

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
-import { FileDiffIcon, PanelLeftIcon } from "lucide-react"
+import { ArrowDownIcon, FileDiffIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
 import { ChatEntry, type SubagentLinks } from "@/components/chat-entry"
-import { PinnedPrompt, TurnRail, useConversationNav } from "@/components/conversation-nav"
+import { OutlinePanel, PinnedPrompt, useConversationNav } from "@/components/conversation-nav"
 import { BranchPicker } from "@/components/branch-picker"
 import { SyncButtons, SyncNote } from "@/components/sync-buttons"
 import { ChangesPanel } from "@/components/changes-panel"
@@ -34,6 +34,9 @@ import {
 import { useNotifications, useNotificationSetting } from "@/lib/notifications"
 import { commitMessagePrompt, extractCommitMessage } from "@/lib/commit-message"
 import { cn } from "@/lib/utils"
+
+/** How far from the end of the conversation (px) the "Go to bottom" button shows. */
+const GO_TO_BOTTOM_DISTANCE = 200
 
 /** Where the width of the Changes panel is remembered. */
 const CHANGES_WIDTH_KEY = "my-code.changesWidth"
@@ -89,9 +92,12 @@ export function App() {
   const chosenSubagent =
     subagentChoice?.conversation === agent.conversation ? agent.subagents[subagentChoice.id] : undefined
   const shownSubagent = chosenSubagent ?? subagentList.at(-1)
-  // The git panel needs a repository, the subagent panel a subagent.
+  const hasPrompts = entries.some((entry) => entry.role === "user" && !entry.choice)
+  // The git panel needs a repository, the subagent panel a subagent, the outline prompts.
   const activePanel =
-    (requestedPanel === "git" && !agent.changes) || (requestedPanel === "subagent" && !shownSubagent)
+    (requestedPanel === "git" && !agent.changes) ||
+    (requestedPanel === "subagent" && !shownSubagent) ||
+    (requestedPanel === "outline" && !hasPrompts)
       ? null
       : requestedPanel
   const panelOpen = activePanel !== null
@@ -194,12 +200,41 @@ export function App() {
     return () => observer.disconnect()
   }, [])
   const atBottomRef = useRef(true)
+  // Scrolled well away from the end: a "Go to bottom" button shows above the prompt box.
+  const [awayFromBottom, setAwayFromBottom] = useState(false)
+  // A jump, not a smooth scroll: a running reply moves the end, and messages only get their real
+  // height when they come into view (content-visibility), so a smooth scroll stops short. The
+  // jump is repeated for a few frames until the end stays put, and new text is followed again.
+  const goToBottom = () => {
+    const el = conversationRef.current
+    if (!el) return
+    atBottomRef.current = true
+    setAwayFromBottom(false)
+    let frames = 0
+    const step = () => {
+      el.scrollTop = el.scrollHeight
+      if (++frames < 10 && el.scrollHeight - el.scrollTop - el.clientHeight > 1) requestAnimationFrame(step)
+    }
+    step()
+  }
   const contentRef = useRef<HTMLDivElement>(null)
   const nav = useConversationNav(conversationRef, contentRef, entries, running)
   useEffect(() => {
     const el = conversationRef.current
     if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
   }, [entries, agent.subagents, running])
+  // Also when the content changes size without new entries (a message laid out when it comes into
+  // view, an image or a highlighted code block loading): stay at the end while there.
+  useEffect(() => {
+    const el = conversationRef.current
+    const content = contentRef.current
+    if (!el || !content) return
+    const observer = new ResizeObserver(() => {
+      if (atBottomRef.current) el.scrollTop = el.scrollHeight
+    })
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [])
 
   // The reply whose choices (lib/choices.ts) can still be answered: the latest one, once it is done
   // and nothing was sent after it.
@@ -231,6 +266,7 @@ export function App() {
         changed={agent.changes?.files.length ?? 0}
         subagents={subagentList.length}
         subagentsWorking={subagentList.filter(isSubagentActive).length}
+        outline={hasPrompts}
         onToggle={togglePanel}
       />
       {/* The header spans the window; the conversation stays a readable column. */}
@@ -326,19 +362,18 @@ export function App() {
             </div>
           )}
 
-          {/* The rail with the prompts sits over the conversation's right edge, outside its scroll. */}
-          <div className="relative flex min-h-0 flex-1 flex-col">
           <main
             ref={conversationRef}
             onScroll={(event) => {
               const el = event.currentTarget
-              atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+              const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+              atBottomRef.current = distance < 40
+              setAwayFromBottom(distance > GO_TO_BOTTOM_DISTANCE)
             }}
             aria-label="Conversation"
             className={cn(
-              // pr-6 / pr-4: room for the rail of prompts.
               "min-h-0 flex-1 overflow-y-auto transition-[padding] duration-200 motion-reduce:transition-none",
-              panelOpen ? "pr-4" : "pr-6"
+              !panelOpen && "pr-6"
             )}
           >
             <PinnedPrompt nav={nav} />
@@ -374,9 +409,27 @@ export function App() {
                 <ThinkingIndicator label={agent.stopping ? "Stopping…" : "Thinking…"} />
               )}
             </div>
+            {/* Sticks to the bottom of the view, just above the prompt box; takes no space (the
+                button rises out of the 0 px row: items-end). No transform on the button: its
+                pressed style moves it by 1 px and would replace one. */}
+            <div className="pointer-events-none sticky bottom-3 z-10 mx-auto flex h-0 w-full max-w-3xl items-end justify-center">
+              <Button
+                variant="outline"
+                size="sm"
+                inert={!awayFromBottom}
+                onClick={goToBottom}
+                className={cn(
+                  // Hidden it only fades and shrinks: moved down, it would reach past the end of
+                  // the conversation and make the scrollable area taller.
+                  "pointer-events-auto shrink-0 rounded-full bg-background shadow-sm transition-[opacity,scale] hover:bg-muted dark:bg-background dark:hover:bg-muted duration-150 motion-reduce:transition-none",
+                  awayFromBottom ? "opacity-100" : "scale-95 opacity-0"
+                )}
+              >
+                <ArrowDownIcon aria-hidden />
+                Go to bottom
+              </Button>
+            </div>
           </main>
-          <TurnRail nav={nav} />
-          </div>
 
           <div
             className={cn(
@@ -510,7 +563,7 @@ export function App() {
               !panelOpen && "translate-x-full"
             )}
           >
-            <div className={cn("h-full", (shownPanel === "terminal" || shownPanel === "subagent") && "hidden")}>
+            <div className={cn("h-full", shownPanel !== "git" && "hidden")}>
             {agent.changes && (
               <ChangesPanel
                 // A new form after each commit: its message and ticks are used up.
@@ -552,6 +605,9 @@ export function App() {
               />
             )}
             </div>
+            {shownPanel === "outline" && (
+              <OutlinePanel nav={nav} onClose={() => togglePanel("outline")} />
+            )}
             {shownPanel === "subagent" && shownSubagent && (
               <SubagentPanel
                 subagent={shownSubagent}
