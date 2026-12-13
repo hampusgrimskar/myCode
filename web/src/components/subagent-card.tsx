@@ -193,7 +193,7 @@ export function SubagentCard({ subagent, selected, onOpen, onAnswerPermission }:
             Result
           </summary>
           <div className="px-3 pb-3 pl-9">
-            <Markdown text={subagent.result} />
+            <Markdown text={subagent.result} images />
           </div>
         </details>
       )}

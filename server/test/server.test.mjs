@@ -1,6 +1,6 @@
 // Tests run against the compiled output (dist/), so `npm test` builds first.
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { after, before, describe, test } from "node:test"
@@ -63,6 +63,38 @@ describe("auth", () => {
     const { files } = await response.json()
     assert.ok(files.includes("src/index.ts"), JSON.stringify(files))
     assert.ok(!files.some((f) => f.startsWith("dist/") || f.includes("node_modules")))
+  })
+
+  test("/api/image sends an image file by absolute or relative path", async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), "my-code-image-"))
+    try {
+      const png = Buffer.from("89504e470d0a1a0a", "hex")
+      await writeFile(path.join(folder, "shot.png"), png)
+      await writeFile(path.join(folder, "notes.txt"), "secret")
+      const get = (query) =>
+        fetch(`${server.url}/api/image?${new URLSearchParams(query)}`, {
+          headers: { Authorization: `Bearer ${TOKEN}` },
+        })
+
+      const absolute = await get({ path: path.join(folder, "shot.png") })
+      assert.equal(absolute.status, 200)
+      assert.equal(absolute.headers.get("content-type"), "image/png")
+      assert.deepEqual(Buffer.from(await absolute.arrayBuffer()), png)
+
+      const relative = await get({ path: "shot.png", base: folder })
+      assert.equal(relative.status, 200)
+
+      // Only image files, only existing ones, relative paths only with a base; else no content.
+      assert.equal((await get({ path: path.join(folder, "notes.txt") })).status, 204)
+      assert.equal((await get({ path: path.join(folder, "gone.png") })).status, 204)
+      assert.equal((await get({ path: "shot.png" })).status, 204)
+      assert.equal((await get({ path: folder + ".png" })).status, 204)
+
+      const noToken = await fetch(`${server.url}/api/image?path=${encodeURIComponent(path.join(folder, "shot.png"))}`)
+      assert.equal(noToken.status, 401)
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
   })
 
   test("/ws without a token is rejected", async () => {
