@@ -29,6 +29,7 @@ import {
   subagentWaiting,
   useAgent,
   type ChangedFile,
+  type ChatEntry as Entry,
 } from "@/lib/agent"
 import { useNotifications, useNotificationSetting } from "@/lib/notifications"
 import { commitMessagePrompt, extractCommitMessage } from "@/lib/commit-message"
@@ -200,6 +201,16 @@ export function App() {
     if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
   }, [entries, agent.subagents, running])
 
+  // The reply whose choices (lib/choices.ts) can still be answered: the latest one, once it is done
+  // and nothing was sent after it.
+  const lastReply = entries.findLastIndex((entry) => entry.role === "agent")
+  const choosable =
+    !running && lastReply !== -1 && !entries.slice(lastReply + 1).some((entry) => entry.role === "user")
+      ? lastReply
+      : -1
+  const send = agent.send
+  const choose = useCallback((text: string) => void send(text, [], { choice: true }), [send])
+
   return (
     // Relative image paths in replies are resolved against the conversation's folder.
     <FolderContext value={cwd}>
@@ -354,6 +365,8 @@ export function App() {
                   active={running && index === entries.length - 1}
                   onAnswerPermission={agent.answerPermission}
                   links={links}
+                  onChoose={index === choosable ? choose : undefined}
+                  chosen={entry.role === "agent" ? chosenAfter(entries, index) : undefined}
                 />
               ))}
               {/* No "Thinking…" while the agent waits for an answer, thinks visibly or is already writing. */}
@@ -430,6 +443,8 @@ export function App() {
                 commands={agent.commands}
                 usage={agent.usage}
                 quota={agent.quota}
+                choices={agent.choices}
+                onChoicesChange={agent.setChoices}
                 onCompact={canCompact ? () => agent.send("/compact") : undefined}
                 queue={agent.queue}
                 onRemoveQueued={agent.removeQueued}
@@ -561,6 +576,12 @@ export function App() {
     </div>
     </FolderContext>
   )
+}
+
+/** The answer picked in a choices card for the reply at `index`: the next message, if it is one. */
+function chosenAfter(entries: Entry[], index: number) {
+  const next = entries.slice(index + 1).find((entry) => entry.role === "user")
+  return next?.role === "user" && next.choice ? next.text : undefined
 }
 
 export default App

@@ -91,7 +91,8 @@ export function turnsOf(entries: ChatEntry[], running: boolean): Turn[] {
     turn.noReply = !replied && !turn.waiting && !ongoing
   }
   entries.forEach((entry, index) => {
-    if (entry.role === "user") {
+    // An answer picked in a choices card is part of the turn that asked.
+    if (entry.role === "user" && !entry.choice) {
       close(index)
       const line = entry.text.trim().split("\n")[0]
       turns.push({
