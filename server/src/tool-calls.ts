@@ -12,6 +12,13 @@ export interface ToolCallInfo {
   status: "pending" | "in_progress" | "completed" | "failed"
   /** The shell command, for `execute` tools. */
   command: string | null
+  /**
+   * The agent's few words on what a shell command does ("List files in workspace root"), when it
+   * gives them: Claude Code's Bash and Kiro's execute_bash both take a `description` input.
+   */
+  description: string | null
+  /** The tool's name as a short label ("Bash", "Read", "Shell", "Read file"), when the agent says. */
+  tool: string | null
   /** The first file the tool works on, if the agent says. */
   path: string | null
   /** Text output (shell output, file contents, error message). */
@@ -33,12 +40,61 @@ interface KiroRawOutput {
   exitCode?: unknown
 }
 
+// Claude Code also accepts `command_description` for `description`.
+function shellDescription(
+  input: { description?: unknown; command_description?: unknown } | null | undefined
+): string | null {
+  const text = typeof input?.description === "string" ? input.description : input?.command_description
+  return typeof text === "string" && text.trim() ? text.trim() : null
+}
+
+// Kiro's shell tool: `run_command` (V3 `toolId`), `shell` or `execute_bash` (`toolName`).
+const KIRO_SHELL_TOOLS = new Set(["run_command", "shell", "execute_bash"])
+// Kiro V3 names no tool over ACP (only its own startup call has a `toolId`); its tool's kind does.
+const KIND_LABELS: Record<string, string> = {
+  execute: "Shell",
+  read: "Read",
+  edit: "Edit",
+  delete: "Delete",
+  move: "Move",
+  search: "Search",
+  fetch: "Fetch",
+}
+
+/**
+ * The tool's name, as a short label. Claude Code's from `_meta.claudeCode.toolName` ("Bash",
+ * "Read"; MCP tools as "MCP"). Kiro's from `_meta.kiro.toolId` or `toolName` ("Shell", or the id in
+ * words: "read_file" is "Read file"), else from the tool's kind ("Read").
+ */
+function toolName(meta: unknown, kind: string | null | undefined): string | null {
+  const m = meta as
+    | { claudeCode?: { toolName?: unknown }; kiro?: { toolId?: unknown; toolName?: unknown } }
+    | null
+    | undefined
+  const claude = m?.claudeCode?.toolName
+  if (typeof claude === "string" && claude) return claude.startsWith("mcp__") ? "MCP" : claude
+  if (!m?.kiro) return null
+  const kiro = typeof m.kiro.toolId === "string" ? m.kiro.toolId : m.kiro.toolName
+  if (typeof kiro !== "string" || !kiro) return (kind && KIND_LABELS[kind]) ?? null
+  if (KIRO_SHELL_TOOLS.has(kiro)) return "Shell"
+  const words = kiro.replace(/_/g, " ").trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
 const stripFileUrl = (path: string) => (path.startsWith("file://") ? path.slice(7) : path)
 
 // Kiro V3 wraps file contents: <file name="…" language="…" >\n<content>\n…\n</content>\n</file>
 function unwrapFile(text: string) {
   const match = text.match(/^<file name="[^"]*"[^>]*>\n<content>\n([\s\S]*?)\n?<\/content>\n<\/file>$/)
   return match ? match[1] : text
+}
+
+// Claude Code sends a command's output as Markdown in a code fence ("```console\n…\n```") when the
+// client has no terminal for it, as in a replayed session. The fence is as long as needed to hold
+// the text, so the closing one matches the opening one.
+function unwrapFence(text: string) {
+  const match = text.match(/^(`{3,})[^`\n]*\n([\s\S]*?)\n?\1\s*$/)
+  return match ? match[2] : text
 }
 
 /**
@@ -72,7 +128,10 @@ function cap(text: string, budget: { left: number; cut: boolean }) {
 /** Turns the merged ACP tool call state into what the UI needs. */
 export function summarizeToolCall(call: acp.ToolCallUpdate): ToolCallInfo {
   const budget = { left: MAX_OUTPUT_CHARS, cut: false }
-  const input = call.rawInput as { command?: unknown } | null | undefined
+  const input = call.rawInput as
+    | { command?: unknown; description?: unknown; command_description?: unknown }
+    | null
+    | undefined
   const raw = (call.rawOutput ?? null) as KiroRawOutput | null
 
   // Standard ACP content first; Kiro also streams shell output there.
@@ -117,8 +176,10 @@ export function summarizeToolCall(call: acp.ToolCallUpdate): ToolCallInfo {
     kind: call.kind ?? null,
     status: call.status ?? "pending",
     command: call.kind === "execute" && typeof input?.command === "string" ? input.command : null,
+    description: call.kind === "execute" ? shellDescription(input) : null,
+    tool: toolName(call._meta, call.kind),
     path: call.locations?.[0]?.path ? stripFileUrl(call.locations[0].path) : null,
-    output: cap(unwrapFile(texts.join("")), budget),
+    output: cap(unwrapFence(unwrapFile(texts.join(""))), budget),
     exitCode,
     diffs,
     truncated: budget.cut,

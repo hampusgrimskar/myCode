@@ -75,6 +75,10 @@ export interface ToolCallInfo {
   kind: string | null
   status: "pending" | "in_progress" | "completed" | "failed"
   command: string | null
+  /** What the shell command does, in the agent's words. */
+  description: string | null
+  /** The agent's name for the tool ("Bash", "Shell"). */
+  tool: string | null
   path: string | null
   output: string
   exitCode: number | null
@@ -896,9 +900,22 @@ export function useAgent() {
           break
         }
         case "tool_call": {
-          const { id, title, kind, status, command, path, output, exitCode, diffs, truncated } =
+          const { id, title, kind, status, command, description, tool, path, output, exitCode, diffs } =
             message
-          const call = { id, title, kind, status, command, path, output, exitCode, diffs, truncated }
+          const call = {
+            id,
+            title,
+            kind,
+            status,
+            command,
+            description: description ?? null,
+            tool: tool ?? null,
+            path,
+            output,
+            exitCode,
+            diffs,
+            truncated: message.truncated,
+          }
           change(message.subagent, (prev) => upsertToolCall(prev, call))
           break
         }

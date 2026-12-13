@@ -77,6 +77,53 @@ function Diff({ diff }: { diff: ToolCallInfo["diffs"][number] }) {
   )
 }
 
+/**
+ * What the tool works on, after its name: the title without what the label already says ("Read
+ * BACKLOG.md" after "Read" is "BACKLOG.md"), plus the command or file when the title lacks it.
+ */
+function ToolText({ call }: { call: ToolCallInfo }) {
+  // Show the command or file too, unless the title already contains it (Kiro V2: "Running: echo hi").
+  const detail = call.command ?? call.path
+  let title: string | null = call.title
+  if (call.tool) {
+    // Kiro's titles are generic ("Read File", "Run Command"); the label says as much, so the file
+    // or command is shown instead.
+    const short =
+      title.split(" ").length <= 3 && detail !== null && !title.includes(detail)
+    if (
+      title.toLowerCase() === call.tool.toLowerCase() ||
+      (call.command && call.tool === "Shell") ||
+      (short && title.toLowerCase().startsWith(call.tool.toLowerCase()))
+    )
+      title = null
+    else if (title.startsWith(call.tool + " "))
+      title = title.slice(call.tool.length + 1)
+  }
+  // Claude Code's titles name the file relative to the folder ("Read BACKLOG.md (1 - 5)").
+  const fileName = call.path?.split("/").pop()
+  const showDetail =
+    detail !== null &&
+    !(title ?? "").includes(detail) &&
+    !(call.command === null && fileName && (title ?? "").includes(fileName))
+  if (title === null) {
+    return (
+      <span className="min-w-0 flex-1 truncate font-mono">
+        {detail ?? call.title}
+      </span>
+    )
+  }
+  return (
+    <span className="flex min-w-0 flex-1 items-baseline gap-2">
+      <span className="min-w-0 truncate font-mono">{title}</span>
+      {showDetail && (
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
+          {detail}
+        </span>
+      )}
+    </span>
+  )
+}
+
 interface ToolCallEntryProps {
   call: ToolCallInfo
   /** The agent's permission request for this tool call, if it asked. */
@@ -91,28 +138,30 @@ export function ToolCallEntry({
   onAnswer,
 }: ToolCallEntryProps) {
   const awaitingAnswer = permission !== null && permission.answer === null
-  const hasDetails = call.output.length > 0 || call.diffs.length > 0
-
-  // Kiro V3 titles are generic ("Read File") or a description; show the command or file too,
-  // unless the title already contains it (Kiro V2: "Running: echo hi").
-  const detail = call.command ?? call.path
-  const showDetail = detail !== null && !call.title.includes(detail)
+  // A command with the agent's description of it: the description is the title, and the command
+  // shows when the card is opened.
+  const described = call.description !== null && call.command !== null
+  const hasDetails =
+    call.output.length > 0 || call.diffs.length > 0 || described
 
   const header = (
     <>
-      <ToolIcon
-        kind={call.kind}
-        className="size-4 shrink-0 text-muted-foreground"
-        aria-hidden
-      />
-      <span className="flex min-w-0 flex-1 items-baseline gap-2">
-        <span className="min-w-0 truncate font-mono">{call.title}</span>
-        {showDetail && (
-          <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
-            {detail}
-          </span>
-        )}
-      </span>
+      {call.tool ? (
+        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs leading-none text-muted-foreground">
+          {call.tool}
+        </span>
+      ) : (
+        <ToolIcon
+          kind={call.kind}
+          className="size-4 shrink-0 text-muted-foreground"
+          aria-hidden
+        />
+      )}
+      {described ? (
+        <span className="min-w-0 flex-1 truncate">{call.description}</span>
+      ) : (
+        <ToolText call={call} />
+      )}
       <span className="shrink-0 text-xs text-muted-foreground">
         <StatusLabel call={call} awaitingAnswer={awaitingAnswer} />
       </span>
@@ -135,6 +184,12 @@ export function ToolCallEntry({
             {header}
           </summary>
           <div className="flex flex-col gap-2 border-t px-3 py-2">
+            {described && (
+              <pre className="overflow-x-auto rounded bg-muted px-2 py-1 font-mono text-xs break-all whitespace-pre-wrap">
+                <span className="text-muted-foreground select-none">$ </span>
+                {call.command}
+              </pre>
+            )}
             {call.diffs.map((diff, i) => (
               <Diff key={i} diff={diff} />
             ))}
