@@ -3,7 +3,7 @@
 The single source of truth for where this project stands. Read it at the start of every
 session and update it before you finish (see "Working with the backlog" in AGENTS.md).
 
-Last updated: 2026-12-13
+Last updated: 2026-12-14
 
 ## Project goal
 
@@ -43,12 +43,14 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Choices, follow-ups** (not decided): Claude Code's own AskUserQuestion through ACP form elicitation in the same card; a text fallback for Kiro's plan-agent format (`[1]: … a. b. c.`).
-2. **Maybe** (offered, not decided): a muted per-reply line ("+18k tokens · $0.04") under each
+1. **Two servers share `~/.my-code/sessions.json`** (found 2026-12-13): each keeps its own copy in memory and rewrites the whole file, so a session started in the dev server disappeared from the sidebar when the installed app saved. Fix: re-read and merge before writing (or write per-session entries).
+2. **Kiro session titles show the hidden note** (found 2026-12-14): new Kiro sessions got the title "<my-code-context>The user reads this conversation…" (the choices note at the start of the first prompt). Strip `<my-code-context>` blocks from titles, or put the notes after the user's text.
+3. **Choices, follow-ups** (not decided): Claude Code's own AskUserQuestion through ACP form elicitation in the same card; a text fallback for Kiro's plan-agent format (`[1]: … a. b. c.`).
+4. **Maybe** (offered, not decided): a muted per-reply line ("+18k tokens · $0.04") under each
    finished reply; Kiro's `/recap` and `/context` (methods exist, see Decisions); Kiro plan credits
    through a short-lived V2 process (`/usage`), left out for now.
 
-3. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
+5. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
    History tab, new branch. Next, in this order (user asked for stash, rebase, a history graph and
    remote branches on top of the original list): (c) ~~pull / push~~ (done; the ↓ count needs fetch, step d) with ahead/behind counts
    (pull = `--ff-only`, push sets the upstream the first time, never force), (d) ~~remote branches~~ (done): fetch, remote branches in the branch list (switching creates the local tracking
@@ -60,44 +62,45 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    Ideas: next / previous change buttons and a side-by-side view in the diff, the preview for more of Kiro's file tools (only replace and write
    are known), and `MultiEdit` of Claude Code. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-4. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
+6. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
    that outlive the turn; check Kiro on the Mac (does it send ACP subagents, or need its own
    handling); report upstream that claude-agent-acp passes the background-launch acknowledgment on
    as the subagent's message. Maybe: running subagents under their session in the sidebar.
    Separate idea (user asked, not decided): delegate work to a new session, in its own worktree.
-5. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+7. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-6. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+8. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-7. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-8. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-9. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+9. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+10. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+11. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
     500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-10. **Electron install step.** The Electron binary did not download during `npm install` on the
+12. **Electron install step.** The Electron binary did not download during `npm install` on the
     first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
     On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
     `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
     for `node_modules/electron/dist/electron`. Both need sudo.
-11. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+13. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-12. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-13. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+14. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+15. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-14. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+16. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-15. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
+17. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
     no longer exists (opening them is an error).
-16. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+18. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
-17. Later: offer agents from the ACP Registry
+19. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
-18. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
+20. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
 
 ## Done
 
+- 2026-12-14: Tool cards say what a tool does: each starts with the tool's name as a small label (Claude Code's tool name; Kiro's from the ACP kind, as Kiro V3 sends no name) instead of an icon; a command shows the agent's description of it (Claude Code and Kiro both send one, optional), with the command at the top of the opened card; redundant words and paths are dropped from titles. Also: Claude Code's ```` ```console ```` fence around command output in reopened sessions is removed, and a tool call's `_meta` is merged across updates. 139 server tests; checked live with Claude Code and Kiro, light + dark; tried by the user. PR #67.
 - 2026-12-13: The conversation timeline moved from a rail beside the chat into an Outline tab in the right bar (user: the rail looked busy): one row per prompt with the prompt, the reply's first sentence and counts, the prompt being read highlighted, click to jump; Alt+↑/↓ and the pinned prompt stay. Plus a "Go to bottom" button above the prompt box when scrolled up (jumps to the end and follows new text; first version got no real clicks, fixed). Checked with real mouse clicks, light + dark; tried by the user. PR #66.
 - 2026-12-13: Choices as buttons: every prompt carries a hidden note (`choicesNote`, toggled with `set_choices`; "Choices as buttons" in the settings dialog, on by default) telling the agent to end with a ```choices block when it asks the user to choose; the chat shows it as a card (one click, or Send for several questions / multi-select; recommended option marked). The pick is sent with a marker and shown on the card, not as a message, also after reopening. Verified with real Kiro and Claude Code (cards, follow-up card, titles unaffected, replay). 136 server tests. PR #65.
 - 2026-12-13: The conversation timeline hides when there is no room beside the text (under 32 px, e.g. a side panel dragged up to the chat) and comes back when there is, live while the panel edge is dragged. Alt+↑/↓ and the pinned prompt keep working. Checked with a mouse drag; user: "better". PR #64.
@@ -316,3 +319,5 @@ Record decisions here so they are not re-discussed. Include the reason.
 - `/api/image` answers 204 (not 404) when a named image does not exist: replies often name images that are not there, and each 404 would be a console error that agents take for a bug.
 - **Choices as buttons through a note in every prompt, not a skill or an MCP tool** (user agreed, 2026-12-13): a skill would also apply in the terminal; Kiro keeps MCP tools behind tool search and agent configs with a `tools` list filter them out. The note is sent with every prompt so it stays in view in long sessions and after compaction; it is listed (and can be turned off) in the settings dialog.
 - **Conversation overview in an Outline tab, not a rail beside the chat** (user, 2026-12-13): the rail made the chat look busy; the panel has room for the prompt text and the reply's first sentence. Alt+↑/↓ and the pinned prompt stay.
+- **Command cards show the agent's description, the command when opened** (user, 2026-12-13): an obscure command line says little at a glance; "description with the command dim below" was the other option, "description, then command on one line" was rejected.
+- **Keep the name MyCode** (user, 2026-12-13): fine for a personal tool. Revisit before sharing it publicly (the name is generic and hard to search). Renaming touches the repo and package names, the Electron app name, `~/.my-code`, the `my-code.*` localStorage keys and the `<my-code-context>` tag.

@@ -320,6 +320,25 @@ interface KiroMetadata {
 // are not in `available_commands_update` (that lists its skills), and a "/compact" prompt goes to
 // the model as text; this method is listed in `agentCapabilities._meta.kiro.extensionMethods`.
 const KIRO_COMPACT = "_kiro/session/compact"
+/**
+ * Merges a tool call update's `_meta` into the earlier one, one level deep: Kiro's later updates
+ * carry `_meta.kiro` without the `toolId` of the first, which names the tool.
+ */
+function mergeMeta(
+  previous: Record<string, unknown> | null | undefined,
+  next: Record<string, unknown> | null | undefined
+): Record<string, unknown> | undefined {
+  if (!previous || !next) return (next ?? previous) || undefined
+  const merged: Record<string, unknown> = { ...previous }
+  for (const [key, value] of Object.entries(next)) {
+    const before = merged[key]
+    const isObject = (v: unknown): v is Record<string, unknown> =>
+      typeof v === "object" && v !== null && !Array.isArray(v)
+    merged[key] = isObject(before) && isObject(value) ? { ...before, ...value } : value
+  }
+  return merged
+}
+
 /** The command added to Kiro's list for it. */
 const KIRO_COMPACT_COMMAND: Command = {
   name: "compact",
@@ -646,7 +665,7 @@ export class AgentSession {
           const toolName = (previous?._meta as { kiro?: { toolName?: string } } | null | undefined)
             ?.kiro?.toolName
           if (previous?.title && toolName && change.title === toolName) delete change.title
-          const call = { ...previous, ...change }
+          const call = { ...previous, ...change, _meta: mergeMeta(previous?._meta, change._meta) }
           toolCalls.set(call.toolCallId, call)
           onEvent({ type: "tool_call", call: summarizeToolCall(call) })
         } else if (update.sessionUpdate === "current_mode_update" && session) {

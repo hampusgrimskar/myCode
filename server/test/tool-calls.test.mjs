@@ -17,6 +17,8 @@ describe("summarizeToolCall", () => {
       kind: "execute",
       status: "pending",
       command: "ls -la",
+      description: null,
+      tool: null,
       path: null,
       output: "",
       exitCode: null,
@@ -192,5 +194,51 @@ describe("summarizeToolCall", () => {
     })
     assert.equal(info.output.length, MAX_OUTPUT_CHARS)
     assert.equal(info.truncated, true)
+  })
+  test("a command's description comes from its input (Claude Code's Bash, Kiro's execute_bash)", () => {
+    const claude = summarizeToolCall({
+      toolCallId: "t8",
+      title: "git status --short",
+      kind: "execute",
+      rawInput: { command: "git status --short", description: "Show short working tree status" },
+    })
+    assert.equal(claude.description, "Show short working tree status")
+    const alias = summarizeToolCall({
+      toolCallId: "t9",
+      kind: "execute",
+      rawInput: { command: "ls", command_description: "  List files  " },
+    })
+    assert.equal(alias.description, "List files")
+    // Only for commands: another tool's description is not about a command.
+    const other = summarizeToolCall({
+      toolCallId: "t10",
+      kind: "other",
+      rawInput: { description: "Explore the repo" },
+    })
+    assert.equal(other.description, null)
+  })
+
+  test("the tool's name comes from Claude Code's or Kiro's _meta", () => {
+    const name = (_meta, kind) => summarizeToolCall({ toolCallId: "t12", _meta, kind }).tool
+    assert.equal(name({ claudeCode: { toolName: "Bash" } }), "Bash")
+    assert.equal(name({ claudeCode: { toolName: "mcp__github__create_issue" } }), "MCP")
+    assert.equal(name({ kiro: { toolName: "execute_bash" } }), "Shell")
+    assert.equal(name({ kiro: { toolId: "run_command", toolName: "whatever" } }), "Shell")
+    assert.equal(name({ kiro: { toolId: "read_file" } }), "Read file")
+    // Kiro V3 sends no tool name; the kind gives one.
+    assert.equal(name({ kiro: { toolOrigin: "default" } }, "read"), "Read")
+    assert.equal(name({ kiro: { toolOrigin: "default" } }, "think"), null)
+    assert.equal(name(undefined, "read"), null)
+  })
+
+  test("Claude Code's fenced command output is unwrapped", () => {
+    const fenced = (text) =>
+      summarizeToolCall({ toolCallId: "t11", content: [{ type: "content", content: { type: "text", text } }] })
+        .output
+    assert.equal(fenced("```console\n7\n```"), "7")
+    // A longer fence holds output that has a fence of its own.
+    assert.equal(fenced("````console\na\n```\nb\n````"), "a\n```\nb")
+    // Text that only starts with a fence stays as it is.
+    assert.equal(fenced("```js\nx\n```\nmore"), "```js\nx\n```\nmore")
   })
 })
