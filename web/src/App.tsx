@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { FileDiffIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
@@ -104,10 +104,13 @@ export function App() {
     setPanelChoice({ conversation: agent.conversation, value: activePanel === panel ? null : panel })
   }
   /** Shows a subagent's work in the right panel. */
-  const openSubagent = (id: string) => {
-    setSubagentChoice({ conversation: agent.conversation, id })
-    setPanelChoice({ conversation: agent.conversation, value: "subagent" })
-  }
+  const conversationId = agent.conversation
+  const openSubagent = useCallback((id: string) => {
+    setSubagentChoice({ conversation: conversationId, id })
+    setPanelChoice({ conversation: conversationId, value: "subagent" })
+  }, [conversationId])
+  // openSubagent is stable, so the (memoized) chat entries skip re-rendering when a panel or the
+  // sidebar opens; that matters in long conversations.
   const links: SubagentLinks = {
     subagents: agent.subagents,
     selected: activePanel === "subagent" ? (shownSubagent?.id ?? null) : null,
@@ -339,7 +342,7 @@ export function App() {
                 />
               </div>
             )}
-            <div ref={contentRef} className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3">
+            <div ref={contentRef} className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 [&>*]:[content-visibility:auto] [&>*]:[contain-intrinsic-size:auto_80px]">
               {entries.map((entry, index) => (
                 <ChatEntry
                   key={index}

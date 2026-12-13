@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { memo, useState } from "react"
 import { Markdown } from "@/components/markdown"
 import { PermissionCard } from "@/components/permission-card"
 import { SubagentCard } from "@/components/subagent-card"
@@ -27,8 +27,22 @@ interface ChatEntryProps {
   anchor?: boolean
 }
 
-/** One entry of a conversation: the session's own, or a subagent's in the right panel. */
-export function ChatEntry({ entry, active, onAnswerPermission, links, anchor }: ChatEntryProps) {
+/**
+ * One entry of a conversation: the session's own, or a subagent's in the right panel. Memoized:
+ * long conversations have hundreds, and most do not change when the page around them does.
+ */
+export const ChatEntry = memo(ChatEntryView, (a, b) =>
+  a.entry === b.entry &&
+  a.active === b.active &&
+  a.anchor === b.anchor &&
+  a.onAnswerPermission === b.onAnswerPermission &&
+  // `links` is a new object on every render of the page; compare what is in it.
+  a.links.subagents === b.links.subagents &&
+  a.links.selected === b.links.selected &&
+  a.links.onOpen === b.links.onOpen
+)
+
+function ChatEntryView({ entry, active, onAnswerPermission, links, anchor }: ChatEntryProps) {
   switch (entry.role) {
     case "user":
       return (

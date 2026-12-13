@@ -148,6 +148,20 @@ interface Layout {
 
 /** Space left above a prompt the view jumps to. */
 const JUMP_MARGIN = 12
+/** Quiet time after the last resize before measuring again (ms). */
+const RESIZE_SETTLE = 120
+
+function sameLayout(a: Layout | null, b: Layout) {
+  return (
+    a !== null &&
+    a.scrollHeight === b.scrollHeight &&
+    a.clientHeight === b.clientHeight &&
+    a.scrollbarWidth === b.scrollbarWidth &&
+    a.tops.length === b.tops.length &&
+    a.tops.every((top, i) => top === b.tops[i]) &&
+    a.bottoms.every((bottom, i) => bottom === b.bottoms[i])
+  )
+}
 
 /**
  * Where the prompts of a conversation are and which one the view is in. The prompts are the
@@ -161,7 +175,29 @@ export function useConversationNav(
 ) {
   const turns = useMemo(() => turnsOf(entries, running), [entries, running])
   const [layout, setLayout] = useState<Layout | null>(null)
-  const [scrollTop, setScrollTop] = useState(0)
+  // Only which prompt is current (and pinned) is state, not the scroll position: the hook lives in
+  // the App, so anything that changes every frame would re-render the whole conversation.
+  const [position, setPosition] = useState({ current: -1, pinned: -1 })
+  const layoutRef = useRef<Layout | null>(null)
+
+  const updatePosition = useCallback(() => {
+    const el = scrollRef.current
+    const layout = layoutRef.current
+    if (!el || !layout) return
+    const scrollTop = el.scrollTop
+    // The prompt whose turn is at the top of the view.
+    const current = layout.tops.findLastIndex(
+      (top) => top <= scrollTop + JUMP_MARGIN + 4
+    )
+    // Its prompt has scrolled out of view: pin it at the top.
+    const pinned =
+      current !== -1 && layout.bottoms[current] < scrollTop ? current : -1
+    setPosition((old) =>
+      old.current === current && old.pinned === pinned
+        ? old
+        : { current, pinned }
+    )
+  }, [scrollRef])
 
   const measure = useCallback(() => {
     const el = scrollRef.current
@@ -171,18 +207,22 @@ export function useConversationNav(
     const bottoms: number[] = []
     for (const prompt of el.querySelectorAll("[data-turn]")) {
       const rect = prompt.getBoundingClientRect()
-      tops.push(rect.top - base)
-      bottoms.push(rect.bottom - base)
+      tops.push(Math.round(rect.top - base))
+      bottoms.push(Math.round(rect.bottom - base))
     }
-    setLayout({
+    const next: Layout = {
       tops,
       bottoms,
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight,
       scrollbarWidth: el.offsetWidth - el.clientWidth,
-    })
-    setScrollTop(el.scrollTop)
-  }, [scrollRef])
+    }
+    if (!sameLayout(layoutRef.current, next)) {
+      layoutRef.current = next
+      setLayout(next)
+    }
+    updatePosition()
+  }, [scrollRef, updatePosition])
 
   useLayoutEffect(measure, [measure, entries])
 
@@ -190,38 +230,99 @@ export function useConversationNav(
     const el = scrollRef.current
     if (!el) return
     let frame = 0
+    let timer = 0
     const onScroll = () => {
       cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => setScrollTop(el.scrollTop))
+      frame = requestAnimationFrame(updatePosition)
     }
     el.addEventListener("scroll", onScroll, { passive: true })
-    // Replies grow, code blocks highlight and images load after the entries change.
-    const observer = new ResizeObserver(measure)
+    // Replies grow, code blocks highlight and images load after the entries change. Resizes come
+    // every frame while a side panel slides open, so measure once they stop.
+    const observer = new ResizeObserver(() => {
+      clearTimeout(timer)
+      timer = window.setTimeout(measure, RESIZE_SETTLE)
+    })
     observer.observe(el)
     if (contentRef.current) observer.observe(contentRef.current)
     return () => {
       el.removeEventListener("scroll", onScroll)
       observer.disconnect()
       cancelAnimationFrame(frame)
+      clearTimeout(timer)
     }
-  }, [scrollRef, contentRef, measure])
+  }, [scrollRef, contentRef, measure, updatePosition])
 
   // Where a jump is heading while it scrolls, so a second Alt+↓ goes one further.
-  const target = useRef<{ top: number; at: number } | null>(null)
+  // `index` stays set until the jump has landed on its prompt.
+  const target = useRef<{
+    top: number
+    at: number
+    index: number | null
+    tries: number
+  } | null>(null)
+
+  /** Where the view has to scroll to for prompt `index`, from where it is now. */
+  const scrollTarget = useCallback(
+    (index: number) => {
+      const el = scrollRef.current
+      const prompt = el?.querySelectorAll("[data-turn]")[index]
+      if (!el || !prompt) return null
+      const top =
+        prompt.getBoundingClientRect().top -
+        el.getBoundingClientRect().top +
+        el.scrollTop
+      return Math.max(
+        0,
+        Math.min(top - JUMP_MARGIN, el.scrollHeight - el.clientHeight)
+      )
+    },
+    [scrollRef]
+  )
 
   const jumpTo = useCallback(
     (index: number) => {
       const el = scrollRef.current
-      const top = layout?.tops[index]
-      if (!el || top === undefined) return
-      const to = Math.max(0, top - JUMP_MARGIN)
-      target.current = { top: to, at: performance.now() }
+      const to = scrollTarget(index)
+      if (!el || to === null) return
+      target.current = { top: to, at: performance.now(), index, tries: 0 }
       const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)")
         .matches
       el.scrollTo({ top: to, behavior: smooth ? "smooth" : "auto" })
     },
-    [scrollRef, layout]
+    [scrollRef, scrollTarget]
   )
+
+  // Messages out of view are not laid out (content-visibility), so their heights are guesses until
+  // they come into view: a jump can land off its prompt. Aim again once the scroll ends, unless the
+  // user took over the scrolling.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onScrollEnd = () => {
+      const jump = target.current
+      if (!jump || jump.index === null) return
+      const to = scrollTarget(jump.index)
+      if (to === null || Math.abs(el.scrollTop - to) <= 2 || jump.tries >= 3) {
+        jump.index = null
+        return
+      }
+      jump.tries++
+      jump.top = to
+      jump.at = performance.now()
+      el.scrollTo({ top: to, behavior: "auto" })
+    }
+    const userScrolls = () => {
+      if (target.current) target.current.index = null
+    }
+    el.addEventListener("scrollend", onScrollEnd)
+    el.addEventListener("wheel", userScrolls, { passive: true })
+    el.addEventListener("touchstart", userScrolls, { passive: true })
+    return () => {
+      el.removeEventListener("scrollend", onScrollEnd)
+      el.removeEventListener("wheel", userScrolls)
+      el.removeEventListener("touchstart", userScrolls)
+    }
+  }, [scrollRef, scrollTarget])
 
   // Alt+↑ / Alt+↓: the previous / next prompt.
   useEffect(() => {
@@ -252,16 +353,7 @@ export function useConversationNav(
     return () => window.removeEventListener("keydown", onKey)
   }, [layout, scrollRef, jumpTo])
 
-  // The prompt whose turn is at the top of the view.
-  const current = layout
-    ? layout.tops.findLastIndex((top) => top <= scrollTop + JUMP_MARGIN + 4)
-    : -1
-  // Its prompt has scrolled out of view: pin it at the top.
-  const pinned =
-    layout && current !== -1 && layout.bottoms[current] < scrollTop
-      ? current
-      : -1
-
+  const { current, pinned } = position
   return { turns, layout, current, pinned, jumpTo }
 }
 

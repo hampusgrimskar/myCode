@@ -3,7 +3,7 @@
 The single source of truth for where this project stands. Read it at the start of every
 session and update it before you finish (see "Working with the backlog" in AGENTS.md).
 
-Last updated: 2026-12-12
+Last updated: 2026-12-13
 
 ## Project goal
 
@@ -97,6 +97,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Done
 
+- 2026-12-13: Long conversations no longer make the side panels and the sessions pane sluggish: chat entries memoized, off-screen entries skip layout and paint (`content-visibility: auto`), the timeline no longer re-renders the page every frame while a panel slides. Trace of a 355-entry session: React work ~1.2 s gone, hit-testing 663 → 226 ms, layout 312 → ~125 ms; timeline jumps still exact. User: "seems better". PR #62.
 - 2026-12-12: Conversation navigation: a vertical timeline at the right edge of the chat (one circle per prompt; amber = waiting for you, red = finished with no reply, blue = edited files, filled = being read), tooltip with the prompt, the first sentence of the last reply (italic, grey) and counts (edits, failed tools), click to jump, current prompt pinned at the top, Alt+↑/↓ between prompts. ACP has no per-turn summary, hence the first sentence. Verified with Playwright (light + dark, no console errors). PR #61. Later: the full ReUI timeline as an Outline tab in the right panel.
 - 2026-12-12: Linux desktop app checked by the user: the `.deb` installs, starts from the launcher and works.
 - 2026-12-12: No default menu bar (File, Edit, View, Window) on Linux/Windows: `Menu.setApplicationMenu(null)` except on macOS; F12 / Ctrl+Shift+I toggles DevTools in dev. Verified by the user in the built `.deb`. PR #60.
