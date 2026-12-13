@@ -14,6 +14,7 @@ import { SessionStore } from "./session-store.js"
 import { handleTerminalSocket } from "./terminal.js"
 import { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
 import { DirectoryError, listDirectories, listFiles } from "./dirs.js"
+import { sendImage } from "./images.js"
 
 export { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
 export { DEFAULT_TOKEN_FILE, generateToken, loadOrCreateToken } from "./token.js"
@@ -159,6 +160,14 @@ export async function startServer(
             error instanceof DirectoryError
               ? sendJson(res, 400, { error: error.message })
               : sendJson(res, 500, { error: "Internal error" })
+        )
+        return
+      }
+      // An image file an agent reply names: `path` absolute, "~/..." or relative to `base`.
+      if (pathname === "/api/image" && req.method === "GET") {
+        const params = new URL(req.url ?? "/", "http://localhost").searchParams
+        sendImage(res, params.get("path") ?? "", params.get("base")).catch(() =>
+          sendJson(res, 500, { error: "Internal error" })
         )
         return
       }

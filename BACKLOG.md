@@ -97,6 +97,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Done
 
+- 2026-12-13: Images named in agent replies are shown in the chat (thumbnails below the reply, `![alt](path)` inline, click for full size), like attached images. Paths absolute, `~/` or relative to the conversation's folder; not in code blocks or URLs; missing files show nothing. `GET /api/image` (token, image types only, ≤ 25 MB, 204 when none). Verified with a real Claude Code reply; no console errors; 135 server tests. PR #63.
 - 2026-12-13: Long conversations no longer make the side panels and the sessions pane sluggish: chat entries memoized, off-screen entries skip layout and paint (`content-visibility: auto`), the timeline no longer re-renders the page every frame while a panel slides. Trace of a 355-entry session: React work ~1.2 s gone, hit-testing 663 → 226 ms, layout 312 → ~125 ms; timeline jumps still exact. User: "seems better". PR #62.
 - 2026-12-12: Conversation navigation: a vertical timeline at the right edge of the chat (one circle per prompt; amber = waiting for you, red = finished with no reply, blue = edited files, filled = being read), tooltip with the prompt, the first sentence of the last reply (italic, grey) and counts (edits, failed tools), click to jump, current prompt pinned at the top, Alt+↑/↓ between prompts. ACP has no per-turn summary, hence the first sentence. Verified with Playwright (light + dark, no console errors). PR #61. Later: the full ReUI timeline as an Outline tab in the right panel.
 - 2026-12-12: Linux desktop app checked by the user: the `.deb` installs, starts from the launcher and works.
@@ -308,3 +309,4 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **Kiro's built-in slash commands are not offered** beyond `/compact` (user: "we dont need any of them for now"). Over ACP they are separate methods (`_kiro/session/recap`, ...), not in `available_commands_update`; the rest is TUI-only or covered by MyCode's own UI.
 - **Plan limits only for Claude Code** (user): its adapter offers ACP `quota/status`; Kiro V3 has no such method, and asking Kiro's V2 engine was judged too unofficial for now.
 - **Context % stays in the prompt bar, plan-limit warning in the row above it** (user agreed): the context belongs to the session and model; the limit is account-wide and only shown near a limit.
+- `/api/image` answers 204 (not 404) when a named image does not exist: replies often name images that are not there, and each 404 would be a console error that agents take for a bug.

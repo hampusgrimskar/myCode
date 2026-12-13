@@ -7,6 +7,7 @@ import { PinnedPrompt, TurnRail, useConversationNav } from "@/components/convers
 import { BranchPicker } from "@/components/branch-picker"
 import { SyncButtons, SyncNote } from "@/components/sync-buttons"
 import { ChangesPanel } from "@/components/changes-panel"
+import { FolderContext } from "@/components/image-thumb"
 import { DirectoryPicker } from "@/components/directory-picker"
 import { Logo } from "@/components/logo"
 import { NotificationPrompt } from "@/components/notification-controls"
@@ -200,6 +201,8 @@ export function App() {
   }, [entries, agent.subagents, running])
 
   return (
+    // Relative image paths in replies are resolved against the conversation's folder.
+    <FolderContext value={cwd}>
     <div className="relative isolate flex h-svh flex-col gap-4 py-6 pr-20 pl-6 text-sm">
       {/* The shade behind the sessions panel, the full height of the window (the logo and the
           panel button sit on it). It is as wide as the panel plus the page padding on both sides
@@ -556,6 +559,7 @@ export function App() {
         </div>
       </div>
     </div>
+    </FolderContext>
   )
 }
 

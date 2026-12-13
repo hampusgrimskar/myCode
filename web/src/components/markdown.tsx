@@ -3,6 +3,8 @@ import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown"
 import remarkGfm from "remark-gfm"
 
 import { HighlightedCode } from "@/components/highlighted-code"
+import { LocalImage, ReplyImages } from "@/components/image-thumb"
+import { isLocalPath } from "@/lib/image-paths"
 import { HtmlBlock, MermaidBlock } from "@/components/rich-blocks"
 import { cn } from "@/lib/utils"
 
@@ -87,18 +89,28 @@ const components: Components = {
   // Inline code; code inside <pre> is restyled by the pre rule.
   code: styled("code", "rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]"),
   pre: Pre,
+  // ![alt](path): an image file on this computer is loaded through the server.
+  img: function MarkdownImage({ node, src, alt, ...props }: ComponentProps<"img"> & ExtraProps) {
+    void node
+    if (typeof src === "string" && src && isLocalPath(src)) return <LocalImage path={src} alt={alt} />
+    return <img src={src} alt={alt} className="max-h-96 max-w-full rounded-md border" {...props} />
+  },
   table: styled("table", "w-full border-collapse text-left"),
   th: styled("th", "border px-2 py-1 font-medium"),
   td: styled("td", "border px-2 py-1 align-top"),
 }
 
-/** Renders an agent reply (Markdown, GitHub flavor: tables, task lists, strikethrough). */
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+/**
+ * Renders an agent reply (Markdown, GitHub flavor: tables, task lists, strikethrough). With
+ * `images`, the image files it names are shown below it.
+ */
+export const Markdown = memo(function Markdown({ text, images }: { text: string; images?: boolean }) {
   return (
     <div className="flex min-w-0 flex-col gap-3 break-words [&_.task-list-item_input]:mr-1.5 [&_.task-list-item_input]:align-middle [&_table]:block [&_table]:overflow-x-auto [&_ul.contains-task-list]:list-none [&_ul.contains-task-list]:pl-0">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {text}
       </ReactMarkdown>
+      {images && <ReplyImages text={text} />}
     </div>
   )
 })

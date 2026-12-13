@@ -22,7 +22,7 @@ function Message({ label, text }: { label: string; text: string }) {
   return (
     <div className="flex flex-col gap-1 rounded-lg bg-muted px-3 py-2">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <Markdown text={text} />
+      <Markdown text={text} images />
     </div>
   )
 }
