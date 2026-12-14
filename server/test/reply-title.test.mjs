@@ -48,7 +48,7 @@ describe("choicesNote", () => {
 
   test("names the current title and says it may be updated", () => {
     const note = choicesNote('Fix "the" cache\nnow')
-    assert.match(note, /The current title is "Fix 'the' cache now"; if it no longer fits, you may update it:/)
+    assert.match(note, /The current title is "Fix 'the' cache now"; if it no longer fits, you may update it\./)
   })
 
   test("has no current title for a new or unnamed session, or one that is a hidden note", () => {
