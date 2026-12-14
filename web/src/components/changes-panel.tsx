@@ -1,17 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { ArchiveIcon, SparklesIcon, XIcon } from "lucide-react"
+import { ArchiveIcon, SparklesIcon, Undo2Icon, XIcon } from "lucide-react"
 
 import { STATUS } from "@/components/change-status"
 import {
+  ChangeNav,
   DIFF_CONTEXT,
   DiffView,
+  SideBySideToggle,
   WholeFileToggle,
+  countBlocks,
   hidesLines,
   parseDiff,
+  useSideBySide,
   useWholeFile,
+  type BlockPicker,
 } from "@/components/diff-view"
 import { HistoryTab, type HistoryProps } from "@/components/history-tab"
 import { StashTab, type StashProps } from "@/components/stash-tab"
+import { SyncButtons, SyncNote } from "@/components/sync-buttons"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
@@ -19,37 +25,74 @@ import type {
   ChangedFile,
   ChangesInfo,
   CommitInfo,
+  CommitPart,
+  DiscardInfo,
   FileDiffInfo,
+  SyncInfo,
+  SyncResultInfo,
 } from "@/lib/agent"
 import { cn } from "@/lib/utils"
+
+/** Changes when the file does: its state in the list, and when it was last written. */
+const signatureOf = (f: ChangedFile) =>
+  `${f.status}:${f.added}:${f.removed}:${f.mtime}`
+
+/** The blocks of changes of a file that are ticked, when not all of them are. */
+interface BlockPick {
+  /** The file's signature when they were ticked. */
+  signature: string
+  /** How many blocks the file had then. */
+  total: number
+  ticked: number[]
+}
 
 function FileRow({
   file,
   selected,
   ticked,
+  partial,
   touchedAt,
+  locked,
+  confirming,
   onSelect,
   onTick,
+  onAskDiscard,
+  onDiscard,
+  onCancelDiscard,
 }: {
   file: ChangedFile
   selected: boolean
   /** Part of the next commit. */
   ticked: boolean
+  /** Only some of its blocks of changes are (ticked in the diff). */
+  partial: boolean
   /** When the file last changed in front of the user; the row flashes then. */
   touchedAt: number | undefined
+  /** A reply is running (or a session starting): no discarding. */
+  locked: boolean
+  /** The discard button was pressed once: it now asks to be pressed again. */
+  confirming: boolean
   onSelect: () => void
   onTick: () => void
+  onAskDiscard: () => void
+  onDiscard: () => void
+  onCancelDiscard: () => void
 }) {
   const status = STATUS[file.status]
   const slash = file.path.lastIndexOf("/")
   const name = file.path.slice(slash + 1)
   const dir = slash < 0 ? "" : file.path.slice(0, slash)
+  const isNew = file.status === "?" || file.status === "A"
   return (
-    <li className="flex items-center gap-1">
+    <li className="group flex items-center gap-1">
       <input
         type="checkbox"
         aria-label={`Commit ${file.path}`}
         checked={ticked}
+        ref={(el) => {
+          if (el) el.indeterminate = partial
+        }}
+        title={partial ? "Some of its changes are ticked (in the diff). Tick to take all." : undefined}
         onChange={onTick}
         className="ml-1.5 size-3.5 shrink-0 cursor-pointer accent-foreground"
       />
@@ -100,6 +143,42 @@ function FileRow({
           )}
         </span>
       </button>
+      {/* Throwing changes away cannot be undone: the first press asks, the second discards. */}
+      {confirming ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="destructive"
+          autoFocus
+          disabled={locked}
+          title={
+            isNew
+              ? "Delete this new file. This cannot be undone."
+              : "Put the file back as it was in the last commit. This cannot be undone."
+          }
+          onClick={onDiscard}
+          onBlur={onCancelDiscard}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") onCancelDiscard()
+          }}
+          className="shrink-0"
+        >
+          {isNew ? "Delete?" : "Discard?"}
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={locked}
+          aria-label={`Discard changes in ${file.path}`}
+          title={locked ? "Wait for the reply to finish" : isNew ? "Delete this new file" : "Discard the changes in this file"}
+          onClick={onAskDiscard}
+          className="shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-destructive focus-visible:opacity-100"
+        >
+          <Undo2Icon />
+        </Button>
+      )}
     </li>
   )
 }
@@ -121,8 +200,8 @@ interface ChangesPanelProps {
   onRequestDiff: (path: string) => void
   /** Asks the agent, in the chat, to write the commit message for these files. */
   onWriteMessage: (files: ChangedFile[]) => void
-  /** Commits exactly these files. */
-  onCommit: (files: string[], message: string) => void
+  /** Commits exactly these files (parts: only some blocks of changes of these). */
+  onCommit: (files: string[], message: string, parts: CommitPart[]) => void
   /** The user is writing the next message: forget the result of the last commit. */
   onCommitEdit: () => void
   history: HistoryProps
@@ -132,6 +211,20 @@ interface ChangesPanelProps {
   /** Stashes exactly these files, under this message (may be empty). */
   onStash: (files: string[], message: string) => void
   onClose: () => void
+  /** The last discard and how it went. */
+  discard: DiscardInfo
+  /** Throws away the changes of these files (new ones are deleted). */
+  onDiscard: (files: string[]) => void
+  /** Forget the result of the last discard. */
+  onDiscardClear: () => void
+  /** Fetch / pull / push for the header (info null: not on a branch). */
+  sync: {
+    info: SyncInfo | null
+    result: SyncResultInfo
+    disabled: boolean
+    onSync: (action: "fetch" | "pull" | "push") => void
+    onClear: () => void
+  }
 }
 
 /** How the last commit went. */
@@ -181,6 +274,10 @@ export function ChangesPanel({
   stashing,
   onStash,
   onClose,
+  sync,
+  discard,
+  onDiscard,
+  onDiscardClear,
 }: ChangesPanelProps) {
   const [tab, setTab] = useState<"changes" | "history" | "stash">("changes")
   // The stash list (for the tab's count): read again when the files change, which a stash,
@@ -190,15 +287,28 @@ export function ChangesPanel({
     onRequestStashes()
   }, [changes, onRequestStashes])
   const [selected, setSelected] = useState<string | null>(null)
+  // The file whose discard button was pressed once (it asks to be pressed again).
+  const [confirmDiscard, setConfirmDiscard] = useState<string | null>(null)
   // What goes into the next commit: everything, except what the user unticked.
   const [unticked, setUntickedState] = useState<Set<string>>(() => new Set())
+  // Files of which only some blocks of changes are ticked, as of the file's state then (an edit
+  // of the file since makes it count whole again).
+  const [picks, setPicks] = useState<Record<string, BlockPick>>({})
+  const pickOf = (f: ChangedFile) => {
+    const pick = picks[f.path]
+    return pick && pick.signature === signatureOf(f) ? pick : null
+  }
   // The message field shows what the user typed, else what the agent wrote in the chat.
   const [typed, setTyped] = useState<string | null>(null)
   const message = typed ?? writtenMessage ?? ""
   const ticked = changes.files
     .filter((f) => !unticked.has(f.path))
     .map((f) => f.path)
-  const allTicked = ticked.length === changes.files.length
+  const parts: CommitPart[] = changes.files.flatMap((f) => {
+    const pick = unticked.has(f.path) ? null : pickOf(f)
+    return pick ? [{ path: f.path, blocks: pick.ticked, total: pick.total }] : []
+  })
+  const allTicked = ticked.length === changes.files.length && parts.length === 0
   const canCommit =
     !locked &&
     commit.status !== "committing" &&
@@ -207,7 +317,7 @@ export function ChangesPanel({
   const submit = () => {
     if (!canCommit) return
     setTyped(message) // kept if the commit fails
-    onCommit(ticked, message)
+    onCommit(ticked, message, parts)
   }
   // The agent writes the message in the chat; it then shows in the field (unless the user typed).
   const canWrite =
@@ -217,28 +327,48 @@ export function ChangesPanel({
     setTyped(null)
     onWriteMessage(changes.files.filter((f) => !unticked.has(f.path)))
   }
+  // A stash takes whole files.
   const canStash =
-    !locked && !stashing && commit.status !== "committing" && ticked.length > 0
+    !locked &&
+    !stashing &&
+    commit.status !== "committing" &&
+    ticked.length > 0 &&
+    parts.length === 0
   const stashTicked = () => {
     if (canStash) onStash(ticked, message)
   }
-  const tick = (path: string) =>
+  const forgetPick = (path: string) =>
+    setPicks((prev) => {
+      if (!(path in prev)) return prev
+      const next = { ...prev }
+      delete next[path]
+      return next
+    })
+  const tick = (path: string) => {
+    const f = changes.files.find((candidate) => candidate.path === path)
+    // Some blocks ticked: the file's box ticks all of them.
+    if (f && !unticked.has(path) && pickOf(f)) {
+      forgetPick(path)
+      return
+    }
+    forgetPick(path)
     setUntickedState((prev) => {
       const next = new Set(prev)
       if (next.has(path)) next.delete(path)
       else next.add(path)
       return next
     })
-  const tickAll = () =>
+  }
+  const tickAll = () => {
+    setPicks({})
     setUntickedState(
       allTicked ? new Set(changes.files.map((f) => f.path)) : new Set()
     )
+  }
   const file =
     changes.files.find((f) => f.path === selected) ?? changes.files[0] ?? null
   const path = file?.path
-  const signature = file
-    ? `${file.status}:${file.added}:${file.removed}:${file.mtime}`
-    : ""
+  const signature = file ? signatureOf(file) : ""
 
   // The diff of the selected file, again each time the file changes.
   useEffect(() => {
@@ -247,11 +377,51 @@ export function ChangesPanel({
 
   const shown = diff && diff.path === path ? diff : null
   const [whole, setWhole] = useWholeFile()
+  const [split, setSplit] = useSideBySide()
   const lines = useMemo(
     () => (shown && !shown.error ? parseDiff(shown.text) : []),
     [shown]
   )
   const folds = useMemo(() => hidesLines(lines, DIFF_CONTEXT), [lines])
+  const total = useMemo(() => countBlocks(lines), [lines])
+  // Blocks of changes can be ticked one by one in a modified file with more than one.
+  const blockPicker: BlockPicker | undefined =
+    file && shown && !shown.error && !shown.binary && file.status === "M" && total > 1
+      ? {
+          disabled: locked || commit.status === "committing",
+          isTicked: (block) => {
+            if (unticked.has(file.path)) return false
+            const pick = pickOf(file)
+            return pick ? pick.ticked.includes(block) : true
+          },
+          onToggle: (block) => {
+            const current = new Set(
+              unticked.has(file.path)
+                ? []
+                : (pickOf(file)?.ticked ?? Array.from({ length: total }, (_, i) => i))
+            )
+            if (current.has(block)) current.delete(block)
+            else current.add(block)
+            forgetPick(file.path)
+            setUntickedState((prev) => {
+              const next = new Set(prev)
+              if (current.size === 0) next.add(file.path)
+              else next.delete(file.path)
+              return next
+            })
+            if (current.size > 0 && current.size < total) {
+              setPicks((prev) => ({
+                ...prev,
+                [file.path]: {
+                  signature: signatureOf(file),
+                  total,
+                  ticked: [...current].sort((a, b) => a - b),
+                },
+              }))
+            }
+          },
+        }
+      : undefined
 
   // The first change of a file comes into view when the file is opened (not on each update,
   // which would pull the view away from what is being read).
@@ -276,7 +446,7 @@ export function ChangesPanel({
       aria-label="Changes"
       className="flex h-full w-full min-w-0 flex-col overflow-hidden rounded-lg border bg-background"
     >
-      <header className="flex items-center justify-between gap-2 border-b py-1 pr-1 pl-1.5">
+      <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b py-1 pr-1 pl-1.5">
         <div role="tablist" aria-label="Panel" className="flex gap-1">
           {(["changes", "history", "stash"] as const).map((name) => (
             <button
@@ -307,15 +477,31 @@ export function ChangesPanel({
             </button>
           ))}
         </div>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Close changes"
-          onClick={onClose}
-        >
-          <XIcon />
-        </Button>
+        <div className="ml-auto flex items-center gap-0.5">
+          {sync.info && (
+            <SyncButtons
+              sync={sync.info}
+              result={sync.result}
+              disabled={sync.disabled}
+              onSync={sync.onSync}
+            />
+          )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Close changes"
+            onClick={onClose}
+          >
+            <XIcon />
+          </Button>
+        </div>
       </header>
+      {/* What git said to the last fetch, pull or push. */}
+      {(sync.result.status === "done" || sync.result.status === "error") && (
+        <div className="border-b px-3 py-1">
+          <SyncNote result={sync.result} onClear={sync.onClear} />
+        </div>
+      )}
 
       <div
         id="panel-tabpanel"
@@ -356,9 +542,21 @@ export function ChangesPanel({
                   file={f}
                   selected={f.path === path}
                   ticked={!unticked.has(f.path)}
+                  partial={!unticked.has(f.path) && pickOf(f) !== null}
                   touchedAt={touched[f.path]}
+                  locked={locked || discard.status === "working"}
+                  confirming={confirmDiscard === f.path}
                   onSelect={() => setSelected(f.path)}
                   onTick={() => tick(f.path)}
+                  onAskDiscard={() => {
+                    onDiscardClear()
+                    setConfirmDiscard(f.path)
+                  }}
+                  onDiscard={() => {
+                    setConfirmDiscard(null)
+                    onDiscard([f.path])
+                  }}
+                  onCancelDiscard={() => setConfirmDiscard(null)}
                 />
               ))}
               {changes.truncated && (
@@ -367,16 +565,28 @@ export function ChangesPanel({
                 </li>
               )}
             </ul>
+            {discard.status === "error" && (
+              <p
+                role="alert"
+                className="border-b px-3 py-1 text-xs whitespace-pre-wrap text-destructive"
+              >
+                Could not discard: {discard.error}
+              </p>
+            )}
             <div className="flex items-center justify-between gap-2 border-b px-3 py-1 text-xs text-muted-foreground">
               <span className="min-w-0 truncate font-mono" title={path}>
                 {path}
               </span>
-              {shown?.partial && (
-                <span className="shrink-0">Large file: parts only</span>
-              )}
-              {!shown?.partial && (whole || folds) && (
-                <WholeFileToggle whole={whole} onChange={setWhole} />
-              )}
+              <span className="flex shrink-0 items-center gap-1.5">
+                {shown?.partial && (
+                  <span className="shrink-0">Large file: parts only</span>
+                )}
+                {!shown?.partial && (whole || folds) && (
+                  <WholeFileToggle whole={whole} onChange={setWhole} />
+                )}
+                <SideBySideToggle split={split} onChange={setSplit} />
+                <ChangeNav scroller={scroller} />
+              </span>
             </div>
             <div
               ref={scroller}
@@ -399,6 +609,8 @@ export function ChangesPanel({
                   lines={lines}
                   path={path}
                   context={whole ? null : DIFF_CONTEXT}
+                  split={split}
+                  blocks={blockPicker}
                 />
               )}
             </div>
@@ -466,7 +678,11 @@ export function ChangesPanel({
                     variant="ghost"
                     size="sm"
                     disabled={!canStash}
-                    title="Put the ticked files aside (in Stash); the message above names the stash, if there is one"
+                    title={
+                      parts.length > 0
+                        ? "A stash takes whole files: tick all changes of the files to stash"
+                        : "Put the ticked files aside (in Stash); the message above names the stash, if there is one"
+                    }
                     onClick={stashTicked}
                   >
                     <ArchiveIcon aria-hidden />
@@ -480,7 +696,7 @@ export function ChangesPanel({
                   >
                     {commit.status === "committing"
                       ? "Committing…"
-                      : `Commit ${ticked.length} file${ticked.length === 1 ? "" : "s"}`}
+                      : `Commit ${ticked.length} file${ticked.length === 1 ? "" : "s"}${parts.length > 0 ? ` (${parts.length} in part)` : ""}`}
                   </Button>
                 </div>
               </div>

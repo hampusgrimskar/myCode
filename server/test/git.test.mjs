@@ -12,6 +12,7 @@ import {
   gitCommitFiles,
   gitCreateBranch,
   gitDiff,
+  gitDiscard,
   gitFetch,
   gitLog,
   gitPull,
@@ -568,5 +569,145 @@ describe("stash", () => {
     assert.deepEqual(await gitStashList(repo), [])
     await assert.rejects(gitStashPush(repo, [], "x"), /Choose the files/)
     await assert.rejects(gitStashPush(repo, ["a.txt"], "x"), /No longer changed/)
+  })
+})
+
+describe("gitDiscard", () => {
+  let dir
+  before(async () => {
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-discard-")))
+  })
+  after(() => rm(dir, { recursive: true, force: true }))
+
+  test("modified, deleted, staged, added, new and pattern-like files go back to the last commit; others stay", async () => {
+    const repo = path.join(dir, "repo")
+    await mkdir(path.join(repo, "sub"), { recursive: true })
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    await writeFile(path.join(repo, "a.txt"), "a\n")
+    await writeFile(path.join(repo, "gone.txt"), "gone\n")
+    await writeFile(path.join(repo, "staged.txt"), "staged\n")
+    await writeFile(path.join(repo, "keep.txt"), "keep\n")
+    await writeFile(path.join(repo, "*"), "star\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "--quiet", "-m", "first")
+
+    await writeFile(path.join(repo, "a.txt"), "a changed\n")
+    await unlink(path.join(repo, "gone.txt"))
+    await writeFile(path.join(repo, "staged.txt"), "staged changed\n")
+    git(repo, "add", "staged.txt")
+    await writeFile(path.join(repo, "added.txt"), "added\n")
+    git(repo, "add", "added.txt")
+    await writeFile(path.join(repo, "sub", "new.txt"), "new\n")
+    await writeFile(path.join(repo, "keep.txt"), "keep changed\n")
+    await writeFile(path.join(repo, "*"), "star changed\n")
+
+    // A pattern-like name only means that file.
+    await gitDiscard(path.join(repo, "sub"), ["a.txt", "gone.txt", "staged.txt", "added.txt", "sub/new.txt", "*"])
+    const changes = await gitStatus(repo)
+    assert.deepEqual(changes.files.map((f) => `${f.status} ${f.path}`), ["M keep.txt"])
+    assert.equal(git(repo, "show", ":a.txt"), "a")
+    assert.equal(git(repo, "cat-file", "-p", "HEAD:staged.txt"), "staged")
+    assert.equal(git(repo, "diff", "--cached", "--name-only"), "")
+  })
+
+  test("refuses files that are not listed as changed and works before the first commit", async () => {
+    const repo = path.join(dir, "fresh")
+    await mkdir(repo)
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    await writeFile(path.join(repo, "x.txt"), "x\n")
+    git(repo, "add", "x.txt")
+    await writeFile(path.join(repo, "y.txt"), "y\n")
+    await assert.rejects(gitDiscard(repo, ["../outside.txt"]), /No longer changed/)
+    await assert.rejects(gitDiscard(repo, []), /Choose the files/)
+    await gitDiscard(repo, ["x.txt", "y.txt"])
+    assert.deepEqual((await gitStatus(repo)).files, [])
+  })
+
+  test("a file with a merge conflict goes back to the last commit", async () => {
+    const repo = path.join(dir, "conflict")
+    await mkdir(repo)
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    await writeFile(path.join(repo, "c.txt"), "base\n")
+    git(repo, "add", "c.txt")
+    git(repo, "commit", "--quiet", "-m", "base")
+    git(repo, "switch", "--quiet", "-c", "other")
+    await writeFile(path.join(repo, "c.txt"), "other\n")
+    git(repo, "commit", "--quiet", "-am", "other")
+    git(repo, "switch", "--quiet", "main")
+    await writeFile(path.join(repo, "c.txt"), "main\n")
+    git(repo, "commit", "--quiet", "-am", "main")
+    assert.throws(() => git(repo, "merge", "--quiet", "other"))
+    assert.equal((await gitStatus(repo)).files[0].status, "U")
+    await gitDiscard(repo, ["c.txt"])
+    assert.deepEqual((await gitStatus(repo)).files, [])
+  })
+})
+
+describe("gitCommit with parts", () => {
+  let dir
+  before(async () => {
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-parts-")))
+  })
+  after(() => rm(dir, { recursive: true, force: true }))
+
+  const numbered = (n, change = {}) =>
+    Array.from({ length: n }, (_, i) => change[i + 1] ?? `line ${i + 1}`).flat().join("\n") + "\n"
+
+  const setup = async (name) => {
+    const repo = path.join(dir, name)
+    await mkdir(repo)
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    git(repo, "config", "user.name", "t")
+    git(repo, "config", "user.email", "t@t")
+    await writeFile(path.join(repo, "f.txt"), numbered(30))
+    await writeFile(path.join(repo, "other.txt"), "other\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "--quiet", "-m", "first")
+    return repo
+  }
+
+  test("commits only the chosen blocks; the others stay as changes, other files as they were", async () => {
+    const repo = await setup("blocks")
+    // Block 0: line 3 replaced; block 1: two lines inserted after line 10; block 2: line 20 removed;
+    // block 3: line 28 replaced.
+    const after = numbered(30, { 3: "THREE", 10: ["line 10", "new a", "new b"], 20: [], 28: "TWENTY-EIGHT" })
+    await writeFile(path.join(repo, "f.txt"), after)
+    await writeFile(path.join(repo, "other.txt"), "other changed\n")
+    git(repo, "add", "other.txt") // staged before: stays staged, not committed
+
+    await gitCommit(repo, ["f.txt"], "part", [{ path: "f.txt", blocks: [1, 3], total: 4 }])
+    assert.equal(
+      git(repo, "show", "HEAD:f.txt") + "\n",
+      numbered(30, { 10: ["line 10", "new a", "new b"], 28: "TWENTY-EIGHT" })
+    )
+    assert.equal(git(repo, "show", "HEAD", "--format=%s", "--name-only"), "part\n\nf.txt")
+    // The working tree is untouched; what was left out is still a change.
+    assert.equal(git(repo, "diff", "HEAD", "--name-only"), "f.txt\nother.txt")
+    assert.equal(git(repo, "diff", "--cached", "--name-only"), "other.txt")
+    const rest = git(repo, "diff", "HEAD", "--unified=0", "--", "f.txt")
+    assert.match(rest, /-line 3\n\+THREE/)
+    assert.match(rest, /^-line 20$/m)
+    assert.doesNotMatch(rest, /new a|TWENTY/)
+  })
+
+  test("the first block alone, and whole files next to parts", async () => {
+    const repo = await setup("first")
+    await writeFile(path.join(repo, "f.txt"), numbered(30, { 1: ["zero", "line 1"], 15: "FIFTEEN" }))
+    await writeFile(path.join(repo, "new.txt"), "new\n")
+    await gitCommit(repo, ["f.txt", "new.txt"], "mixed", [{ path: "f.txt", blocks: [0], total: 2 }])
+    assert.equal(git(repo, "show", "HEAD:f.txt") + "\n", numbered(30, { 1: ["zero", "line 1"] }))
+    assert.equal(git(repo, "show", "HEAD:new.txt"), "new")
+    assert.deepEqual((await gitStatus(repo)).files.map((f) => `${f.status} ${f.path}`), ["M f.txt"])
+  })
+
+  test("refuses a stale block count, new files in part and parts of unticked files", async () => {
+    const repo = await setup("refuse")
+    await writeFile(path.join(repo, "f.txt"), numbered(30, { 5: "FIVE" }))
+    await writeFile(path.join(repo, "n.txt"), "a\nb\n")
+    await assert.rejects(gitCommit(repo, ["f.txt"], "x", [{ path: "f.txt", blocks: [0], total: 2 }]), /changed since/)
+    await assert.rejects(gitCommit(repo, ["n.txt"], "x", [{ path: "n.txt", blocks: [0], total: 1 }]), /only be committed whole/)
+    await assert.rejects(gitCommit(repo, ["n.txt"], "x", [{ path: "f.txt", blocks: [0], total: 1 }]), /Tick f\.txt/)
+    assert.equal(git(repo, "rev-list", "--count", "HEAD"), "1")
+    assert.equal(git(repo, "diff", "--cached", "--name-only"), "")
   })
 })

@@ -5,7 +5,6 @@ import { AgentChoice } from "@/components/agent-choice"
 import { ChatEntry, type SubagentLinks } from "@/components/chat-entry"
 import { OutlinePanel, PinnedPrompt, useConversationNav } from "@/components/conversation-nav"
 import { BranchPicker } from "@/components/branch-picker"
-import { SyncButtons, SyncNote } from "@/components/sync-buttons"
 import { ChangesPanel } from "@/components/changes-panel"
 import { FolderContext } from "@/components/image-thumb"
 import { AutoApproveContext } from "@/lib/auto-approve"
@@ -31,10 +30,12 @@ import {
   useAgent,
   type ChangedFile,
   type ChatEntry as Entry,
+  type CommitPart,
 } from "@/lib/agent"
 import { useNotifications, useNotificationSetting } from "@/lib/notifications"
 import { commitMessagePrompt, extractCommitMessage } from "@/lib/commit-message"
 import { cn } from "@/lib/utils"
+import { panelForKey } from "@/lib/panel-shortcuts"
 
 /** How far from the end of the conversation (px) the "Go to bottom" button shows. */
 const GO_TO_BOTTOM_DISTANCE = 200
@@ -42,8 +43,11 @@ const GO_TO_BOTTOM_DISTANCE = 200
 /** Where the width of the Changes panel is remembered. */
 const CHANGES_WIDTH_KEY = "my-code.changesWidth"
 const CHANGES_MIN_WIDTH = 320
-/** The chat keeps at least this much room when the Changes panel is made wide. */
-const CHAT_MIN_WIDTH = 320
+/**
+ * The chat keeps at least this much room beside the right panel. Where the window cannot fit
+ * both, the panel takes the chat's place instead (see `overlay`).
+ */
+const CHAT_MIN_WIDTH = 560
 /** Page padding on the left (24), the bar on the right (56) and its padding (24), plus the gap between the chat and the panel (24). */
 const PAGE_SPACING = 24 + 80 + 24
 /** The panel ends this far from the right edge of the window (the bar and its padding). */
@@ -80,13 +84,18 @@ export function App() {
   )
   // Open by default on wide windows only.
   const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia("(min-width: 1024px)").matches)
+  const windowWidth = useWindowWidth()
+  const sessionsSpace = sidebarOpen ? SESSIONS_SPACE : 0
+  // Too little room for the chat and the right panel side by side: the panel takes the chat's
+  // place while it is open, rather than squeezing it.
+  const overlay = windowWidth - PAGE_SPACING - sessionsSpace - CHAT_MIN_WIDTH < CHANGES_MIN_WIDTH
   // The right panel (Git or Terminal): the git panel opens by itself when the agent first changes
   // files in a conversation (on wide windows); once the user opens or closes a panel, that stays
   // for the conversation.
   const [panelChoice, setPanelChoice] = useState<{ conversation: number; value: RightPanel | null } | null>(null)
   const userPanel = panelChoice?.conversation === agent.conversation ? panelChoice.value : undefined
-  const wideWindow = window.matchMedia("(min-width: 1280px)").matches
-  const autoPanel: RightPanel | null = agent.changes && agent.changesSeen && wideWindow ? "git" : null
+  // Not over the chat: only where it fits beside it.
+  const autoPanel: RightPanel | null = agent.changes && agent.changesSeen && !overlay ? "git" : null
   const requestedPanel = userPanel !== undefined ? userPanel : autoPanel
   // The subagent shown in the subagent panel: the one opened last, else the newest.
   const [subagentChoice, setSubagentChoice] = useState<{ conversation: number; id: string } | null>(null)
@@ -102,6 +111,21 @@ export function App() {
       ? null
       : requestedPanel
   const panelOpen = activePanel !== null
+  /** The panel takes room beside the chat (open and not lying over it). */
+  const docked = panelOpen && !overlay
+  /** The panel takes the place of the messages; the prompt stays below it. */
+  const replacing = panelOpen && overlay
+  // The height of the prompt area (the row above the prompt box and the box), which the panel
+  // leaves free when it takes the messages' place.
+  const promptAreaRef = useRef<HTMLDivElement>(null)
+  const [promptAreaHeight, setPromptAreaHeight] = useState(0)
+  useLayoutEffect(() => {
+    const el = promptAreaRef.current
+    if (!el) return
+    const observer = new ResizeObserver(() => setPromptAreaHeight(el.offsetHeight))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
   // The panel last open stays in place while it slides out.
   const [shownPanel, setShownPanel] = useState(activePanel)
   if (activePanel && activePanel !== shownPanel) setShownPanel(activePanel)
@@ -112,6 +136,32 @@ export function App() {
     if (panel === "terminal") setTerminalUsed(true)
     setPanelChoice({ conversation: agent.conversation, value: activePanel === panel ? null : panel })
   }
+  // The panels' keys (lib/panel-shortcuts.ts) work everywhere, also in the prompt box and the
+  // terminal: caught before they reach them. A panel that cannot open now (no repository, no
+  // prompts, no subagents) leaves its key alone.
+  const shortcutRef = useRef<(event: KeyboardEvent) => void>(() => {})
+  const onShortcut = (event: KeyboardEvent) => {
+    const panel = panelForKey(event)
+    if (!panel) return
+    const available =
+      panel === "terminal" ||
+      (panel === "git" && Boolean(agent.changes)) ||
+      (panel === "outline" && hasPrompts) ||
+      (panel === "subagent" && Boolean(shownSubagent))
+    if (!available) return
+    event.preventDefault()
+    event.stopPropagation()
+    togglePanel(panel)
+  }
+  // The listener reads the latest state through the ref.
+  useEffect(() => {
+    shortcutRef.current = onShortcut
+  })
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => shortcutRef.current(event)
+    window.addEventListener("keydown", listener, true)
+    return () => window.removeEventListener("keydown", listener, true)
+  }, [])
   /** Shows a subagent's work in the right panel. */
   const conversationId = agent.conversation
   const openSubagent = useCallback((id: string) => {
@@ -132,7 +182,8 @@ export function App() {
     return saved > 0 ? saved : Math.round(Math.min(960, Math.max(440, window.innerWidth * 0.45)))
   })
   const [resizingChanges, setResizingChanges] = useState(false)
-  const changesReserved = CHAT_MIN_WIDTH + PAGE_SPACING + (sidebarOpen ? SESSIONS_SPACE : 0)
+  // Taking the chat's place, it is as wide as the chat.
+  const changesReserved = CHAT_MIN_WIDTH + PAGE_SPACING + sessionsSpace
   const maxChangesWidth = () => Math.max(CHANGES_MIN_WIDTH, window.innerWidth - changesReserved)
   const clampChangesWidth = (width: number) =>
     Math.round(Math.min(maxChangesWidth(), Math.max(CHANGES_MIN_WIDTH, width)))
@@ -159,9 +210,9 @@ export function App() {
       setWrite({ conversation: agent.conversation, from: entries.length })
     }
   }
-  const commitFiles = (files: string[], message: string) => {
+  const commitFiles = (files: string[], message: string, parts: CommitPart[]) => {
     setWrite(null) // the next commit starts with an empty message
-    agent.commitFiles(files, message)
+    agent.commitFiles(files, message, parts)
   }
   // A running tool shows its own spinner, so no "Thinking…" below it.
   const last = entries.at(-1)
@@ -331,7 +382,7 @@ export function App() {
         <div ref={pickerRef} className="flex min-w-0 justify-end">{!isNew && folderPicker("ghost")}</div>
       </header>
 
-      <div className="flex min-h-0 flex-1 gap-6">
+      <div className="relative flex min-h-0 flex-1 gap-6">
         {/* Slides in and out: the width (and the gap, via the margin) animate to 0 while the
             list slides left; closed, it is inert so it cannot be focused. */}
         <div
@@ -371,21 +422,21 @@ export function App() {
         <div
           className={cn(
             "flex min-h-0 min-w-0 flex-1 flex-col gap-4 transition-[margin,padding] duration-200 ease-out motion-reduce:transition-none",
-            !panelOpen && "-mr-6",
+            !docked && "-mr-6",
             // The shade of the sessions panel ends where the chat starts: leave a gap, like the one
             // before the Changes panel.
             sidebarOpen && "pl-6"
           )}
         >
           {status === "no token" && (
-            <p className={cn("mx-auto w-full max-w-3xl text-muted-foreground", !panelOpen && "pr-6")}>
+            <p className={cn("mx-auto w-full max-w-3xl text-muted-foreground", !docked && "pr-6")}>
               Open the link with <span className="font-mono">#token=</span> that the server prints
               on startup.
             </p>
           )}
 
           {status === "offline" && (
-            <div role="status" className={cn(!panelOpen && "pr-6")}>
+            <div role="status" className={cn(!docked && "pr-6")}>
               <p className="mx-auto flex w-full max-w-3xl items-center gap-2 text-muted-foreground">
                 <Spinner className="size-3.5 motion-reduce:animate-none" aria-hidden />
                 Not connected to the backend. Reconnecting…
@@ -408,9 +459,13 @@ export function App() {
               setAwayFromBottom(!atBottomRef.current && distance > GO_TO_BOTTOM_DISTANCE)
             }}
             aria-label="Conversation"
+            // The right panel takes the messages' place (see `overlay`); they keep their layout
+            // and scroll position underneath and come back when the panel closes.
+            inert={replacing}
             className={cn(
-              "min-h-0 flex-1 overflow-y-auto transition-[padding] duration-200 motion-reduce:transition-none",
-              !panelOpen && "pr-6"
+              "min-h-0 flex-1 overflow-y-auto transition-[padding,opacity] duration-200 motion-reduce:transition-none",
+              !docked && "pr-6",
+              replacing && "opacity-0"
             )}
           >
             <PinnedPrompt nav={nav} />
@@ -470,9 +525,10 @@ export function App() {
           </main>
 
           <div
+            ref={promptAreaRef}
             className={cn(
               "transition-[padding] duration-200 motion-reduce:transition-none",
-              !panelOpen && "pr-6"
+              !docked && "pr-6"
             )}
           >
             <div ref={columnRef} className="mx-auto w-full max-w-3xl">
@@ -510,23 +566,10 @@ export function App() {
                     </Button>
                   )}
                   <PlanButton plan={agent.plan} running={running} />
-                  {/* The account's plan limit when one is close, then pull / push. */}
+                  {/* The account's plan limit when one is close (fetch / pull / push are in the
+                      git panel). */}
                   <div className="ml-auto flex min-w-0 items-center gap-1">
                     <QuotaWarning pools={agent.quota} />
-                    {agent.gitSync && (
-                      <>
-                        <SyncNote
-                          result={agent.syncResult}
-                          onClear={agent.clearSync}
-                        />
-                        <SyncButtons
-                          sync={agent.gitSync}
-                          result={agent.syncResult}
-                          disabled={!connected || running}
-                          onSync={agent.sync}
-                        />
-                      </>
-                    )}
                   </div>
                 </div>
               )}
@@ -558,22 +601,36 @@ export function App() {
           </div>
         </div>
         {/* The changed files and their diffs; slides in from the right like the sessions panel
-            from the left. The gap before it is taken back while it is closed. */}
+            from the left. The gap before it is taken back while it is closed. Where it does not
+            fit beside the chat, it lies over the chat's right side instead, and fades in. */}
         <div
           inert={!panelOpen}
           style={
             {
               "--changes-w": `min(${changesWidth}px, calc(100vw - ${changesReserved}px))`,
+              // In the messages' place: above the prompt area and the gap before it.
+              ...(overlay ? { bottom: promptAreaHeight + 16 } : {}),
             } as React.CSSProperties
           }
           className={cn(
-            "relative shrink-0 overflow-hidden",
+            // In the messages' place: from where the chat starts (after the sessions panel and
+            // the gap) to the right edge, down to the prompt area.
+            overlay
+              ? cn("absolute top-0 right-0 z-20", sidebarOpen ? "left-72" : "left-0")
+              : "relative shrink-0 overflow-hidden",
             !resizingChanges &&
-              "transition-[width,margin-left,opacity] duration-200 ease-out motion-reduce:transition-none",
-            panelOpen ? "w-[var(--changes-w)] opacity-100" : "-ml-6 w-0 opacity-0"
+              (overlay
+                ? "transition-[opacity,left] duration-200 ease-out motion-reduce:transition-none"
+                : "transition-[width,margin-left,opacity] duration-200 ease-out motion-reduce:transition-none"),
+            overlay
+              ? !panelOpen && "pointer-events-none opacity-0"
+              : panelOpen
+                ? "w-[var(--changes-w)] opacity-100"
+                : "-ml-6 w-0 opacity-0"
           )}
         >
-          {panelOpen && (
+          {/* As wide as the chat, it has nothing to resize. */}
+          {panelOpen && !overlay && (
             <ResizeHandle
               label="Resize the changes panel"
               value={Math.min(changesWidth, maxChangesWidth())}
@@ -595,10 +652,11 @@ export function App() {
           )}
           <div
             className={cn(
-              "h-full w-[var(--changes-w)]",
+              "h-full",
+              overlay ? "w-full" : "w-[var(--changes-w)]",
               !resizingChanges &&
                 "transition-transform duration-200 ease-out motion-reduce:transition-none",
-              !panelOpen && "translate-x-full"
+              !panelOpen && !overlay && "translate-x-full"
             )}
           >
             <div className={cn("h-full", shownPanel !== "git" && "hidden")}>
@@ -612,6 +670,16 @@ export function App() {
                 commit={agent.commit}
                 locked={!connected || running}
                 onRequestDiff={agent.requestDiff}
+                discard={agent.discard}
+                onDiscard={agent.discardFiles}
+                onDiscardClear={agent.clearDiscard}
+                sync={{
+                  info: agent.gitSync,
+                  result: agent.syncResult,
+                  disabled: !connected || running,
+                  onSync: agent.sync,
+                  onClear: agent.clearSync,
+                }}
                 writtenMessage={writtenMessage}
                 writeState={writeState}
                 onWriteMessage={writeCommitMessage}
@@ -677,6 +745,17 @@ export function App() {
 function chosenAfter(entries: Entry[], index: number) {
   const next = entries.slice(index + 1).find((entry) => entry.role === "user")
   return next?.role === "user" && next.choice ? next.text : undefined
+}
+
+/** The width of the window, kept up to date. */
+function useWindowWidth() {
+  const [width, setWidth] = useState(() => window.innerWidth)
+  useEffect(() => {
+    const update = () => setWidth(window.innerWidth)
+    window.addEventListener("resize", update)
+    return () => window.removeEventListener("resize", update)
+  }, [])
+  return width
 }
 
 export default App
