@@ -39,16 +39,21 @@ describe("choicesNote", () => {
     assert.match(note, /```\n5\. Not a block: always fill in the `description` input of your shell tool/)
   })
 
+  test("tells the agent that mermaid and html blocks are drawn", () => {
+    const note = choicesNote()
+    assert.match(note, /itself\.\n6\. A ```mermaid or ```html block in your reply is drawn for the user\./)
+  })
+
   test("ends with the writing rules, one per line", () => {
     const note = choicesNote()
-    assert.match(note, /itself\.\n6\. Write every reply following these rules:\n- No trailing "-ing" phrases/)
+    assert.match(note, /inline\.\n7\. Write every reply following these rules:\n- No trailing "-ing" phrases/)
     assert.match(note, /\n- No em dashes, en dashes/)
     assert.ok(note.endsWith("Spell out arrows and abbreviations.</my-code-context>\n\n"))
   })
 
   test("names the current title and says it may be updated", () => {
     const note = choicesNote('Fix "the" cache\nnow')
-    assert.match(note, /The current title is "Fix 'the' cache now"; if it no longer fits, you may update it:/)
+    assert.match(note, /The current title is "Fix 'the' cache now"; if it no longer fits, you may update it\./)
   })
 
   test("has no current title for a new or unnamed session, or one that is a hidden note", () => {
