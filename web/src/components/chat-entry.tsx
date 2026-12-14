@@ -70,7 +70,6 @@ function ChatEntryView({
       if (entry.choice) return null
       return (
         <div data-turn={anchor ? "" : undefined} className="self-end max-w-[80%] rounded-lg bg-muted px-3 py-2">
-          {entry.target && <div className="text-xs text-muted-foreground">To {entry.target}</div>}
           {entry.images && (
             <div className="my-1 flex flex-wrap gap-2">
               {entry.images.map((image, i) => (
