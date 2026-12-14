@@ -201,6 +201,8 @@ export function App() {
     return () => observer.disconnect()
   }, [])
   const atBottomRef = useRef(true)
+  // The scroll position at the last scroll event: only a scroll up leaves the end (see onScroll).
+  const lastScrollTopRef = useRef(0)
   // Scrolled well away from the end: a "Go to bottom" button shows above the prompt box.
   const [awayFromBottom, setAwayFromBottom] = useState(false)
   // A jump, not a smooth scroll: a running reply moves the end, and messages only get their real
@@ -225,7 +227,8 @@ export function App() {
     if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
   }, [entries, agent.subagents, running])
   // Also when the content changes size without new entries (a message laid out when it comes into
-  // view, an image or a highlighted code block loading): stay at the end while there.
+  // view, an image or a highlighted code block loading), or the conversation area itself does
+  // (the row above the prompt box appears, the prompt box grows): stay at the end while there.
   useEffect(() => {
     const el = conversationRef.current
     const content = contentRef.current
@@ -234,6 +237,7 @@ export function App() {
       if (atBottomRef.current) el.scrollTop = el.scrollHeight
     })
     observer.observe(content)
+    observer.observe(el)
     return () => observer.disconnect()
   }, [])
 
@@ -393,8 +397,14 @@ export function App() {
             onScroll={(event) => {
               const el = event.currentTarget
               const distance = el.scrollHeight - el.scrollTop - el.clientHeight
-              atBottomRef.current = distance < 40
-              setAwayFromBottom(distance > GO_TO_BOTTOM_DISTANCE)
+              // The event of our own scroll to the end arrives a frame later, when more content
+              // (a tool card) may already have arrived below: measured then, it would look like
+              // the user left the end, and the new content would stay out of view. So only a
+              // scroll up leaves the end; reaching it again picks it back up.
+              const scrolledUp = el.scrollTop < lastScrollTopRef.current
+              lastScrollTopRef.current = el.scrollTop
+              atBottomRef.current = distance < 40 || (atBottomRef.current && !scrolledUp)
+              setAwayFromBottom(!atBottomRef.current && distance > GO_TO_BOTTOM_DISTANCE)
             }}
             aria-label="Conversation"
             className={cn(
