@@ -943,21 +943,6 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
-  test("a leading my-code-request marker is not the title of the session", async () => {
-    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-title-")))
-    const c = await open(server)
-    send(c, { type: "set_cwd", path: folder })
-    await c.until((m) => m.type === "cwd")
-    send(c, { type: "start", connectorId: "v3" })
-    await c.until((m) => m.type === "session")
-    c.prompt('<my-code-request kind="commit-message" files="1">\nWrite a git commit message for these changed files:\n\n- x\n</my-code-request>', "v3")
-    const list = await c.until((m) => m.type === "sessions" && m.sessions.some((s) => s.cwd === folder))
-    assert.equal(list.sessions.find((s) => s.cwd === folder).title, "Write a git commit message for these changed files:")
-    await c.until((m) => m.type === "turn_end")
-    c.socket.close()
-    await rm(folder, { recursive: true, force: true })
-  })
-
   test("V3 sessions: stored on the first prompt, new_session starts another, open_session replays one", async () => {
     // A folder of its own, to tell its sessions from those of other tests (all are listed).
     const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-sessions-")))
@@ -972,15 +957,15 @@ describe("agent socket", () => {
 
     c.messages.length = 0
     c.prompt("first question\nmore lines", "v3")
-    // Listed when the prompt is sent, titled by its first line until the agent sends a title.
+    // Listed when the prompt is sent, without a title until a reply names it (the agent's own
+    // title, here the prompt, is not used).
     let list = await c.until((m) => m.type === "sessions" && here(m).length === 1)
     assert.deepEqual(here(list).map((s) => [s.connectorId, s.id, s.title]), [
-      ["v3", first.sessionId, "first question"],
+      ["v3", first.sessionId, null],
     ])
     await c.until((m) => m.type === "turn_end")
-    list = await c.until(
-      (m) => m.type === "sessions" && here(m)[0]?.title === "first question\nmore lines" && here(m)[0].preview
-    )
+    list = await c.until((m) => m.type === "sessions" && here(m)[0]?.preview)
+    assert.equal(here(list)[0].title, null)
     assert.match(here(list)[0].updatedAt, /^\d{4}-\d\d-\d\dT/)
     // The opening of the last reply; no branch outside a repository.
     assert.match(here(list)[0].preview, /^echo: first question/)

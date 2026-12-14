@@ -124,8 +124,8 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "sessions", sessions: [{ connectorId, id, cwd, title, updatedAt, preview, branch,
  *     contextPercent, state }] }
  *                                              the sessions started in MyCode, of all connectors,
- *                                              newest first (cwd = where it opens; title = the
- *                                              agent's, or the start of the first prompt; preview =
+ *                                              newest first (cwd = where it opens; title = from
+ *                                              a ```title block or the user, null until then; preview =
  *                                              the opening of its last reply, branch = the git
  *                                              branch when its last turn ended, contextPercent =
  *                                              how full its context window was last, each null if
@@ -285,16 +285,6 @@ class StartError extends Error {
 }
 
 /**
- * The start of a prompt, as a title until the agent names the session. A leading
- * `<my-code-request …>` marker (a request the UI shows as a one-line note, e.g. for a commit
- * message) is skipped.
- */
-function promptTitle(text: string) {
-  const line = text.replace(/^\s*<my-code-request[^>]*>\s*/, "").trim().split("\n")[0].trim()
-  return line.length > 80 ? `${line.slice(0, 79)}…` : line
-}
-
-/**
  * Put before the first prompt after a session was moved to another folder: agents keep the
  * folder a session was created in in its context (Kiro: "The workspace root is: …"), and there
  * is no request to change it. The UI hides it in replayed history (web/src/lib/agent.ts).
@@ -328,11 +318,15 @@ export function commitNote(commits: MadeCommit[]) {
 /**
  * Put before every prompt while the UI shows the agent's blocks (web/src/lib/reply-blocks.ts):
  * ```choices (pick between options), ```input (a value), ```replies (quick answers) and ```title
- * (the conversation's name, stored by `titleFromReply`). Sent each time, not once, so it stays in
- * view in long sessions and after the agent compacts its history. Hidden in replayed history like
- * folderNote.
+ * (the conversation's name, stored by `titleFromReply`; the note names the current title, so the
+ * agent can tell when it no longer fits). Sent each time, not once, so it stays in view in long
+ * sessions and after the agent compacts its history. Hidden in replayed history like folderNote.
  */
-export function choicesNote() {
+export function choicesNote(currentTitle?: string | null) {
+  // One line; not the hidden notes some old titles start with.
+  const current = currentTitle?.includes("<my-code-context>")
+    ? null
+    : currentTitle?.replace(/\s+/g, " ").replace(/"/g, "'").trim()
   return (
     "<my-code-context>The user reads this conversation in MyCode, an app that turns fenced blocks " +
     "at the end of your reply into buttons, a field and the conversation's title. Use a block only " +
@@ -362,8 +356,11 @@ export function choicesNote() {
     "```replies\n" +
     '["Yes, go ahead", "Show me the diff first"]\n' +
     "```\n" +
-    "4. `title`: a title of at most six words for this conversation, in your first reply and when " +
-    "the topic has clearly changed, not otherwise:\n" +
+    "4. `title`: a title of at most six words for this conversation, in your first reply, when " +
+    "the topic changes, or the conversation drifts" +
+    (current
+      ? `. The current title is "${current}"; if it no longer fits, you may update it:\n`
+      : ":\n") +
     "```title\n" +
     "Fix recent files storage\n" +
     "```" +
@@ -434,9 +431,6 @@ const LOGGED = new Set([
 ])
 
 const MAX_QUEUED = 10
-
-/** Kiro's title for a session until its first prompt; such sessions are empty. */
-const UNTITLED = "New Session"
 
 /**
  * One WebSocket = one conversation: the agent session is reused until the connector, the
@@ -758,12 +752,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         connector,
         cwd,
         (event) => {
-          if (event.type === "title") {
-            // Stored if the session is (a prompt was sent, or it was opened from the store).
-            const id = started?.id ?? openId
-            if (id && event.title !== UNTITLED) void storeTitle(connector.id, id, event.title)
-            return
-          }
+          // The agent's own session titles are not used: a session is "New session" until a reply
+          // names it in a ```title block (or the user renames it).
+          if (event.type === "title") return
           // Not part of the conversation: the latest one counts, also before the start ends.
           if (event.type === "quota") {
             const message = { ...event, connectorId: connector.id }
@@ -818,15 +809,13 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   }
 
   /**
-   * `fromBlock`: the agent named the conversation in a ```title block. That title stays until the
-   * user renames the session or the agent names it again: the agent's own session titles (often
-   * sent after the first reply) do not replace it.
+   * The agent named the conversation in a ```title block. That title stays until the user renames
+   * the session or the agent names it again.
    */
-  async function storeTitle(connectorId: string, sessionId: string, title: string, fromBlock = false) {
+  async function storeTitle(connectorId: string, sessionId: string, title: string) {
     const stored = await sessionStore.get(connectorId, sessionId)
     if (!stored || stored.renamed || stored.title === title) return
-    if (!fromBlock && stored.blockTitle) return
-    await sessionStore.update(connectorId, sessionId, fromBlock ? { title, blockTitle: true } : { title })
+    await sessionStore.update(connectorId, sessionId, { title })
     await sendSessions()
   }
 
@@ -870,8 +859,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           // Commits of the user, told to this session only (a new one never saw those changes).
           const commits = pendingCommits?.session === active ? pendingCommits.commits : []
           pendingCommits = null
+          const stored = choices ? await sessionStore.get(active.connector.id, active.id) : undefined
           stopReason = await active.prompt(
-            (choices ? choicesNote() : "") +
+            (choices ? choicesNote(stored?.title) : "") +
               (note ? folderNote(note) : "") +
               (commits.length > 0 ? commitNote(commits) : "") +
               next.text,
@@ -885,7 +875,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             .map((m) => String(m.text))
             .join("")
           const title = titleFromReply(reply)
-          if (title) await storeTitle(active.connector.id, active.id, title, true)
+          if (title) await storeTitle(active.connector.id, active.id, title)
           preview = previewFromReply(reply) ?? preview
         }
         emit(slot, { type: "turn_end", stopReason })
@@ -962,7 +952,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         sessionId: active.id,
         cwd: active.cwd,
         createdIn: active.cwd,
-        title: promptTitle(text) || "Image",
+        title: null,
         updatedAt: new Date().toISOString(),
       })
       if (added) await sendSessions()

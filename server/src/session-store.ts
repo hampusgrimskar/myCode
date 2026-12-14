@@ -18,14 +18,12 @@ export interface StoredSession {
   cwd: string
   /** Where it was created. The agent's context names this folder (see folderNote). */
   createdIn: string
-  /** The agent's title, or the start of the first prompt until the agent sends one. */
+  /** From a ```title block of a reply, or the user's own; null until one of them names it. */
   title: string | null
   /** ISO 8601 time of the last turn. */
   updatedAt: string
   /** The user named it: the agent's titles no longer replace it. */
   renamed?: boolean
-  /** The agent named it in a ```title block of a reply: its own session titles no longer replace it. */
-  blockTitle?: boolean
   /** How full its context window was last (agents report it only during a reply). */
   usage?: Usage
   /** The opening of its last reply (reply-preview.ts), if it had prose. */
@@ -94,7 +92,7 @@ export class SessionStore {
     connectorId: string,
     sessionId: string,
     changes: Partial<
-      Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "blockTitle" | "usage" | "preview" | "branch">
+      Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "usage" | "preview" | "branch">
     >
   ) {
     const sessions = await this.load()
