@@ -34,6 +34,12 @@ describe("titleFromReply", () => {
 })
 
 describe("choicesNote", () => {
+  test("asks for a description of shell commands, after the blocks", () => {
+    const note = choicesNote()
+    assert.match(note, /```\n5\. Not a block: always fill in the `description` input of your shell tool/)
+    assert.ok(note.endsWith("itself.</my-code-context>\n\n"))
+  })
+
   test("names the current title and says it may be updated", () => {
     const note = choicesNote('Fix "the" cache\nnow')
     assert.match(note, /The current title is "Fix 'the' cache now"; if it no longer fits, you may update it:/)

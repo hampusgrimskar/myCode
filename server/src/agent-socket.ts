@@ -319,7 +319,8 @@ export function commitNote(commits: MadeCommit[]) {
  * Put before every prompt while the UI shows the agent's blocks (web/src/lib/reply-blocks.ts):
  * ```choices (pick between options), ```input (a value), ```replies (quick answers) and ```title
  * (the conversation's name, stored by `titleFromReply`; the note names the current title, so the
- * agent can tell when it no longer fits). Sent each time, not once, so it stays in view in long
+ * agent can tell when it no longer fits); it also asks for the `description` of shell commands
+ * (`summarizeToolCall`, tool-calls.ts). Sent each time, not once, so it stays in view in long
  * sessions and after the agent compacts its history. Hidden in replayed history like folderNote.
  */
 export function choicesNote(currentTitle?: string | null) {
@@ -363,7 +364,10 @@ export function choicesNote(currentTitle?: string | null) {
       : ":\n") +
     "```title\n" +
     "Fix recent files storage\n" +
-    "```" +
+    "```\n" +
+    "5. Not a block: always fill in the `description` input of your shell tool with a few words on " +
+    'why you run the command (for example "Check git status"); the app shows it instead of the ' +
+    "command itself." +
     "</my-code-context>\n\n"
   )
 }
