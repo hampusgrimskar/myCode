@@ -231,7 +231,87 @@ describe("agent socket", () => {
         { id: "allow_always", name: "Always", kind: "allow_always" },
         { id: "reject_once", name: "No", kind: "reject_once" },
       ],
+      mcpServer: null, // not an MCP tool
       subagent: null, // the session's own agent asks
+    })
+  })
+
+  describe("auto-approve", () => {
+    /** Sends the rules, prompts "permission" or "permission-mcp" and returns what the connection saw. */
+    async function withRules(rules, prompt = "permission") {
+      const c = await open(server)
+      c.socket.send(JSON.stringify({ type: "set_auto_approve", ...rules }))
+      c.prompt(prompt)
+      await c.until((m) => m.type === "turn_end")
+      c.socket.close()
+      return c
+    }
+
+    test("a kind the user approved is answered with allow once, and shown as answered", async () => {
+      const c = await withRules({ kinds: ["execute"], mcp: {} })
+      assert.equal(textOf(c.messages), "outcome: selected allow_once")
+      const types = c.messages.map((m) => m.type)
+      assert.ok(types.indexOf("permission_request") < types.indexOf("permission_answered"))
+      const answered = c.messages.find((m) => m.type === "permission_answered")
+      assert.deepEqual(answered, {
+        type: "permission_answered",
+        id: c.messages.find((m) => m.type === "permission_request").id,
+        optionId: "allow_once",
+        auto: true,
+      })
+    })
+
+    test("a kind that is not approved still asks the user", async () => {
+      const c = await open(server)
+      c.socket.send(JSON.stringify({ type: "set_auto_approve", kinds: ["read", "edit"], mcp: {} }))
+      c.prompt("permission")
+      const request = await c.until((m) => m.type === "permission_request")
+      c.socket.send(JSON.stringify({ type: "permission_response", id: request.id, optionId: "reject_once" }))
+      await c.until((m) => m.type === "turn_end")
+      assert.equal(textOf(c.messages), "outcome: selected reject_once")
+      assert.ok(!c.messages.some((m) => m.type === "permission_answered"))
+      c.socket.close()
+    })
+
+    test("an MCP tool follows its server, not the kind rules", async () => {
+      // "other" is approved, but the tool belongs to the server "jira": it still asks.
+      const c = await open(server)
+      c.socket.send(JSON.stringify({ type: "set_auto_approve", kinds: ["other"], mcp: {} }))
+      c.prompt("permission-mcp")
+      const request = await c.until((m) => m.type === "permission_request")
+      assert.equal(request.mcpServer, "jira")
+      c.socket.send(JSON.stringify({ type: "permission_response", id: request.id, optionId: "reject_once" }))
+      await c.until((m) => m.type === "turn_end")
+      c.socket.close()
+    })
+
+    test("an MCP server approved for another agent does not count", async () => {
+      const c = await open(server)
+      c.socket.send(JSON.stringify({ type: "set_auto_approve", kinds: [], mcp: { other_agent: ["jira"] } }))
+      c.prompt("permission-mcp")
+      const request = await c.until((m) => m.type === "permission_request")
+      c.socket.send(JSON.stringify({ type: "permission_response", id: request.id, optionId: "allow_once" }))
+      await c.until((m) => m.type === "turn_end")
+      assert.ok(!c.messages.some((m) => m.type === "permission_answered"))
+      c.socket.close()
+    })
+
+    test("an MCP server approved for this agent is answered at once", async () => {
+      const c = await open(server)
+      const hello = await c.until((m) => m.type === "hello")
+      const connectorId = hello.connectors[0].id
+      c.socket.send(JSON.stringify({ type: "set_auto_approve", kinds: [], mcp: { [connectorId]: ["jira"] } }))
+      c.prompt("permission-mcp")
+      await c.until((m) => m.type === "turn_end")
+      assert.equal(textOf(c.messages), "outcome: selected allow_once")
+      c.socket.close()
+    })
+
+    test("rules in the wrong shape are rejected and change nothing", async () => {
+      const c = await open(server)
+      c.socket.send(JSON.stringify({ type: "set_auto_approve", kinds: "execute", mcp: {} }))
+      await c.until((m) => m.type === "error" && /set_auto_approve/.test(m.message))
+      c.socket.close()
     })
   })
 

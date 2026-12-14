@@ -3,7 +3,7 @@ import { Readable, Writable } from "node:stream"
 import * as acp from "@agentclientprotocol/sdk"
 import type { Connector } from "./connectors.js"
 import { proposeChange, type Proposal } from "./proposal.js"
-import { summarizeToolCall, type ToolCallInfo } from "./tool-calls.js"
+import { mcpServerOf, summarizeToolCall, type ToolCallInfo } from "./tool-calls.js"
 
 /** One value of a config option. */
 export interface Choice {
@@ -150,6 +150,8 @@ export interface PermissionRequest {
   /** For a file edit: the change it would make, as a diff against the file as it is now. */
   proposal: Proposal | null
   options: Array<{ id: string; name: string; kind: string }>
+  /** The MCP server the tool belongs to, when the agent names it (Claude Code), else null. */
+  mcpServer: string | null
   /** The subagent that asks (see SubagentInfo), or null for the session's own agent. */
   subagent: string | null
 }
@@ -734,6 +736,7 @@ export class AgentSession {
               call.kind === "execute" && typeof input?.command === "string" ? input.command : null,
             proposal,
             options: params.options.map((o) => ({ id: o.optionId, name: o.name, kind: o.kind })),
+            mcpServer: mcpServerOf(call._meta),
             subagent: subagents.has(params.sessionId) ? params.sessionId : null,
           },
           signal

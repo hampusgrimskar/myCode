@@ -1,5 +1,8 @@
+import { useContext } from "react"
+
 import { Button } from "@/components/ui/button"
 import type { PermissionInfo } from "@/lib/agent"
+import { AUTO_ANSWER, AutoApproveContext } from "@/lib/auto-approve"
 import { ToolIcon } from "@/lib/tool-kinds"
 
 // ACP option kinds: allow_once, allow_always, reject_once, reject_always.
@@ -22,15 +25,21 @@ export function PermissionButtons({
   answer,
   onAnswer,
 }: PermissionButtonsProps) {
+  const auto = useContext(AutoApproveContext)
   if (answer !== null) {
     return (
       <div role="status" className="text-xs text-muted-foreground">
         {answer === "withdrawn"
           ? "The agent withdrew this request."
-          : `You answered: ${answer}`}
+          : answer === AUTO_ANSWER
+            ? "Approved automatically by your auto-approve settings."
+            : `You answered: ${answer}`}
       </div>
     )
   }
+  // An MCP tool is not covered by the kind rules: its server can be approved from here.
+  const once = request.options.find((o) => o.kind === "allow_once")
+  const server = request.mcpServer
   return (
     <div className="flex flex-wrap gap-2">
       {request.options.map((option) => (
@@ -43,6 +52,19 @@ export function PermissionButtons({
           {option.name}
         </Button>
       ))}
+      {server && once && auto.connectorId && !auto.isApproved(server) && (
+        <Button
+          size="sm"
+          variant="outline"
+          title={`Allow this and approve every tool of the MCP server "${server}" automatically from now on`}
+          onClick={() => {
+            auto.approve(server)
+            onAnswer(once.id)
+          }}
+        >
+          Auto-approve “{server}”
+        </Button>
+      )}
     </div>
   )
 }
