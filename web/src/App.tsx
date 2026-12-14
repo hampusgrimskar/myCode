@@ -338,12 +338,12 @@ export function App() {
           inert={!sidebarOpen}
           className={cn(
             "shrink-0 overflow-hidden transition-[width,margin-right,opacity] duration-200 ease-out motion-reduce:transition-none",
-            sidebarOpen ? "w-60 opacity-100" : "-mr-6 w-0 opacity-0"
+            sidebarOpen ? "-mr-6 w-66 opacity-100" : "-mr-6 w-0 opacity-0"
           )}
         >
           <div
             className={cn(
-              "h-full w-60 transition-transform duration-200 ease-out motion-reduce:transition-none",
+              "h-full w-66 transition-transform duration-200 ease-out motion-reduce:transition-none",
               !sidebarOpen && "-translate-x-full"
             )}
           >
