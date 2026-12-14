@@ -143,8 +143,12 @@ export function HistoryTab({
       </label>
       <ul
         aria-label="Commits"
-        style={{ height: `${split * 100}%` }}
-        className="shrink-0 overflow-y-auto p-1"
+        // Until a commit is chosen the list takes the whole height.
+        style={commit ? { height: `${split * 100}%` } : undefined}
+        className={cn(
+          "overflow-y-auto p-1",
+          commit ? "shrink-0" : "min-h-0 flex-1"
+        )}
       >
         {log.commits.map((c) => (
           <li key={c.hash}>
@@ -189,23 +193,27 @@ export function HistoryTab({
           </li>
         )}
       </ul>
-      <SplitHandle
-        label="Resize the commit list"
-        fraction={split}
-        min={SPLIT_MIN}
-        max={SPLIT_MAX}
-        container={() => container.current}
-        onChange={setSplit}
-        onDone={(value) => localStorage.setItem(SPLIT_KEY, String(value))}
-      />
-      <CommitView
-        hash={commit?.hash ?? null}
-        hint="Choose a commit to see what it changed."
-        files={files}
-        diff={diff}
-        onRequestCommit={onRequestCommit}
-        onRequestDiff={onRequestDiff}
-      />
+      {commit && (
+        <>
+          <SplitHandle
+            label="Resize the commit list"
+            fraction={split}
+            min={SPLIT_MIN}
+            max={SPLIT_MAX}
+            container={() => container.current}
+            onChange={setSplit}
+            onDone={(value) => localStorage.setItem(SPLIT_KEY, String(value))}
+          />
+          <CommitView
+            hash={commit.hash}
+            hint="Choose a commit to see what it changed."
+            files={files}
+            diff={diff}
+            onRequestCommit={onRequestCommit}
+            onRequestDiff={onRequestDiff}
+          />
+        </>
+      )}
     </div>
   )
 }
