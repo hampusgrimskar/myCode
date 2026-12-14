@@ -12,6 +12,7 @@ import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
 import { layoutGraph } from "./graph.js"
 import { titleFromReply } from "./reply-title.js"
+import { previewFromReply } from "./reply-preview.js"
 import {
   GitError,
   gitBranch,
@@ -112,10 +113,15 @@ import type { SessionStore } from "./session-store.js"
  *                                              agent's settings in its order, labelled by it
  *                                              (category: ACP "mode", "model", "thought_level",
  *                                              ... or null); none = the agent offers none
- *   { type: "sessions", sessions: [{ connectorId, id, cwd, title, updatedAt, state }] }
+ *   { type: "sessions", sessions: [{ connectorId, id, cwd, title, updatedAt, preview, branch,
+ *     contextPercent, state }] }
  *                                              the sessions started in MyCode, of all connectors,
  *                                              newest first (cwd = where it opens; title = the
- *                                              agent's, or the start of the first prompt; state =
+ *                                              agent's, or the start of the first prompt; preview =
+ *                                              the opening of its last reply, branch = the git
+ *                                              branch when its last turn ended, contextPercent =
+ *                                              how full its context window was last, each null if
+ *                                              unknown; state =
  *                                              "running" while it replies, "waiting" while it
  *                                              waits for a permission answer, else null); after
  *                                              hello, the first prompt, each turn, permission
@@ -591,6 +597,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         cwd: s.cwd,
         title: s.title,
         updatedAt: s.updatedAt,
+        preview: s.preview ?? null,
+        branch: s.branch ?? null,
+        contextPercent: s.usage?.percent ?? null,
         // Live sessions: replying, or waiting for the user's answer to a permission request.
         state: slot?.asks.size ? "waiting" : slot?.busy ? "running" : null,
       }
@@ -834,6 +843,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
 
   /** Sends a message and then the ones queued meanwhile, until none waits. */
   async function reply(slot: Slot, active: AgentSession, first: { text: string; images: Image[] }) {
+    /** The opening of the latest reply with prose, for the session list. */
+    let preview: string | null = null
     try {
       let next: { text: string; images: Image[] } | undefined = first
       while (next) {
@@ -865,6 +876,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             .join("")
           const title = titleFromReply(reply)
           if (title) await storeTitle(active.connector.id, active.id, title, true)
+          preview = previewFromReply(reply) ?? preview
         }
         emit(slot, { type: "turn_end", stopReason })
         if (stopReason === "cancelled") returnQueue(slot)
@@ -894,6 +906,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       updatePolling()
       await sessionStore.update(active.connector.id, active.id, {
         updatedAt: new Date().toISOString(),
+        // The agent may have switched it during the turn.
+        branch: await gitBranch(active.cwd),
+        ...(preview ? { preview } : {}),
       })
       // Done in the background: nothing keeps it alive any more.
       if (slot !== view) closeSlot(slot)

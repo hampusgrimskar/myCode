@@ -65,6 +65,12 @@ export interface SavedSession {
   title: string | null
   /** ISO 8601 time of the last turn. */
   updatedAt: string
+  /** The opening of its last reply, if known. */
+  preview?: string | null
+  /** The git branch when its last turn ended (null outside a repository or unknown). */
+  branch?: string | null
+  /** How full its context window was last, 0–100, if known. */
+  contextPercent?: number | null
   /** Live: replying, or waiting for an answer to a permission request (also in the background). */
   state?: "running" | "waiting" | null
 }

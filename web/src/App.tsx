@@ -359,6 +359,7 @@ export function App() {
               notifications={notifications}
               autoApprove={agent.autoApprove}
               onAutoApproveChange={agent.setAutoApprove}
+              onRename={agent.renameSession}
               onDelete={agent.deleteSession}
             />
           </div>
