@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
+import { choicesNote } from "../dist/agent-socket.js"
 import { titleFromReply } from "../dist/reply-title.js"
 
 const block = (body, fence = "```") => `${fence}title\n${body}\n${fence}`
@@ -28,6 +29,19 @@ describe("titleFromReply", () => {
       "text ```title\nIn a line\n```",
     ]) {
       assert.equal(titleFromReply(reply), null, reply)
+    }
+  })
+})
+
+describe("choicesNote", () => {
+  test("names the current title and says it may be updated", () => {
+    const note = choicesNote('Fix "the" cache\nnow')
+    assert.match(note, /The current title is "Fix 'the' cache now"; if it no longer fits, you may update it:/)
+  })
+
+  test("has no current title for a new or unnamed session, or one that is a hidden note", () => {
+    for (const title of [undefined, null, "", "<my-code-context>The user reads…</my-code-context>"]) {
+      assert.doesNotMatch(choicesNote(title), /current title/)
     }
   })
 })
