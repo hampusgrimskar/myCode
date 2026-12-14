@@ -3,7 +3,7 @@
 // two chunks. "crash" makes it exit. "permission" makes it ask to run a command (like Kiro: a
 // `tool_call` update, then the request without `kind`) and reply with the outcome;
 // "permission-mcp" asks like "permission", for a Claude Code MCP tool (server "jira", kind "other").
-// "permission-withdraw" asks and withdraws the request after 100 ms. "slow" streams "chunk N "
+// "reply: <text>" replies with exactly <text>. "permission-withdraw" asks and withdraws the request after 100 ms. "slow" streams "chunk N "
 // every 50 ms for 2 s. `session/cancel` ends the running prompt with stopReason "cancelled".
 // "tools" runs a shell tool the way Kiro reports it (tool_call, streamed output, then completed
 // with rawOutput and exit status 1). "think" sends reasoning (agent_thought_chunk) before its reply.
@@ -276,6 +276,12 @@ const app = acp
         sessionId: params.sessionId,
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } },
       })
+
+    // "reply: <text>": replies with exactly <text> (to send blocks such as ```title).
+    if (text.startsWith("reply:")) {
+      await say(text.slice("reply:".length).replace(/^ /, ""))
+      return { stopReason: "end_turn" }
+    }
 
     // "think": reasoning chunks first (agent_thought_chunk), then the reply.
     if (text === "think") {

@@ -382,7 +382,7 @@ export type ChatEntry =
       text: string
       target: string
       images?: Image[]
-      /** An answer picked in a choices card (lib/choices.ts): shown on the card, not as a message. */
+      /** An answer picked in a choices card or typed in an input card (lib/reply-blocks.ts): shown on the card, not as a message. */
       choice?: boolean
     }
   | { role: "agent"; text: string }
@@ -418,11 +418,13 @@ const FOLDER_NOTE = /^(?:<my-code-context>[\s\S]*?<\/my-code-context>\s*)+/
  * message (the agent reads it too).
  */
 const CHOICE_ANSWER = "<my-code-context>The user picked this answer with a button.</my-code-context>\n\n"
+/** The same for a value typed in the field of an input block (lib/reply-blocks.ts). */
+const INPUT_ANSWER = "<my-code-context>The user typed this answer in the field you asked for.</my-code-context>\n\n"
 
 /** The connector chosen last, for the next conversation. */
 const CONNECTOR_KEY = "my-code.connector"
 
-/** "off" when the user turned choices as buttons off (lib/choices.ts); on by default. */
+/** "off" when the user turned interactive replies off (lib/reply-blocks.ts); on by default. */
 const CHOICES_KEY = "my-code.choices"
 
 function withoutKey<T>(record: Record<string, T>, key: string) {
@@ -468,7 +470,8 @@ export const subagentWaiting = (subagent: Subagent) =>
 /** A user message chunk (replays): appended to the user entry before it. */
 function addUserText(entries: ChatEntry[], chunk: string): ChatEntry[] {
   const last = entries.at(-1)
-  const choice = chunk.match(FOLDER_NOTE)?.[0].includes(CHOICE_ANSWER.trim()) ? { choice: true } : {}
+  const notes = chunk.match(FOLDER_NOTE)?.[0]
+  const choice = notes?.includes(CHOICE_ANSWER.trim()) || notes?.includes(INPUT_ANSWER.trim()) ? { choice: true } : {}
   if (last?.role === "user") {
     const text = (last.text + chunk).replace(FOLDER_NOTE, "")
     const notice = commitMessageNotice(text)
@@ -557,7 +560,7 @@ export function useAgent() {
   const [startErrors, setStartErrors] = useState<Record<string, string>>({})
   /** The agent's working directory, as reported by the server. */
   const [cwd, setCwdState] = useState<string | null>(null)
-  // Whether prompts tell the agent that ```choices blocks show as buttons (server: choicesNote).
+  // Whether prompts tell the agent about the blocks that show as buttons, fields and a title (server: choicesNote).
   const [choices, setChoicesState] = useState(() => localStorage.getItem(CHOICES_KEY) !== "off")
   const choicesRef = useRef(choices)
   // The user's rules for approving permission requests without asking (the server applies them).
@@ -1075,10 +1078,16 @@ export function useAgent() {
   }, [])
 
   const send = useCallback(
-    (text: string, images: Image[] = [], { choice = false }: { choice?: boolean } = {}) => {
+    (
+      text: string,
+      images: Image[] = [],
+      // `choice`: an answer picked in a choices card, `input`: one typed in an input card; both are
+      // shown on their card, not as a message.
+      { choice = false, input = false }: { choice?: boolean; input?: boolean } = {}
+    ) => {
       if (!connector) return false
       const attached = images.length ? { images } : {}
-      const sent = choice ? CHOICE_ANSWER + text : text
+      const sent = input ? INPUT_ANSWER + text : choice ? CHOICE_ANSWER + text : text
       // While a reply runs the server keeps it, and reports it in "queue".
       if (running) return post({ type: "prompt", connectorId: connector.id, text: sent, queued: true, ...attached })
       if (!post({ type: "prompt", connectorId: connector.id, text: sent, ...attached })) return false
@@ -1094,7 +1103,7 @@ export function useAgent() {
         ...prev,
         notice
           ? { role: "notice", text: notice }
-          : { role: "user", text, target, ...attached, ...(choice ? { choice: true } : {}) },
+          : { role: "user", text, target, ...attached, ...(choice || input ? { choice: true } : {}) },
       ])
       setRunning(true)
       return true

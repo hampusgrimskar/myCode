@@ -43,7 +43,7 @@ interface PromptInputProps {
   onCompact?: () => void
   /** The plan's limits, under the cogwheel (the warning is in the row above the box). */
   quota: QuotaPool[]
-  /** Choices as buttons (an app setting, under the cogwheel). */
+  /** Interactive replies: buttons, fields, the title (an app setting, under the cogwheel). */
   choices: boolean
   onChoicesChange: (enabled: boolean) => void
   /** Messages waiting for the reply to end. */
