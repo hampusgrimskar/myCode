@@ -25,17 +25,20 @@ function StatusLabel({
       </span>
     )
   }
+  // Finished: only the icon (the word for screen readers and as a tooltip).
   if (call.status === "failed") {
     return (
-      <span className="flex items-center gap-1 text-destructive">
-        <XIcon className="size-3.5" aria-hidden /> Failed
+      <span title="Failed" className="flex items-center text-destructive">
+        <XIcon className="size-3.5" aria-hidden />
+        <span className="sr-only">Failed</span>
       </span>
     )
   }
   if (call.status === "completed") {
     return (
-      <span className="flex items-center gap-1">
-        <CheckIcon className="size-3.5" aria-hidden /> Done
+      <span title="Done" className="flex items-center">
+        <CheckIcon className="size-3.5" aria-hidden />
+        <span className="sr-only">Done</span>
       </span>
     )
   }
