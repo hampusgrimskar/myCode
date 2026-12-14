@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { FolderIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { FolderIcon, SquarePenIcon, Trash2Icon } from "lucide-react"
 
 import { AgentIcon } from "@/components/agent-icon"
 import { AutoApproveButton } from "@/components/auto-approve-dialog"
@@ -87,26 +87,31 @@ export function SessionSidebar({
     >
       {/* The list scrolls; the theme switch below it stays at the bottom. */}
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-        <Button
-          variant="outline"
-          size="sm"
-          className="justify-start"
-          disabled={disabled}
-          onClick={onNew}
-        >
-          <PlusIcon />
-          New session
-        </Button>
-        {sessions.length > 0 && (
-          <Input
-            type="search"
-            aria-label="Search sessions"
-            placeholder="Search sessions"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            className="h-7 shrink-0 text-xs focus-visible:ring-0 md:text-xs"
-          />
-        )}
+        {/* Search on the left, New session as a square-pen icon on the right; without saved
+            sessions only the icon shows. */}
+        <div className="flex shrink-0 items-center gap-1">
+          {sessions.length > 0 && (
+            <Input
+              type="search"
+              aria-label="Search sessions"
+              placeholder="Search sessions"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className="h-7 min-w-0 flex-1 text-xs focus-visible:ring-0 md:text-xs"
+            />
+          )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="ml-auto shrink-0 hover:bg-sidebar-accent"
+            aria-label="New session"
+            title="New session"
+            disabled={disabled}
+            onClick={onNew}
+          >
+            <SquarePenIcon />
+          </Button>
+        </div>
         {matching.length === 0 && (
           <p className="px-2 text-xs text-muted-foreground">
             {sessions.length === 0 ? "No saved sessions." : "No session matches."}
