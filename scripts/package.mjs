@@ -21,7 +21,10 @@ for (const dir of ["desktop/assets", "web/dist", "server/dist"]) {
   cpSync(path.join(root, dir), path.join(staged, dir), { recursive: true })
 }
 mkdirSync(path.join(staged, "build"))
-cpSync(path.join(root, "desktop/assets/icon-black.png"), path.join(staged, "build/icon.png"))
+// Linux (and Windows) show the icon as it is: the logo on its rounded plate. macOS adds its own plate
+// to an app icon, so its bundle gets the logo alone (a plated one would end up plate in plate).
+cpSync(path.join(root, "desktop/assets/icon.png"), path.join(staged, "build/icon.png"))
+cpSync(path.join(root, "desktop/assets/icon-black.png"), path.join(staged, "build/icon-mac.png"))
 const main = readFileSync(path.join(root, "desktop/dist/main.js"), "utf8")
 writeFileSync(
   path.join(staged, "desktop/dist/main.js"),
@@ -51,7 +54,7 @@ const manifest = {
     files: ["desktop/**", "server/**", "web/**", "package.json"],
     linux: { target: ["AppImage", "deb"], category: "Development", syncDesktopName: true },
     // Signed ad hoc (no Apple developer account): macOS asks before the first start.
-    mac: { target: ["dmg"], category: "public.app-category.developer-tools", identity: "-", hardenedRuntime: false },
+    mac: { target: ["dmg"], icon: "build/icon-mac.png", category: "public.app-category.developer-tools", identity: "-", hardenedRuntime: false },
   },
 }
 writeFileSync(path.join(staged, "package.json"), JSON.stringify(manifest, null, 2) + "\n")
