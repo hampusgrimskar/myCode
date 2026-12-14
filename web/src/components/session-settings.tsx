@@ -14,6 +14,9 @@ import { QuotaDetails, UsageDetails } from "@/components/usage-details"
 import type { QuotaPool } from "@/lib/quota"
 import { describeOption, type ConfigOption, type Usage } from "@/lib/agent"
 
+/** Settings with more values than this get a search field. */
+const SEARCH_FROM = 8
+
 interface SessionSettingsProps {
   /** Dialog title, e.g. "Claude Code settings". */
   title: string
@@ -111,6 +114,8 @@ export function SessionSettings({
                   placeholder="Default"
                   readOnly={locked}
                   onChange={(value) => onOptionChange(option.id, value)}
+                  // Long lists (e.g. many agents) get a search field.
+                  searchable={option.choices.length > SEARCH_FROM}
                   className="w-44 max-w-none shrink-0 justify-between"
                 />
               </div>
