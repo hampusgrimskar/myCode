@@ -19,6 +19,7 @@ import { ResizeHandle } from "@/components/resize-handle"
 import { RightBar, type RightPanel } from "@/components/right-bar"
 import { SessionSidebar } from "@/components/session-sidebar"
 import { SubagentPanel } from "@/components/subagent-panel"
+import { ToolGroup } from "@/components/tool-group"
 import { TerminalPanel } from "@/components/terminal-panel"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
 import { Button } from "@/components/ui/button"
@@ -34,6 +35,7 @@ import {
 } from "@/lib/agent"
 import { useNotifications, useNotificationSetting } from "@/lib/notifications"
 import { commitMessagePrompt, extractCommitMessage } from "@/lib/commit-message"
+import { groupToolCalls, type GroupEntry } from "@/lib/tool-groups"
 import { cn } from "@/lib/utils"
 import { panelForKey } from "@/lib/panel-shortcuts"
 
@@ -103,6 +105,7 @@ export function App() {
     subagentChoice?.conversation === agent.conversation ? agent.subagents[subagentChoice.id] : undefined
   const shownSubagent = chosenSubagent ?? subagentList.at(-1)
   const hasPrompts = entries.some((entry) => entry.role === "user" && !entry.choice)
+  const shownItems = useMemo(() => groupToolCalls(entries), [entries])
   // The git panel needs a repository, the subagent panel a subagent, the outline prompts.
   const activePanel =
     (requestedPanel === "git" && !agent.changes) ||
@@ -278,14 +281,22 @@ export function App() {
     if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
   }, [entries, agent.subagents, running])
   // Also when the content changes size without new entries (a message laid out when it comes into
-  // view, an image or a highlighted code block loading), or the conversation area itself does
-  // (the row above the prompt box appears, the prompt box grows): stay at the end while there.
+  // view, an image or a highlighted code block loading, a tool group opened or folded), or the
+  // conversation area itself does (the row above the prompt box appears, the prompt box grows):
+  // stay at the end while there. Away from it, a change in size only hides "Go to bottom" (the end
+  // came near, e.g. a group below was folded), never shows it: opening a group is not scrolling away.
   useEffect(() => {
     const el = conversationRef.current
     const content = contentRef.current
     if (!el || !content) return
     const observer = new ResizeObserver(() => {
-      if (atBottomRef.current) el.scrollTop = el.scrollHeight
+      if (atBottomRef.current) {
+        el.scrollTop = el.scrollHeight
+        return
+      }
+      const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+      if (distance < 40) atBottomRef.current = true
+      if (distance <= GO_TO_BOTTOM_DISTANCE) setAwayFromBottom(false)
     })
     observer.observe(content)
     observer.observe(el)
@@ -456,7 +467,10 @@ export function App() {
               const scrolledUp = el.scrollTop < lastScrollTopRef.current
               lastScrollTopRef.current = el.scrollTop
               atBottomRef.current = distance < 40 || (atBottomRef.current && !scrolledUp)
-              setAwayFromBottom(!atBottomRef.current && distance > GO_TO_BOTTOM_DISTANCE)
+              // Shows when the user scrolls up, away from the end; not when the end moved away
+              // under them (a tool group opened below) and they scroll on down.
+              if (distance <= GO_TO_BOTTOM_DISTANCE) setAwayFromBottom(false)
+              else if (scrolledUp && !atBottomRef.current) setAwayFromBottom(true)
             }}
             aria-label="Conversation"
             // The right panel takes the messages' place (see `overlay`); they keep their layout
@@ -484,19 +498,33 @@ export function App() {
               </div>
             )}
             <div ref={contentRef} className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 [&>*]:[content-visibility:auto] [&>*]:[contain-intrinsic-size:auto_80px]">
-              {entries.map((entry, index) => (
-                <ChatEntry
-                  key={index}
-                  anchor
-                  entry={entry}
-                  active={running && index === entries.length - 1}
-                  onAnswerPermission={agent.answerPermission}
-                  links={links}
-                  onChoose={index === choosable ? choose : undefined}
-                  onQuickReply={index === choosable ? quickReply : undefined}
-                  chosen={entry.role === "agent" ? chosenAfter(entries, index) : undefined}
-                />
-              ))}
+              {/* Tool calls in a row show as one collapsed row (lib/tool-groups.ts). */}
+              {shownItems.map((item) => {
+                if (item.type === "tools") {
+                  return (
+                    <ToolGroup
+                      key={`tools-${item.indices[0]}`}
+                      entries={item.indices.map((i) => entries[i] as GroupEntry)}
+                      onAnswerPermission={agent.answerPermission}
+                    />
+                  )
+                }
+                const { index } = item
+                const entry = entries[index]
+                return (
+                  <ChatEntry
+                    key={index}
+                    anchor
+                    entry={entry}
+                    active={running && index === entries.length - 1}
+                    onAnswerPermission={agent.answerPermission}
+                    links={links}
+                    onChoose={index === choosable ? choose : undefined}
+                    onQuickReply={index === choosable ? quickReply : undefined}
+                    chosen={entry.role === "agent" ? chosenAfter(entries, index) : undefined}
+                  />
+                )
+              })}
               {/* No "Thinking…" while the agent waits for an answer, thinks visibly or is already writing. */}
               {running && !waitingForAnswer && !toolRunning && last?.role !== "agent" && last?.role !== "thought" && (
                 <ThinkingIndicator label={agent.stopping ? "Stopping…" : "Thinking…"} />

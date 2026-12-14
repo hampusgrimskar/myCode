@@ -44,12 +44,13 @@ _Nothing in progress._
 Ordered by priority. Pick from the top unless the user says otherwise.
 
 1. **Two servers share `~/.my-code/sessions.json`** (found 2026-12-13): each keeps its own copy in memory and rewrites the whole file, so a session started in the dev server disappeared from the sidebar when the installed app saved. Fix: re-read and merge before writing (or write per-session entries).
-2. **Choices, follow-ups** (not decided): Claude Code's own AskUserQuestion through ACP form elicitation in the same card; a text fallback for Kiro's plan-agent format (`[1]: … a. b. c.`).
-3. **Maybe** (offered, not decided): a muted per-reply line ("+18k tokens · $0.04") under each
+2. **`npm run typecheck -w web` checks nothing** (found 2026-12-14): `web/tsconfig.json` has `files: []` with references, so `tsc --noEmit` there does not check the app; use `tsc -b` or `-p tsconfig.app.json`.
+3. **Choices, follow-ups** (not decided): Claude Code's own AskUserQuestion through ACP form elicitation in the same card; a text fallback for Kiro's plan-agent format (`[1]: … a. b. c.`).
+4. **Maybe** (offered, not decided): a muted per-reply line ("+18k tokens · $0.04") under each
    finished reply; Kiro's `/recap` and `/context` (methods exist, see Decisions); Kiro plan credits
    through a short-lived V2 process (`/usage`), left out for now.
 
-4. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
+5. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
    History tab, new branch. Next, in this order (user asked for stash, rebase, a history graph and
    remote branches on top of the original list): (c) ~~pull / push~~ (done; the ↓ count needs fetch, step d) with ahead/behind counts
    (pull = `--ff-only`, push sets the upstream the first time, never force), (d) ~~remote branches~~ (done): fetch, remote branches in the branch list (switching creates the local tracking
@@ -63,17 +64,17 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    when the user discarded files it changed (like panel commits); deselect a commit in History
    (Esc / click it again) to get the full list back. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-5. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
+6. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
    that outlive the turn; check Kiro on the Mac (does it send ACP subagents, or need its own
    handling); report upstream that claude-agent-acp passes the background-launch acknowledgment on
    as the subagent's message. Maybe: running subagents under their session in the sidebar.
    Separate idea (user asked, not decided): delegate work to a new session, in its own worktree.
-6. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+7. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-7. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+8. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-8. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+9. **Content-Security-Policy** for the web UI (removes the Electron security warning).
 10. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
 11. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
     500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
@@ -97,10 +98,11 @@ Ordered by priority. Pick from the top unless the user says otherwise.
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
 19. Later: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
-20. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
+19. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
 
 ## Done
 
+- 2026-12-14: Grouped tool calls (user): two or more tool calls in a row show as one collapsed row ("Read 2 files, ran 3 commands"; `lib/tool-groups.ts`, `components/tool-group.tsx`), in the chat and the subagent panel, opening to the usual entries. Thoughts between two calls of a run are inside (one before the first or after the last stays outside); a call waiting for a permission answer stays outside; a group with a failed call opens by itself; while a call runs the row names it. Tool-call status is only the tick / X icon (the word for screen readers and as tooltip). "Go to bottom" no longer appears when a group is opened, or sticks when one is folded (it shows only on scrolling up; a size change can only hide it). Tried and dropped: the newest step in full below the group while running (too much flashing). Checked in the built app with a demo agent (collapsed, opened, failed, live, thoughts, dark, scroll cases); lint and `tsc -p tsconfig.app.json` clean. Not checked: a permission request inside a run; real agents. PR #PRNUM.
 - 2026-12-14: Command descriptions (user): `choicesNote` has an item 5 asking the agent to always fill in the `description` input of its shell tool (a few words on why, "Check git status"), which the chat shows instead of the command. The user saw it work; the note is the same for all connectors, but the input name is only known for Claude Code's Bash and (per a code comment, not checked live) Kiro's execute_bash.
 - 2026-12-14: Session titles (user): a session is "New session" (stored with `title: null`) until a reply names it in a ```title block or the user renames it; the agent's own session titles (Kiro's random ones, with the hidden note) and the first-prompt title are no longer used, which also settles the "Kiro titles show the hidden note" item. `choicesNote(currentTitle)` tells the agent the current title ("if it no longer fits, you may update it") when there is one; the title item reads "in your first reply, when the topic changes, or the conversation drifts". Removed `promptTitle`, `UNTITLED`, `blockTitle`. 172 server tests, build and typecheck clean; not tried with a real Kiro session. Risk: an agent that never writes a title block leaves the session as "New session".
 - 2026-12-14: History list fills the tab (user): with no commit chosen the commit list takes the whole height of the History tab; the drag handle and the commit view appear on the first click, at the saved split (`history-tab.tsx`). Typecheck and lint clean; checked in the dev app at 1280 px (full list, then split + diff after a click, no console errors). A commit cannot be deselected yet. PR #80.

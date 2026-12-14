@@ -5,9 +5,11 @@ import { ChatEntry, type SubagentLinks } from "@/components/chat-entry"
 import { Markdown } from "@/components/markdown"
 import { SubagentStatus, SubagentStatusIcon, subagentTitle } from "@/components/subagent-card"
 import { ThinkingIndicator } from "@/components/thinking-indicator"
+import { ToolGroup } from "@/components/tool-group"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { isSubagentActive, subagentWaiting, type Subagent } from "@/lib/agent"
+import { groupToolCalls, type GroupEntry } from "@/lib/tool-groups"
 
 interface SubagentPanelProps {
   subagent: Subagent
@@ -159,15 +161,23 @@ export function SubagentPanel({ subagent, links, onAnswerPermission, onStop, onC
       >
         <div className="flex flex-col gap-3 p-3">
           {subagent.task && <Message label="Task" text={subagent.task} />}
-          {entries.map((entry, index) => (
-            <ChatEntry
-              key={index}
-              entry={entry}
-              active={active && index === entries.length - 1}
-              onAnswerPermission={onAnswerPermission}
-              links={links}
-            />
-          ))}
+          {groupToolCalls(entries).map((item) =>
+            item.type === "tools" ? (
+              <ToolGroup
+                key={`tools-${item.indices[0]}`}
+                entries={item.indices.map((i) => entries[i] as GroupEntry)}
+                onAnswerPermission={onAnswerPermission}
+              />
+            ) : (
+              <ChatEntry
+                key={item.index}
+                entry={entries[item.index]}
+                active={active && item.index === entries.length - 1}
+                onAnswerPermission={onAnswerPermission}
+                links={links}
+              />
+            )
+          )}
           {active && !quiet && !subagentWaiting(subagent) && <ThinkingIndicator label="Working…" />}
           {subagent.result && <Message label="Result" text={subagent.result} />}
           {subagent.error && (
