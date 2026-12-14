@@ -2,7 +2,7 @@ import { useState } from "react"
 import { CheckIcon, MessageCircleQuestionIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { answerText, picksFromAnswer, type ChoiceQuestion } from "@/lib/choices"
+import { answerText, picksFromAnswer, type ChoiceQuestion } from "@/lib/reply-blocks"
 import { cn } from "@/lib/utils"
 
 interface ChoicesCardProps {
@@ -14,7 +14,7 @@ interface ChoicesCardProps {
 }
 
 /**
- * The questions of an agent's ```choices blocks (lib/choices.ts), one button per option. One
+ * The questions of an agent's ```choices blocks (lib/reply-blocks.ts), one button per option. One
  * question with one pick is answered with a click; several questions, or several picks, with Send.
  * The answer is a normal message, so the user can also type another one instead.
  */

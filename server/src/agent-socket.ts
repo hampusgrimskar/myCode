@@ -11,6 +11,7 @@ import { autoApproveOption, NO_AUTO_APPROVE, parseAutoApprove } from "./auto-app
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
 import { layoutGraph } from "./graph.js"
+import { titleFromReply } from "./reply-title.js"
 import {
   GitError,
   gitBranch,
@@ -86,8 +87,11 @@ import type { SessionStore } from "./session-store.js"
  *   (a "prompt" sent while the session replies is queued; it goes out when the reply ends)
  *   { type: "remove_queued", id }              take a queued message back out (handled at once)
  *   { type: "set_choices", enabled }           whether prompts of this connection tell the agent
- *                                              that the app shows ```choices blocks as buttons
- *                                              (choicesNote; off until the UI turns it on)
+ *                                              about the blocks the app turns into buttons, fields
+ *                                              and a title: ```choices, ```input, ```replies,
+ *                                              ```title (choicesNote; off until the UI turns it on).
+ *                                              A reply's ```title block names the session when its
+ *                                              turn ends (unless the user renamed it): "sessions"
  *   { type: "set_auto_approve", kinds, mcp }   permission requests MyCode answers itself with the
  *                                              agent's "allow once": kinds = tool kinds ("read",
  *                                              "edit", "execute", "fetch", "other"), mcp = MCP
@@ -306,16 +310,21 @@ export function commitNote(commits: MadeCommit[]) {
 }
 
 /**
- * Put before every prompt while the UI shows ```choices blocks as buttons (web/src/lib/choices.ts):
- * how to ask the user to choose. Sent each time, not once, so it stays in view in long sessions
- * and after the agent compacts its history. Hidden in replayed history like folderNote.
+ * Put before every prompt while the UI shows the agent's blocks (web/src/lib/reply-blocks.ts):
+ * ```choices (pick between options), ```input (a value), ```replies (quick answers) and ```title
+ * (the conversation's name, stored by `titleFromReply`). Sent each time, not once, so it stays in
+ * view in long sessions and after the agent compacts its history. Hidden in replayed history like
+ * folderNote.
  */
 export function choicesNote() {
   return (
-    "<my-code-context>The user reads this conversation in MyCode, an app that shows a fenced " +
-    "`choices` block as a question with one button per option. When you ask the user to choose " +
-    "between alternatives (approaches, designs, what to do next), explain them as usual, then end " +
-    "your reply with one block per question (at most three) and wait for the answer:\n" +
+    "<my-code-context>The user reads this conversation in MyCode, an app that turns fenced blocks " +
+    "at the end of your reply into buttons, a field and the conversation's title. Use a block only " +
+    "when it helps, never mention them, and put each at the end of the reply with its fences on " +
+    "their own lines.\n" +
+    "1. `choices`: when you ask the user to choose between alternatives (approaches, designs, what " +
+    "to do next), explain them as usual, then end your reply with one block per question (at most " +
+    "three) and wait for the answer:\n" +
     "```choices\n" +
     '{"question": "Where should recently viewed files be stored?", "options": [' +
     '{"label": "localStorage", "description": "Simple; lost when browser data is cleared"}, ' +
@@ -324,7 +333,24 @@ export function choicesNote() {
     "```\n" +
     "2-5 options; label: a few words; description: one line; recommended: index of the option you " +
     'suggest (optional); "multiple": true if several may be picked. The user may also type ' +
-    "another answer. Do not use the block for anything else, and do not mention it." +
+    "another answer.\n" +
+    "2. `input`: when you need a value from the user (a name, a path, a number, a sentence), at " +
+    "most one, and not together with `choices`; wait for the answer:\n" +
+    "```input\n" +
+    '{"question": "What should the branch be called?", "default": "feat/recent-files"}\n' +
+    "```\n" +
+    'Only "question" is required; "placeholder" is a hint, "multiline": true for longer text. ' +
+    "Never ask for passwords or secrets this way.\n" +
+    "3. `replies`: up to four short answers the user is likely to give to your reply, shown as " +
+    "buttons that send that text; not with `choices` or `input`:\n" +
+    "```replies\n" +
+    '["Yes, go ahead", "Show me the diff first"]\n' +
+    "```\n" +
+    "4. `title`: a title of at most six words for this conversation, in your first reply and when " +
+    "the topic has clearly changed, not otherwise:\n" +
+    "```title\n" +
+    "Fix recent files storage\n" +
+    "```" +
     "</my-code-context>\n\n"
   )
 }
@@ -772,10 +798,16 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     return session
   }
 
-  async function storeTitle(connectorId: string, sessionId: string, title: string) {
+  /**
+   * `fromBlock`: the agent named the conversation in a ```title block. That title stays until the
+   * user renames the session or the agent names it again: the agent's own session titles (often
+   * sent after the first reply) do not replace it.
+   */
+  async function storeTitle(connectorId: string, sessionId: string, title: string, fromBlock = false) {
     const stored = await sessionStore.get(connectorId, sessionId)
     if (!stored || stored.renamed || stored.title === title) return
-    await sessionStore.update(connectorId, sessionId, { title })
+    if (!fromBlock && stored.blockTitle) return
+    await sessionStore.update(connectorId, sessionId, fromBlock ? { title, blockTitle: true } : { title })
     await sendSessions()
   }
 
@@ -813,6 +845,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           stopReason = "end_turn"
         } else {
           const note = slot.folderNote
+          const logStart = slot.log.length
           // Commits of the user, told to this session only (a new one never saw those changes).
           const commits = pendingCommits?.session === active ? pendingCommits.commits : []
           pendingCommits = null
@@ -824,6 +857,14 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             next.images
           )
           if (slot.folderNote === note) slot.folderNote = null
+          // The agent may name the conversation in a ```title block of its reply.
+          const reply = slot.log
+            .slice(logStart)
+            .filter((m) => m.type === "agent_text" && !m.subagent)
+            .map((m) => String(m.text))
+            .join("")
+          const title = titleFromReply(reply)
+          if (title) await storeTitle(active.connector.id, active.id, title, true)
         }
         emit(slot, { type: "turn_end", stopReason })
         if (stopReason === "cancelled") returnQueue(slot)

@@ -28,7 +28,7 @@ interface SessionSettingsProps {
   onCompact?: () => void
   /** The plan's limits, below the context window. */
   quota: QuotaPool[]
-  /** Choices as buttons: an app setting for all conversations, at the bottom. */
+  /** Interactive replies (buttons, fields, the title): an app setting for all conversations, at the bottom. */
   choices: boolean
   onChoicesChange: (enabled: boolean) => void
 }
@@ -119,14 +119,15 @@ export function SessionSettings({
           <hr className="border-border" />
           <div className="flex items-center justify-between gap-4">
             <div className="min-w-0">
-              <div className="font-medium">Choices as buttons</div>
+              <div className="font-medium">Interactive replies</div>
               <div className="text-muted-foreground text-xs">
                 MyCode tells the agent, with every message, how to ask you to choose between
-                options so they show as buttons. For all conversations.
+                options or type a value, offer quick replies and name the conversation, so they
+                show as buttons and fields. For all conversations.
               </div>
             </div>
             <ChoiceSelect
-              label="Choices as buttons"
+              label="Interactive replies"
               choices={[
                 { id: "on", name: "On" },
                 { id: "off", name: "Off" },

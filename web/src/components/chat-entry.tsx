@@ -5,9 +5,11 @@ import { SubagentCard } from "@/components/subagent-card"
 import { ThoughtEntry } from "@/components/thought-entry"
 import { ToolCallEntry } from "@/components/tool-call-entry"
 import type { ChatEntry as Entry, Subagent } from "@/lib/agent"
-import { parseChoices } from "@/lib/choices"
+import { parseReply } from "@/lib/reply-blocks"
 import { cn } from "@/lib/utils"
 import { ChoicesCard } from "@/components/choices-card"
+import { InputCard } from "@/components/input-card"
+import { QuickReplies } from "@/components/quick-replies"
 import { ImageThumb } from "@/components/image-thumb"
 
 /** What the subagent cards of a conversation need. */
@@ -26,9 +28,11 @@ interface ChatEntryProps {
   links: SubagentLinks
   /** Mark a user prompt for the conversation's navigation (conversation-nav.tsx). */
   anchor?: boolean
-  /** Answers the reply's choices blocks (lib/choices.ts) with a message; only the latest reply. */
-  onChoose?: (text: string) => void
-  /** The answer already picked for the reply's choices (the next message, if it is one). */
+  /** Answers the reply's choices and input blocks (lib/reply-blocks.ts) with a message; only the latest reply. */
+  onChoose?: (text: string, kind?: "choice" | "input") => void
+  /** Sends a quick reply of the reply's replies block as a message; only the latest reply. */
+  onQuickReply?: (text: string) => void
+  /** The answer already given to the reply's choices or input (the next message, if it is one). */
   chosen?: string
 }
 
@@ -41,6 +45,7 @@ export const ChatEntry = memo(ChatEntryView, (a, b) =>
   a.active === b.active &&
   a.anchor === b.anchor &&
   a.onChoose === b.onChoose &&
+  a.onQuickReply === b.onQuickReply &&
   a.chosen === b.chosen &&
   a.onAnswerPermission === b.onAnswerPermission &&
   // `links` is a new object on every render of the page; compare what is in it.
@@ -49,7 +54,16 @@ export const ChatEntry = memo(ChatEntryView, (a, b) =>
   a.links.onOpen === b.links.onOpen
 )
 
-function ChatEntryView({ entry, active, onAnswerPermission, links, anchor, onChoose, chosen }: ChatEntryProps) {
+function ChatEntryView({
+  entry,
+  active,
+  onAnswerPermission,
+  links,
+  anchor,
+  onChoose,
+  onQuickReply,
+  chosen,
+}: ChatEntryProps) {
   switch (entry.role) {
     case "user":
       // An answer picked in a choices card shows on the card (AgentReply), not as a message.
@@ -72,7 +86,7 @@ function ChatEntryView({ entry, active, onAnswerPermission, links, anchor, onCho
         </div>
       )
     case "agent":
-      return <AgentReply text={entry.text} onChoose={onChoose} chosen={chosen} />
+      return <AgentReply text={entry.text} onChoose={onChoose} onQuickReply={onQuickReply} chosen={chosen} />
     case "thought":
       return (
         <ThoughtEntry text={entry.text} started={entry.started} updated={entry.updated} active={active} />
@@ -117,33 +131,45 @@ function ChatEntryView({ entry, active, onAnswerPermission, links, anchor, onCho
   }
 }
 
-/** An agent's reply; its choices blocks (lib/choices.ts) become a card with buttons below it. */
+/**
+ * An agent's reply; its blocks (lib/reply-blocks.ts) become a card with buttons or a field below
+ * it, quick replies under that. A ```title block is only hidden: the server stores it.
+ */
 function AgentReply({
   text,
   onChoose,
+  onQuickReply,
   chosen,
 }: {
   text: string
-  onChoose?: (text: string) => void
+  onChoose?: (text: string, kind?: "choice" | "input") => void
+  onQuickReply?: (text: string) => void
   chosen?: string
 }) {
-  const reply = useMemo(() => parseChoices(text), [text])
-  if (reply.questions.length === 0 && !reply.pending) return <Markdown text={text} images />
+  const reply = useMemo(() => parseReply(text), [text])
+  const { questions, input, replies, pending } = reply
+  if (text === reply.text) return <Markdown text={text} images />
+  // Answerable once the reply is complete.
+  const answer = pending ? undefined : onChoose
+  const answerInput = answer && ((value: string) => answer(value, "input"))
   return (
     <div className="flex flex-col gap-3">
       {reply.text && <Markdown text={reply.text} images />}
-      {reply.questions.length > 0 && (
+      {questions.length > 0 && (
         // A new key when the questions change (a later block arrived), so no picks carry over.
         <ChoicesCard
-          key={reply.questions.map((q) => q.question).join("\n")}
-          questions={reply.questions}
-          onAnswer={reply.pending ? undefined : onChoose}
+          key={questions.map((q) => q.question).join("\n")}
+          questions={questions}
+          onAnswer={answer && ((text) => answer(text))}
           answer={chosen}
         />
       )}
-      {reply.pending && (
-        <div className="text-xs text-muted-foreground">Writing the options…</div>
+      {input && <InputCard key={input.question} request={input} onAnswer={answerInput} answer={chosen} />}
+      {replies.length > 0 && !pending && onQuickReply && chosen === undefined && (
+        <QuickReplies replies={replies} onReply={onQuickReply} />
       )}
+      {pending === "choices" && <div className="text-xs text-muted-foreground">Writing the options…</div>}
+      {pending === "input" && <div className="text-xs text-muted-foreground">Writing the question…</div>}
     </div>
   )
 }

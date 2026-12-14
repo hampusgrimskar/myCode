@@ -237,7 +237,7 @@ export function App() {
     return () => observer.disconnect()
   }, [])
 
-  // The reply whose choices (lib/choices.ts) can still be answered: the latest one, once it is done
+  // The reply whose choices (lib/reply-blocks.ts) can still be answered: the latest one, once it is done
   // and nothing was sent after it.
   const lastReply = entries.findLastIndex((entry) => entry.role === "agent")
   const choosable =
@@ -245,7 +245,12 @@ export function App() {
       ? lastReply
       : -1
   const send = agent.send
-  const choose = useCallback((text: string) => void send(text, [], { choice: true }), [send])
+  const choose = useCallback(
+    (text: string, kind: "choice" | "input" = "choice") =>
+      void send(text, [], kind === "input" ? { input: true } : { choice: true }),
+    [send]
+  )
+  const quickReply = useCallback((text: string) => void send(text), [send])
   // What a request card needs to approve an MCP server for the agent it asks for.
   const { autoApprove, setAutoApprove } = agent
   const autoApproveConnectorId = agent.connector?.id ?? null
@@ -422,6 +427,7 @@ export function App() {
                   onAnswerPermission={agent.answerPermission}
                   links={links}
                   onChoose={index === choosable ? choose : undefined}
+                  onQuickReply={index === choosable ? quickReply : undefined}
                   chosen={entry.role === "agent" ? chosenAfter(entries, index) : undefined}
                 />
               ))}

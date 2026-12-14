@@ -1436,6 +1436,7 @@ describe("agent socket", () => {
       const reply = textOf(c.messages)
       assert.ok(reply.startsWith("echo: <my-code-context>The user reads this conversation in MyCode"), reply)
       assert.ok(reply.includes("```choices\n{"), reply)
+      for (const block of ["input", "replies", "title"]) assert.ok(reply.includes("```" + block + "\n"), block)
       assert.ok(new RegExp(`</my-code-context>\\s*${text} \\(`).test(reply), reply)
     }
     send(c, { type: "set_choices", enabled: false })
@@ -1444,6 +1445,56 @@ describe("agent socket", () => {
     await c.until((m) => m.type === "turn_end")
     assert.match(textOf(c.messages), /^echo: three \(/)
     c.socket.close()
+  })
+
+  describe("title blocks", () => {
+    const withTitle = (title) => `reply: Done.\n\n\`\`\`title\n${title}\n\`\`\``
+    const titleOf = (c, sessionId) => (m) =>
+      m.type === "sessions" && m.sessions.find((s) => s.id === sessionId)?.title
+
+    test("a ```title block of a reply names the session", async () => {
+      const c = await open(server)
+      c.prompt(withTitle('"Fix the cache"'), "v3")
+      await c.until((m) => m.type === "turn_end")
+      const { sessionId } = c.lastSession
+      await c.until((m) => titleOf(c, sessionId)(m) === "Fix the cache")
+      // The block is part of the reply the UI gets (it hides it).
+      assert.match(textOf(c.messages), /```title\n"Fix the cache"\n```/)
+      c.socket.close()
+    })
+
+    test("a title the user gave is not replaced", async () => {
+      const c = await open(server)
+      c.prompt("first", "v3")
+      await c.until((m) => m.type === "turn_end")
+      const { sessionId } = c.lastSession
+      c.socket.send(JSON.stringify({ type: "rename_session", connectorId: "v3", sessionId, title: "My name" }))
+      await c.until((m) => titleOf(c, sessionId)(m) === "My name")
+      c.messages.length = 0
+      c.prompt(withTitle("From the agent"), "v3")
+      await c.until((m) => m.type === "turn_end")
+      const list = await c.until((m) => m.type === "sessions")
+      assert.equal(list.sessions.find((s) => s.id === sessionId).title, "My name")
+      c.socket.close()
+    })
+
+    test("the agent's own title does not replace one it gave in a block, a later block does", async () => {
+      const c = await open(server)
+      c.prompt(withTitle("Block title"), "v3")
+      await c.until((m) => m.type === "turn_end")
+      const { sessionId } = c.lastSession
+      await c.until((m) => titleOf(c, sessionId)(m) === "Block title")
+      // The fake agent now sends its own title (the prompt) with this reply.
+      c.messages.length = 0
+      c.prompt("agent titled", "v3")
+      await c.until((m) => m.type === "turn_end")
+      await new Promise((r) => setTimeout(r, 100))
+      const lists = c.messages.filter((m) => m.type === "sessions")
+      assert.ok(lists.every((m) => m.sessions.find((s) => s.id === sessionId).title === "Block title"))
+      c.prompt(withTitle("Second topic"), "v3")
+      await c.until((m) => titleOf(c, sessionId)(m) === "Second topic")
+      c.socket.close()
+    })
   })
 
   test("a commit from the panel is told to the agent of that session with its next message only", async () => {

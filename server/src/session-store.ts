@@ -24,6 +24,8 @@ export interface StoredSession {
   updatedAt: string
   /** The user named it: the agent's titles no longer replace it. */
   renamed?: boolean
+  /** The agent named it in a ```title block of a reply: its own session titles no longer replace it. */
+  blockTitle?: boolean
   /** How full its context window was last (agents report it only during a reply). */
   usage?: Usage
 }
@@ -87,7 +89,7 @@ export class SessionStore {
   async update(
     connectorId: string,
     sessionId: string,
-    changes: Partial<Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "usage">>
+    changes: Partial<Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "blockTitle" | "usage">>
   ) {
     const sessions = await this.load()
     const stored = sessions.get(key(connectorId, sessionId))
