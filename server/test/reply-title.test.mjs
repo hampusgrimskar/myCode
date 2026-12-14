@@ -37,7 +37,13 @@ describe("choicesNote", () => {
   test("asks for a description of shell commands, after the blocks", () => {
     const note = choicesNote()
     assert.match(note, /```\n5\. Not a block: always fill in the `description` input of your shell tool/)
-    assert.ok(note.endsWith("itself.</my-code-context>\n\n"))
+  })
+
+  test("ends with the writing rules, one per line", () => {
+    const note = choicesNote()
+    assert.match(note, /itself\.\n6\. Write every reply following these rules:\n- No trailing "-ing" phrases/)
+    assert.match(note, /\n- No em dashes, en dashes/)
+    assert.ok(note.endsWith("Spell out arrows and abbreviations.</my-code-context>\n\n"))
   })
 
   test("names the current title and says it may be updated", () => {
