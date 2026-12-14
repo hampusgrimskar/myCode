@@ -186,35 +186,36 @@ export function SessionSidebar({
   return (
     <nav
       aria-label="Sessions"
-      className="flex h-full w-60 shrink-0 flex-col gap-3 pr-1"
+      className="flex h-full w-full shrink-0 flex-col gap-3 pr-1"
     >
+      {/* Search on the left, New session as a square-pen icon on the right; without saved
+          sessions only the icon shows. It stays put: only the list below scrolls (pr-6 keeps
+          it as wide as the rows, the scrollbar sits at the pane's edge). */}
+      <div className="flex shrink-0 items-center gap-1 pb-1 pr-6">
+        {sessions.length > 0 && (
+          <Input
+            type="search"
+            aria-label="Search sessions"
+            placeholder="Search sessions"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            className="h-7 min-w-0 flex-1 text-xs focus-visible:ring-0 md:text-xs"
+          />
+        )}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="ml-auto shrink-0 hover:bg-sidebar-accent"
+          aria-label="New session"
+          title="New session"
+          disabled={disabled}
+          onClick={onNew}
+        >
+          <SquarePenIcon />
+        </Button>
+      </div>
       {/* The list scrolls; the theme switch below it stays at the bottom. */}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-        {/* Search on the left, New session as a square-pen icon on the right; without saved
-            sessions only the icon shows. */}
-        <div className="flex shrink-0 items-center gap-1">
-          {sessions.length > 0 && (
-            <Input
-              type="search"
-              aria-label="Search sessions"
-              placeholder="Search sessions"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              className="h-7 min-w-0 flex-1 text-xs focus-visible:ring-0 md:text-xs"
-            />
-          )}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="ml-auto shrink-0 hover:bg-sidebar-accent"
-            aria-label="New session"
-            title="New session"
-            disabled={disabled}
-            onClick={onNew}
-          >
-            <SquarePenIcon />
-          </Button>
-        </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-6">
         {matching.length === 0 && (
           <p className="px-2 text-xs text-muted-foreground">
             {sessions.length === 0 ? "No saved sessions." : "No session matches."}
