@@ -979,9 +979,12 @@ describe("agent socket", () => {
     ])
     await c.until((m) => m.type === "turn_end")
     list = await c.until(
-      (m) => m.type === "sessions" && here(m)[0]?.title === "first question\nmore lines"
+      (m) => m.type === "sessions" && here(m)[0]?.title === "first question\nmore lines" && here(m)[0].preview
     )
     assert.match(here(list)[0].updatedAt, /^\d{4}-\d\d-\d\dT/)
+    // The opening of the last reply; no branch outside a repository.
+    assert.match(here(list)[0].preview, /^echo: first question/)
+    assert.equal(here(list)[0].branch, null)
 
     setOption(c, "effort", "high")
     await c.until((m) => m.type === "session" && cur(m, "effort") === "high")
@@ -1067,7 +1070,10 @@ describe("agent socket", () => {
     assert.equal((await c.until((m) => m.type === "cwd")).path, two)
     // Same session (same effort), its history not sent again, no new conversation.
     await c.until((m) => m.type === "session" && m.sessionId === sessionId && cur(m, "effort") === "high")
-    const list = await c.until((m) => m.type === "sessions")
+    // The list sent when the turn ended may still come first (the turn's branch is read then).
+    const list = await c.until(
+      (m) => m.type === "sessions" && m.sessions.find((s) => s.id === sessionId)?.cwd === two
+    )
     assert.equal(list.sessions.find((s) => s.id === sessionId)?.cwd, two)
     assert.deepEqual(
       c.messages.filter((m) => ["conversation", "user_text", "agent_text"].includes(m.type)),

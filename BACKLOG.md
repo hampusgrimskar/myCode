@@ -89,8 +89,8 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 16. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-17. **Long session list**: collapsible folder groups, and hide (or mark) sessions whose folder
-    no longer exists (opening them is an error).
+17. **Long session list**: hide (or mark) sessions whose folder no longer exists (opening them
+    is an error). Folding folders and a Recent group are done.
 18. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
@@ -100,6 +100,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Done
 
+- 2026-12-14: Richer session list (user): each row is 2–3 lines: title; last activity ("36 min ago", or "Working…" / "Waiting for your answer" while live) · a feature branch (hidden for `main` / `master`) · the context % from 70% (amber); the opening of the last reply on up to two lines. The agent's name is the icon (and tooltip). The server saves `preview` (`server/src/reply-preview.ts`, same rule as the Outline tab) and `branch` per session when a turn ends and sends them with `contextPercent` in "sessions"; old sessions get them after their next turn. A grey "⋯" at the end of the title line (on hover / focus) opens Rename (any session) and Delete (`components/ui/dropdown-menu.tsx`, shadcn). Folder headings fold (remembered, `my-code.folded-folders`; a search shows all), and a "Recent" group on top lists the 5 newest of all folders with their folder name (only with more than one folder, not while searching). 165 server tests; typecheck, lint, build clean; checked in the built app with sample sessions (light, dark, hover, menu, rename, folding; no console errors) and by the user. Not checked: the live states in the list. PR #77.
 - 2026-12-14: "New session" is a square-pen icon button (ghost, tooltip "New session") right of the search field in the sidebar instead of a full-width button (user: looked ugly); with no saved sessions only the icon shows. Checked in the built app (light, dark, empty list, click; no console errors); tried by the user. PR #76.
 - 2026-12-14: The end of the chat is no longer cut off (a new tool card or quick replies half below the prompt box): the scroll event of our own scroll to the end arrives a frame late and, if a card came in meanwhile, turned following off (now only a scroll up leaves the end); and the conversation area getting shorter (the row above the prompt box appearing, a taller prompt box) is followed too (the ResizeObserver also watches the scroll area). Both reproduced and checked fixed in Chromium with a page using the same logic (scrolling up still stops following, scrolling back down resumes); typecheck, lint, build clean; the built app loads with no console errors. Not checked with a real agent reply. PR #75.
 - 2026-12-14: Sent messages no longer show the "To <agent> · <settings>" line above them (user: too busy); the `target` field of user entries is gone. Typecheck, lint and web build clean; not checked live (a dev server not started by the agent held :5173). PR #74.
@@ -329,3 +330,4 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **Conversation overview in an Outline tab, not a rail beside the chat** (user, 2026-12-13): the rail made the chat look busy; the panel has room for the prompt text and the reply's first sentence. Alt+↑/↓ and the pinned prompt stay.
 - **Command cards show the agent's description, the command when opened** (user, 2026-12-13): an obscure command line says little at a glance; "description with the command dim below" was the other option, "description, then command on one line" was rejected.
 - **Keep the name MyCode** (user, 2026-12-13): fine for a personal tool. Revisit before sharing it publicly (the name is generic and hard to search). Renaming touches the repo and package names, the Electron app name, `~/.my-code`, the `my-code.*` localStorage keys and the `<my-code-context>` tag.
+- **Work directly on `master` in the main folder, no extra worktrees** (user, 2026-12-14), also while another session works there: keep changes uncommitted until the user asks to commit.

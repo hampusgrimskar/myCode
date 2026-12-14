@@ -28,6 +28,10 @@ export interface StoredSession {
   blockTitle?: boolean
   /** How full its context window was last (agents report it only during a reply). */
   usage?: Usage
+  /** The opening of its last reply (reply-preview.ts), if it had prose. */
+  preview?: string
+  /** The git branch of its folder when its last turn ended; null outside a repository. */
+  branch?: string | null
 }
 
 const key = (connectorId: string, sessionId: string) => `${connectorId}\u0000${sessionId}`
@@ -89,7 +93,9 @@ export class SessionStore {
   async update(
     connectorId: string,
     sessionId: string,
-    changes: Partial<Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "blockTitle" | "usage">>
+    changes: Partial<
+      Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "blockTitle" | "usage" | "preview" | "branch">
+    >
   ) {
     const sessions = await this.load()
     const stored = sessions.get(key(connectorId, sessionId))

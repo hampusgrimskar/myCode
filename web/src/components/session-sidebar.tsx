@@ -1,5 +1,14 @@
-import { useState } from "react"
-import { FolderIcon, SquarePenIcon, Trash2Icon } from "lucide-react"
+import { useEffect, useState } from "react"
+import {
+  ChevronRightIcon,
+  ClockIcon,
+  EllipsisIcon,
+  FolderIcon,
+  GitBranchIcon,
+  PencilIcon,
+  SquarePenIcon,
+  Trash2Icon,
+} from "lucide-react"
 
 import { AgentIcon } from "@/components/agent-icon"
 import { AutoApproveButton } from "@/components/auto-approve-dialog"
@@ -14,6 +23,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import type { NotificationSetting } from "@/lib/notifications"
 import { Spinner } from "@/components/ui/spinner"
@@ -36,6 +51,7 @@ interface SessionSidebarProps {
   notifications: NotificationSetting
   autoApprove: AutoApproveRules
   onAutoApproveChange: (rules: AutoApproveRules) => void
+  onRename: (connectorId: string, sessionId: string, title: string) => void
   onDelete: (connectorId: string, sessionId: string) => void
 }
 
@@ -44,9 +60,53 @@ function folderName(path: string) {
   return path.replace(/\/+$/, "").split("/").pop() || path
 }
 
+/** How long ago `iso` was, short: "now", "5 min ago", "2 h ago", "3 d ago", then the date ("12 Nov"). */
+function timeAgo(iso: string, now: number) {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60_000)
+  if (!(minutes >= 1)) return "now"
+  if (minutes < 60) return `${minutes} min ago`
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ago`
+  if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / (24 * 60))} d ago`
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" })
+}
+
+/** The current time, again every minute (for "5 min ago"). */
+function useNow() {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
+  return now
+}
+
+/** Where the folders folded in the list are remembered (their paths, or RECENT_ID). */
+const FOLDED_KEY = "my-code.folded-folders"
+
+/** The Recents group, in the folded list (no folder path starts with a NUL). */
+const RECENT_ID = "\u0000recent"
+/** How many sessions Recents shows. */
+const RECENT_COUNT = 5
+
+function loadFolded(): string[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? "[]")
+    return Array.isArray(stored) ? stored.filter((f): f is string => typeof f === "string") : []
+  } catch {
+    return []
+  }
+}
+
+/** A default branch says little in the list: most sessions of a folder are on it. */
+const DEFAULT_BRANCHES = new Set(["main", "master"])
+
+/** The context % shows from this much on: a hint that the session will soon need compacting. */
+const CONTEXT_SHOWN_FROM = 70
+
 /**
- * The sessions started in MyCode, of all agents and folders, grouped by folder: the current folder first, then
- * the folder with the newest session; newest first within each.
+ * The sessions started in MyCode, of all agents and folders: Recents (the newest of all folders)
+ * first, then grouped by folder: the current folder first, then the folder with the newest
+ * session; newest first within each.
  */
 export function SessionSidebar({
   sessions,
@@ -59,11 +119,32 @@ export function SessionSidebar({
   notifications,
   autoApprove,
   onAutoApproveChange,
+  onRename,
   onDelete,
 }: SessionSidebarProps) {
   const [search, setSearch] = useState("")
+  const now = useNow()
+  /** Folders whose sessions are hidden; a search shows them all. */
+  const [folded, setFolded] = useState<string[]>(loadFolded)
+  const toggleFolder = (folder: string) => {
+    const next = folded.includes(folder) ? folded.filter((f) => f !== folder) : [...folded, folder]
+    setFolded(next)
+    localStorage.setItem(FOLDED_KEY, JSON.stringify(next))
+  }
   /** The session asked to be deleted. */
   const [deleting, setDeleting] = useState<SavedSession | null>(null)
+  /** The session being renamed, and the name typed for it. */
+  const [renaming, setRenaming] = useState<SavedSession | null>(null)
+  const [newName, setNewName] = useState("")
+  /** The row (its `key` below) whose ⋯ menu is open: its button stays shown. */
+  const [menuFor, setMenuFor] = useState<string | null>(null)
+  const saveName = () => {
+    const name = newName.trim()
+    if (renaming && name && name !== (renaming.title || "New session")) {
+      onRename(renaming.connectorId, renaming.id, name)
+    }
+    setRenaming(null)
+  }
   const query = search.trim().toLowerCase()
   const matching = sessions.filter((s) =>
     [s.title ?? "", folderName(s.cwd), connectors.find((c) => c.id === s.connectorId)?.name ?? ""]
@@ -79,6 +160,28 @@ export function SessionSidebar({
   for (const session of sorted) {
     groups.set(session.cwd, [...(groups.get(session.cwd) ?? []), session])
   }
+  /** Recents (the newest of all folders, also listed in their own) when there is more than
+      one folder and no search, then the folders. */
+  const sections = [
+    ...(!query && groups.size > 1
+      ? [
+          {
+            id: RECENT_ID,
+            label: "Recent",
+            hint: "The latest sessions of all folders",
+            recent: true,
+            items: sorted.slice(0, RECENT_COUNT),
+          },
+        ]
+      : []),
+    ...[...groups].map(([folder, items]) => ({
+      id: folder,
+      label: folderName(folder),
+      hint: folder,
+      recent: false,
+      items,
+    })),
+  ]
 
   return (
     <nav
@@ -117,93 +220,189 @@ export function SessionSidebar({
             {sessions.length === 0 ? "No saved sessions." : "No session matches."}
           </p>
         )}
-        {[...groups].map(([folder, items]) => (
-          <section key={folder} className="flex flex-col gap-0.5">
-            <h2
-              title={folder}
-              className="flex min-w-0 items-center gap-1.5 px-2 pb-1 text-xs text-muted-foreground"
-            >
-              <FolderIcon className="size-3.5 shrink-0" />
-              <span className="truncate">{folderName(folder)}</span>
-            </h2>
-            <ul className="flex flex-col gap-0.5">
-              {items.map((session) => {
-                const title = session.title || "New session"
-                const agentName =
-                  connectors.find((c) => c.id === session.connectorId)?.name ??
-                  session.connectorId
-                const isCurrent =
-                  session.id === current?.sessionId &&
-                  session.connectorId === current.connectorId
-                return (
-                  <li key={`${session.connectorId}/${session.id}`} className="group relative">
-                    <button
-                      type="button"
-                      title={`${title} (${agentName})`}
-                      aria-current={isCurrent ? "true" : undefined}
-                      disabled={disabled}
-                      onClick={() => onOpen(session.connectorId, session.id)}
-                      className={cn(
-                        "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none group-hover:bg-sidebar-accent group-focus-within:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
-                        isCurrent && "bg-sidebar-accent",
-                        !disabled && "group-focus-within:pr-8 group-hover:pr-8"
-                      )}
-                    >
-                      <AgentIcon
-                        connectorId={session.connectorId}
-                        className="size-3.5 shrink-0"
-                      />
-                      <span
-                        className={cn(
-                          "min-w-0 flex-1 truncate",
-                          isCurrent && "font-medium"
-                        )}
-                      >
-                        {title}
-                      </span>
-                      <span className="sr-only">({agentName})</span>
-                      {session.state === "running" && (
-                        <span title="Working" className="shrink-0">
-                          <Spinner
-                            className="size-3.5 text-muted-foreground motion-reduce:animate-none"
-                            aria-hidden
-                          />
-                          <span className="sr-only">(working)</span>
-                        </span>
-                      )}
-                      {session.state === "waiting" && (
-                        <span
-                          title="Waiting for your answer"
-                          className="size-2 shrink-0 rounded-full bg-amber-500"
-                        >
-                          <span className="sr-only">
-                            (waiting for your answer)
-                          </span>
-                        </span>
-                      )}
-                    </button>
-                    {/* Over the end of the row, on hover or when reached with the keyboard. The
-                        open session is renamed from its name in the header. */}
-                    {!disabled && (
-                      <span className="absolute inset-y-0 right-1 hidden items-center group-focus-within:flex group-hover:flex">
-                        <Button
-                          variant="ghost"
-                          size="icon-xs"
-                          aria-label={`Delete ${title}`}
-                          title="Delete"
-                          onClick={() => setDeleting(session)}
-                          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        >
-                          <Trash2Icon />
-                        </Button>
-                      </span>
+        {sections.map(({ id, label, hint, recent, items }) => {
+          const isFolded = !query && folded.includes(id)
+          return (
+            <section key={id} className="flex flex-col gap-0.5">
+              <h2 className="pb-1 text-xs text-muted-foreground">
+                <button
+                  type="button"
+                  title={hint}
+                  aria-expanded={!isFolded}
+                  onClick={() => toggleFolder(id)}
+                  className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-left outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                >
+                  <ChevronRightIcon
+                    className={cn(
+                      "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                      !isFolded && "rotate-90"
                     )}
-                  </li>
-                )
-              })}
-            </ul>
-          </section>
-        ))}
+                    aria-hidden
+                  />
+                  {recent ? (
+                    <ClockIcon className="size-3.5 shrink-0" aria-hidden />
+                  ) : (
+                    <FolderIcon className="size-3.5 shrink-0" aria-hidden />
+                  )}
+                  <span className="truncate">{label}</span>
+                  {isFolded && <span className="ml-auto shrink-0 tabular-nums">{items.length}</span>}
+                </button>
+              </h2>
+              {!isFolded && (
+                <ul className="flex flex-col gap-0.5">
+                  {items.map((session) => {
+                    const title = session.title || "New session"
+                    const agentName =
+                      connectors.find((c) => c.id === session.connectorId)?.name ??
+                      session.connectorId
+                    const isCurrent =
+                      session.id === current?.sessionId &&
+                      session.connectorId === current.connectorId
+                    // A session in Recents is also in its folder: each row has its own menu.
+                    const key = `${id}\u0000${session.connectorId}/${session.id}`
+                    return (
+                      <li key={key} className="group relative">
+                        <button
+                          type="button"
+                          title={`${title} (${agentName})`}
+                          aria-current={isCurrent ? "true" : undefined}
+                          disabled={disabled}
+                          onClick={() => onOpen(session.connectorId, session.id)}
+                          className={cn(
+                            "flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-2 text-left outline-none group-hover:bg-sidebar-accent group-focus-within:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+                            (isCurrent || menuFor === key) && "bg-sidebar-accent"
+                          )}
+                        >
+                          <AgentIcon
+                            connectorId={session.connectorId}
+                            className="mt-0.5 size-4 shrink-0"
+                          />
+                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span
+                              className={cn(
+                                "truncate",
+                                isCurrent && "font-medium",
+                                !disabled && "group-focus-within:pr-6 group-hover:pr-6",
+                                menuFor === key && "pr-6"
+                              )}
+                            >
+                              {title}
+                            </span>
+                            {/* What it is doing now, else its last activity; then where. The agent is
+                                its icon (and the tooltip). */}
+                            <span className="flex h-4 min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                              <span className="sr-only">{agentName},</span>
+                              {session.state === "running" ? (
+                                <span className="flex shrink-0 items-center gap-1">
+                                  <Spinner className="size-3 motion-reduce:animate-none" aria-hidden />
+                                  Working…
+                                </span>
+                              ) : session.state === "waiting" ? (
+                                <span className="flex shrink-0 items-center gap-1 text-amber-600 dark:text-amber-400">
+                                  <span className="size-2 rounded-full bg-amber-500" aria-hidden />
+                                  Waiting for your answer
+                                </span>
+                              ) : (
+                                <span className="shrink-0">{timeAgo(session.updatedAt, now)}</span>
+                              )}
+                              {/* Recents mixes folders: say which one. */}
+                              {recent && (
+                                <span
+                                  title={session.cwd}
+                                  className="flex max-w-24 shrink-0 items-center gap-0.5"
+                                >
+                                  <span aria-hidden>·</span>
+                                  <FolderIcon className="ml-1 size-3 shrink-0" aria-hidden />
+                                  <span className="sr-only">folder</span>
+                                  <span className="truncate">{folderName(session.cwd)}</span>
+                                </span>
+                              )}
+                              {session.branch && !DEFAULT_BRANCHES.has(session.branch) && (
+                                <span
+                                  title={`Branch ${session.branch} at the end of the last turn`}
+                                  className="flex min-w-0 items-center gap-0.5"
+                                >
+                                  <span aria-hidden>·</span>
+                                  <GitBranchIcon className="ml-1 size-3 shrink-0" aria-hidden />
+                                  <span className="sr-only">branch</span>
+                                  <span className="truncate font-mono">{session.branch}</span>
+                                </span>
+                              )}
+                              {session.contextPercent != null &&
+                                session.contextPercent >= CONTEXT_SHOWN_FROM && (
+                                <span
+                                  title={`Context window ${Math.round(session.contextPercent)}% full`}
+                                  className="ml-auto shrink-0 tabular-nums text-amber-600 dark:text-amber-400"
+                                >
+                                  {Math.round(session.contextPercent)}%
+                                  <span className="sr-only"> of the context window used</span>
+                                </span>
+                              )}
+                            </span>
+                            {session.preview && (
+                              <span className="line-clamp-2 text-xs text-muted-foreground/80">
+                                {session.preview}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                        {/* At the end of the title line, on hover, when reached with the keyboard
+                            or while its menu is open; the title makes room for it then. */}
+                        {!disabled && (
+                          <span
+                            className={cn(
+                              "absolute top-1.5 right-1 hidden group-focus-within:flex group-hover:flex",
+                              menuFor === key && "flex"
+                            )}
+                          >
+                            <DropdownMenu
+                              open={menuFor === key}
+                              onOpenChange={(open) => setMenuFor(open ? key : null)}
+                            >
+                              <DropdownMenuTrigger
+                                render={
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    aria-label={`Options for ${title}`}
+                                    title="Options"
+                                    className="text-muted-foreground hover:bg-sidebar-border/60 hover:text-foreground data-popup-open:bg-sidebar-border/60 data-popup-open:text-foreground"
+                                  />
+                                }
+                              >
+                                <EllipsisIcon />
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end" className="w-36">
+                                <DropdownMenuItem
+                                  className="cursor-pointer"
+                                  onClick={() => {
+                                    setRenaming(session)
+                                    setNewName(title)
+                                  }}
+                                >
+                                  <PencilIcon />
+                                  Rename
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  variant="destructive"
+                                  className="cursor-pointer"
+                                  onClick={() => setDeleting(session)}
+                                >
+                                  <Trash2Icon />
+                                  Delete
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </span>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </section>
+          )
+        })}
       </div>
       <div className="flex items-center gap-1">
         <ThemeSwitch />
@@ -234,6 +433,39 @@ export function SessionSidebar({
               Delete
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={renaming !== null} onOpenChange={(open) => !open && setRenaming(null)}>
+        <DialogContent>
+          <form
+            className="contents"
+            onSubmit={(event) => {
+              event.preventDefault()
+              saveName()
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>Rename session</DialogTitle>
+              <DialogDescription>
+                Your name stays: the agent's own titles no longer replace it.
+              </DialogDescription>
+            </DialogHeader>
+            <Input
+              autoFocus
+              aria-label="Session name"
+              value={newName}
+              onChange={(event) => setNewName(event.target.value)}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setRenaming(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={!newName.trim()}>
+                Rename
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </nav>
