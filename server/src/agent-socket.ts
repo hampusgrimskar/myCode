@@ -22,6 +22,7 @@ import {
   gitCommitFiles,
   gitCreateBranch,
   gitDiff,
+  gitDiscard,
   gitFetch,
   gitLog,
   gitPull,
@@ -33,6 +34,7 @@ import {
   gitStashPush,
   gitStatus,
   gitSwitch,
+  type CommitPart,
 } from "./git.js"
 import type { SessionStore } from "./session-store.js"
 
@@ -74,9 +76,15 @@ import type { SessionStore } from "./session-store.js"
  *                                              must be the one the UI saw there ("stash_result")
  *   { type: "get_commit", hash }               the files a commit changed ("commit_files")
  *   { type: "get_commit_diff", hash, path }    the diff of one of them ("commit_diff")
- *   { type: "commit", files, message }         commit exactly these changed files (paths as in
- *                                              "changes") with this message; the answer is
+ *   { type: "commit", files, message, parts? }   commit exactly these changed files (paths as in
+ *                                              "changes") with this message; parts: [{ path,
+ *                                              blocks, total }] commits only these blocks of
+ *                                              changes (0 = first of `total`) of a modified file
+ *                                              in files; the answer is
  *                                              "commit_result", then "git" and "changes"
+ *   { type: "discard", files }                 throw away the changes of these changed files
+ *                                              (back to the last commit; new files are deleted);
+ *                                              the answer is "discard_result", then "changes"
  *   { type: "open_session", connectorId, sessionId }   open a saved session from "sessions", in
  *                                              its folder ("cwd" first if that differs)
  *   { type: "rename_session", connectorId, sessionId, title }   the user's own name for it
@@ -154,6 +162,7 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "commit_result", hash, subject }   the commit was made; or { error } (a hook failed,
  *                                              no identity set, ...): an answer, not an "error"
  *                                              message, which would stop a running reply in the UI
+ *   { type: "discard_result", files }          those files' changes were thrown away; or { error }
  *   { type: "diff", path, text, binary, partial }   answer to get_diff: unified diff with the whole
  *                                              file as context (partial = only a few lines
  *                                              around each change); { path, error } if it failed
@@ -248,7 +257,8 @@ export type ClientMessage =
   | { type: "stash_action"; action: "apply" | "pop" | "drop"; index: number; hash: string }
   | { type: "get_commit"; hash: string }
   | { type: "get_commit_diff"; hash: string; path: string }
-  | { type: "commit"; files: string[]; message: string }
+  | { type: "commit"; files: string[]; message: string; parts?: CommitPart[] }
+  | { type: "discard"; files: string[] }
   | { type: "permission_response"; id: string; optionId: string | null }
   | { type: "cancel" }
   | { type: "remove_queued"; id: string }
@@ -1182,12 +1192,24 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       await syncAction("push", gitPush)
     },
 
-    async commit({ files, message }) {
+    async commit({ files, message, parts }) {
       if (!Array.isArray(files) || !files.every((f) => typeof f === "string") || typeof message !== "string") {
-        throw new UserError("Expected { type: 'commit', files, message }")
+        throw new UserError("Expected { type: 'commit', files, message, parts? }")
+      }
+      const isPart = (p: unknown): p is CommitPart => {
+        const part = p as CommitPart
+        return (
+          typeof part === "object" && part !== null &&
+          typeof part.path === "string" &&
+          Number.isInteger(part.total) &&
+          Array.isArray(part.blocks) && part.blocks.every((b) => Number.isInteger(b))
+        )
+      }
+      if (parts !== undefined && !(Array.isArray(parts) && parts.every(isPart))) {
+        throw new UserError("Expected parts: [{ path, blocks, total }]")
       }
       try {
-        const { hash, subject } = await gitCommit(cwd, files as string[], message)
+        const { hash, subject } = await gitCommit(cwd, files as string[], message, (parts as CommitPart[] | undefined) ?? [])
         send({ type: "commit_result", hash, subject })
         // Tell the agent of this session with its next message (there is none to tell without one).
         if (session) {
@@ -1201,6 +1223,20 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         send({ type: "commit_result", error: error instanceof Error ? error.message : String(error) })
       }
       await sendGit()
+      await sendChanges()
+    },
+
+    async discard({ files }) {
+      if (!Array.isArray(files) || !files.every((f) => typeof f === "string")) {
+        throw new UserError("Expected { type: 'discard', files }")
+      }
+      try {
+        await gitDiscard(cwd, files as string[])
+        send({ type: "discard_result", files })
+      } catch (error) {
+        if (!(error instanceof GitError)) throw error
+        send({ type: "discard_result", error: error.message })
+      }
       await sendChanges()
     },
   }

@@ -1,8 +1,9 @@
-import { useEffect } from "react"
+import { useEffect, type ReactElement } from "react"
 import { ArrowDownIcon, ArrowUpIcon, RefreshCwIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { SyncInfo, SyncResultInfo } from "@/lib/agent"
 import { cn } from "@/lib/utils"
 
@@ -14,7 +15,20 @@ interface SyncButtonsProps {
   onSync: (action: "fetch" | "pull" | "push") => void
 }
 
-/** Pull and push, with how far the branch is ahead of / behind its upstream. */
+/** A button with a tooltip that says what it does (also while it is disabled). */
+function WithTip({ tip, children }: { tip: string; children: ReactElement }) {
+  return (
+    <Tooltip>
+      {/* A disabled button gets no pointer events: the span around it shows the tooltip. */}
+      <TooltipTrigger delay={300} render={<span className="inline-flex" />}>
+        {children}
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{tip}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** Fetch, pull and push, with how far the branch is ahead of / behind its upstream. */
 export function SyncButtons({
   sync,
   result,
@@ -26,49 +40,56 @@ export function SyncButtons({
   const pullable = sync.upstream !== null
   return (
     <>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        disabled={disabled || working}
-        title="Fetch: look for new commits and branches on the remote"
-        onClick={() => onSync("fetch")}
-        className="shrink-0 text-muted-foreground hover:text-foreground"
-      >
-        {working && result.action === "fetch" ? <Spinner /> : <RefreshCwIcon />}
-        <span className="sr-only">Fetch</span>
-      </Button>
-      <Button
-        variant="ghost"
-        size="xs"
-        disabled={disabled || working || !pullable}
-        title={
+      <WithTip tip="Fetch: look for new commits and branches on the remote">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          disabled={disabled || working}
+          onClick={() => onSync("fetch")}
+          className="shrink-0 text-muted-foreground hover:text-foreground"
+        >
+          {working && result.action === "fetch" ? <Spinner /> : <RefreshCwIcon />}
+          <span className="sr-only">Fetch</span>
+        </Button>
+      </WithTip>
+      <WithTip
+        tip={
           pullable
-            ? `Pull from ${sync.upstream} (fast-forward only)${sync.behind ? `: ${sync.behind} new` : ""}`
+            ? `Pull from ${sync.upstream} (fast-forward only): ${sync.behind ? `${sync.behind} new` : "nothing new since the last fetch"}`
             : "No upstream yet: push first"
         }
-        onClick={() => onSync("pull")}
-        className="shrink-0 gap-1 px-1.5 font-mono text-muted-foreground hover:text-foreground"
       >
-        {working && result.action === "pull" ? <Spinner /> : <ArrowDownIcon />}
-        {pullable && sync.behind > 0 ? sync.behind : null}
-        <span className="sr-only">Pull</span>
-      </Button>
-      <Button
-        variant="ghost"
-        size="xs"
-        disabled={disabled || working}
-        title={
+        <Button
+          variant="ghost"
+          size="xs"
+          disabled={disabled || working || !pullable}
+          onClick={() => onSync("pull")}
+          className="shrink-0 gap-1 px-1.5 font-mono text-muted-foreground hover:text-foreground"
+        >
+          {working && result.action === "pull" ? <Spinner /> : <ArrowDownIcon />}
+          {pullable && sync.behind > 0 ? sync.behind : null}
+          <span className="sr-only">Pull</span>
+        </Button>
+      </WithTip>
+      <WithTip
+        tip={
           pullable
-            ? `Push to ${sync.upstream}${sync.ahead ? `: ${sync.ahead} to push` : ""}`
+            ? `Push to ${sync.upstream}: ${sync.ahead ? `${sync.ahead} to push` : "nothing to push"}`
             : "Push and set the upstream"
         }
-        onClick={() => onSync("push")}
-        className="shrink-0 gap-1 px-1.5 font-mono text-muted-foreground hover:text-foreground"
       >
-        {working && result.action === "push" ? <Spinner /> : <ArrowUpIcon />}
-        {sync.ahead > 0 ? sync.ahead : null}
-        <span className="sr-only">Push</span>
-      </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          disabled={disabled || working}
+          onClick={() => onSync("push")}
+          className="shrink-0 gap-1 px-1.5 font-mono text-muted-foreground hover:text-foreground"
+        >
+          {working && result.action === "push" ? <Spinner /> : <ArrowUpIcon />}
+          {sync.ahead > 0 ? sync.ahead : null}
+          <span className="sr-only">Push</span>
+        </Button>
+      </WithTip>
     </>
   )
 }

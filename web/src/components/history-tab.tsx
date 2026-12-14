@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import { CommitGraph, ROW_HEIGHT } from "@/components/commit-graph"
 import { CommitView } from "@/components/commit-view"
+import { SplitHandle } from "@/components/resize-handle"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type {
   ChangesInfo,
   CommitRef,
@@ -23,40 +25,64 @@ export interface HistoryProps {
   onRequestDiff: (hash: string, path: string) => void
 }
 
-/** Branch, tag and HEAD labels of a commit. */
+/** Branch, tag and HEAD labels of a commit; all of them, in full, on hover. */
 function Refs({ refs }: { refs: CommitRef[] }) {
   if (refs.length === 0) return null
   const shown = refs.slice(0, 2)
   return (
-    <span
-      className="flex shrink-0 gap-1"
-      title={refs.map((r) => r.name).join(", ")}
-    >
-      {shown.map((r) => (
-        <span
-          key={`${r.kind}:${r.name}`}
-          className={cn(
-            "max-w-28 truncate rounded px-1 font-mono text-[10px] leading-4",
-            r.kind === "head"
-              ? "bg-primary text-primary-foreground"
-              : r.kind === "tag"
-                ? "bg-amber-500/20 text-amber-700 dark:text-amber-400"
-                : r.kind === "remote"
-                  ? "bg-muted text-muted-foreground"
-                  : "bg-blue-500/15 text-blue-700 dark:text-blue-400"
-          )}
-        >
-          {r.name}
-        </span>
-      ))}
-      {refs.length > shown.length && (
-        <span className="font-mono text-[10px] leading-4 text-muted-foreground">
-          +{refs.length - shown.length}
-        </span>
-      )}
-    </span>
+    <Tooltip>
+      <TooltipTrigger
+        delay={300}
+        render={<span className="flex shrink-0 gap-1" />}
+      >
+        {shown.map((r) => (
+          <span
+            key={`${r.kind}:${r.name}`}
+            className={cn(
+              "max-w-28 truncate rounded px-1 font-mono text-[10px] leading-4",
+              REF_STYLE[r.kind]
+            )}
+          >
+            {r.name}
+          </span>
+        ))}
+        {refs.length > shown.length && (
+          <span className="font-mono text-[10px] leading-4 text-muted-foreground">
+            +{refs.length - shown.length}
+          </span>
+        )}
+      </TooltipTrigger>
+      <TooltipContent side="bottom" align="start" className="max-w-md">
+        <ul className="flex flex-col gap-0.5">
+          {refs.map((r) => (
+            <li key={`${r.kind}:${r.name}`} className="flex items-baseline gap-2">
+              <span className="w-12 shrink-0 opacity-70">{REF_KIND[r.kind]}</span>
+              <span className="font-mono break-all">{r.name}</span>
+            </li>
+          ))}
+        </ul>
+      </TooltipContent>
+    </Tooltip>
   )
 }
+
+const REF_STYLE: Record<CommitRef["kind"], string> = {
+  head: "bg-primary text-primary-foreground",
+  tag: "bg-amber-500/20 text-amber-700 dark:text-amber-400",
+  remote: "bg-muted text-muted-foreground",
+  branch: "bg-blue-500/15 text-blue-700 dark:text-blue-400",
+}
+const REF_KIND: Record<CommitRef["kind"], string> = {
+  head: "Current",
+  tag: "Tag",
+  remote: "Remote",
+  branch: "Branch",
+}
+
+/** Where the share of the History tab's height that the commit list takes is remembered. */
+const SPLIT_KEY = "my-code.historySplit"
+const SPLIT_MIN = 0.15
+const SPLIT_MAX = 0.85
 
 export const formatTime = (seconds: number) =>
   new Date(seconds * 1000).toLocaleString(undefined, {
@@ -78,6 +104,12 @@ export function HistoryTab({
   const [hash, setHash] = useState<string | null>(null)
   // Every branch and tag, or only what the current branch reaches.
   const [all, setAll] = useState(true)
+  // The commit list's share of the height (the rest is the commit's files and diff).
+  const [split, setSplit] = useState(() => {
+    const saved = Number(localStorage.getItem(SPLIT_KEY))
+    return saved >= SPLIT_MIN && saved <= SPLIT_MAX ? saved : 0.45
+  })
+  const container = useRef<HTMLDivElement>(null)
 
   // Read again when the branch changes or files change (the agent may have committed).
   useEffect(() => {
@@ -99,7 +131,7 @@ export function HistoryTab({
   }
 
   return (
-    <>
+    <div ref={container} className="flex min-h-0 flex-1 flex-col">
       <label className="flex cursor-pointer items-center gap-2 border-b px-3 py-1 text-xs text-muted-foreground">
         <input
           type="checkbox"
@@ -111,14 +143,14 @@ export function HistoryTab({
       </label>
       <ul
         aria-label="Commits"
-        className="max-h-[35%] shrink-0 overflow-y-auto border-b p-1"
+        style={{ height: `${split * 100}%` }}
+        className="shrink-0 overflow-y-auto p-1"
       >
         {log.commits.map((c) => (
           <li key={c.hash}>
             <button
               type="button"
               aria-current={c.hash === commit?.hash ? "true" : undefined}
-              title={`${c.short} · ${c.author} · ${formatTime(c.time)}`}
               onClick={() => setHash(c.hash)}
               style={{ height: ROW_HEIGHT }}
               className={cn(
@@ -157,6 +189,15 @@ export function HistoryTab({
           </li>
         )}
       </ul>
+      <SplitHandle
+        label="Resize the commit list"
+        fraction={split}
+        min={SPLIT_MIN}
+        max={SPLIT_MAX}
+        container={() => container.current}
+        onChange={setSplit}
+        onDone={(value) => localStorage.setItem(SPLIT_KEY, String(value))}
+      />
       <CommitView
         hash={commit?.hash ?? null}
         hint="Choose a commit to see what it changed."
@@ -165,6 +206,6 @@ export function HistoryTab({
         onRequestCommit={onRequestCommit}
         onRequestDiff={onRequestDiff}
       />
-    </>
+    </div>
   )
 }

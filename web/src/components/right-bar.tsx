@@ -2,6 +2,8 @@ import { BotIcon, GitBranchIcon, SquareTerminalIcon, TableOfContentsIcon } from 
 import type { ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { shortcutLabel } from "@/lib/panel-shortcuts"
 import { cn } from "@/lib/utils"
 
 export type RightPanel = "git" | "terminal" | "subagent" | "outline"
@@ -22,31 +24,52 @@ interface RightBarProps {
 }
 
 function BarButton({
+  panel,
   label,
+  name,
+  hint,
   active,
   onClick,
   children,
 }: {
+  panel: RightPanel
   label: string
+  /** What the tooltip calls the panel, and what is in it. */
+  name: string
+  hint: string
   active: boolean
   onClick: () => void
   children: ReactNode
 }) {
+  const shortcut = shortcutLabel(panel)
   return (
-    <Button
-      variant="ghost"
-      size="icon-lg"
-      aria-label={label}
-      aria-pressed={active}
-      title={label}
-      onClick={onClick}
-      className={cn(
-        "relative size-10 rounded-lg [&_svg:not([class*='size-'])]:size-5",
-        active && "bg-muted"
-      )}
-    >
-      {children}
-    </Button>
+    <Tooltip>
+      <TooltipTrigger
+        delay={300}
+        render={
+          <Button
+            variant="ghost"
+            size="icon-lg"
+            aria-label={label}
+            aria-pressed={active}
+            onClick={onClick}
+            className={cn(
+              "relative size-10 rounded-lg [&_svg:not([class*='size-'])]:size-5",
+              active && "bg-muted"
+            )}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent side="left">
+        <span className="flex items-baseline justify-between gap-3">
+          <span className="font-medium">{name}</span>
+          <kbd className="font-sans opacity-70">{shortcut}</kbd>
+        </span>
+        <span className="block opacity-70">{hint}</span>
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -62,7 +85,10 @@ export function RightBar({ active, hasGit, changed, subagents, subagentsWorking,
     >
       {hasGit && (
         <BarButton
+          panel="git"
           label={active === "git" ? "Hide git" : "Show git"}
+          name="Git"
+          hint={changed > 0 ? `${changed} changed file${changed === 1 ? "" : "s"} · history · stash` : "Changes, history and stash"}
           active={active === "git"}
           onClick={() => onToggle("git")}
         >
@@ -75,7 +101,10 @@ export function RightBar({ active, hasGit, changed, subagents, subagentsWorking,
         </BarButton>
       )}
       <BarButton
+        panel="terminal"
         label={active === "terminal" ? "Hide terminal" : "Show terminal"}
+        name="Terminal"
+        hint="A shell in the conversation's folder"
         active={active === "terminal"}
         onClick={() => onToggle("terminal")}
       >
@@ -83,7 +112,10 @@ export function RightBar({ active, hasGit, changed, subagents, subagentsWorking,
       </BarButton>
       {outline && (
         <BarButton
+          panel="outline"
           label={active === "outline" ? "Hide outline" : "Show outline"}
+          name="Outline"
+          hint="The prompts of this conversation (Alt+↑ / ↓)"
           active={active === "outline"}
           onClick={() => onToggle("outline")}
         >
@@ -92,7 +124,10 @@ export function RightBar({ active, hasGit, changed, subagents, subagentsWorking,
       )}
       {subagents > 0 && (
         <BarButton
+          panel="subagent"
           label={active === "subagent" ? "Hide subagents" : "Show subagents"}
+          name="Subagents"
+          hint={subagentsWorking > 0 ? `${subagentsWorking} of ${subagents} working` : `${subagents} started by the agent`}
           active={active === "subagent"}
           onClick={() => onToggle("subagent")}
         >

@@ -2,11 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react"
 
 import { STATUS } from "@/components/change-status"
 import {
+  ChangeNav,
   DIFF_CONTEXT,
   DiffView,
+  SideBySideToggle,
   WholeFileToggle,
   hidesLines,
   parseDiff,
+  useSideBySide,
   useWholeFile,
 } from "@/components/diff-view"
 import type { CommitDiffInfo, CommitFilesInfo } from "@/lib/agent"
@@ -54,6 +57,7 @@ export function CommitView({
   }, [hash, path, onRequestDiff])
 
   const [whole, setWhole] = useWholeFile()
+  const [split, setSplit] = useSideBySide()
   const shown =
     diff && hash && diff.hash === hash && diff.path === path ? diff : null
   const lines = useMemo(
@@ -163,12 +167,16 @@ export function CommitView({
         <span className="min-w-0 truncate font-mono" title={path}>
           {path}
         </span>
-        {shown?.partial && (
-          <span className="shrink-0">Large file: parts only</span>
-        )}
-        {!shown?.partial && (whole || folds) && (
-          <WholeFileToggle whole={whole} onChange={setWhole} />
-        )}
+        <span className="flex shrink-0 items-center gap-1.5">
+          {shown?.partial && (
+            <span className="shrink-0">Large file: parts only</span>
+          )}
+          {!shown?.partial && (whole || folds) && (
+            <WholeFileToggle whole={whole} onChange={setWhole} />
+          )}
+          <SideBySideToggle split={split} onChange={setSplit} />
+          <ChangeNav scroller={scroller} />
+        </span>
       </div>
       <div ref={scroller} className="relative min-h-0 flex-1 overflow-auto">
         {!shown ? (
@@ -186,6 +194,7 @@ export function CommitView({
             lines={lines}
             path={path}
             context={whole ? null : DIFF_CONTEXT}
+            split={split}
           />
         )}
       </div>

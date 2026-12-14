@@ -1,5 +1,11 @@
-import { useMemo, useState } from "react"
-import { UnfoldVerticalIcon } from "lucide-react"
+import { useMemo, useRef, useState, type RefObject } from "react"
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  Columns2Icon,
+  Rows2Icon,
+  UnfoldVerticalIcon,
+} from "lucide-react"
 
 import { languageForPath, type HighlightedToken } from "@/lib/highlight"
 import { useHighlight } from "@/lib/use-highlight"
@@ -13,38 +19,61 @@ export interface DiffLine {
   text: string
   /** Line number in the new file (also for unchanged lines). */
   no: number | null
+  /** Line number in the old file (removed and unchanged lines). */
+  oldNo?: number | null
   /** The first line of a block of changes. */
   start?: boolean
+  /** Which block of changes an added or removed line is in (0 = first). */
+  block?: number
 }
 
 /** Parses the unified diff the server sends (from the first hunk on). */
 export function parseDiff(text: string): DiffLine[] {
   const lines: DiffLine[] = []
   let no = 0
+  let oldNo = 0
   let hunks = 0
   for (const line of text.split("\n")) {
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
     if (hunk) {
-      no = Number(hunk[1])
+      oldNo = Number(hunk[1])
+      no = Number(hunk[2])
       // Several hunks: the file is shown in parts (a large file), with a gap between them.
       if (hunks++ > 0) lines.push({ kind: "gap", text: "", no: null })
     } else if (line.startsWith("+"))
       lines.push({ kind: "add", text: line.slice(1), no: no++ })
     else if (line.startsWith("-"))
-      lines.push({ kind: "del", text: line.slice(1), no: null })
+      lines.push({ kind: "del", text: line.slice(1), no: null, oldNo: oldNo++ })
     else if (line.startsWith(" "))
-      lines.push({ kind: "ctx", text: line.slice(1), no: no++ })
+      lines.push({ kind: "ctx", text: line.slice(1), no: no++, oldNo: oldNo++ })
     else if (line.startsWith("\\"))
       lines.push({ kind: "note", text: line.slice(2), no: null })
   }
   // Where each block of added or removed lines starts.
   let inBlock = false
+  let blocks = 0
   for (const line of lines) {
     const changed = line.kind === "add" || line.kind === "del"
-    if (changed && !inBlock) line.start = true
+    if (changed && !inBlock) {
+      line.start = true
+      blocks++
+    }
+    if (changed) line.block = blocks - 1
     inBlock = changed
   }
   return lines
+}
+
+/** How many blocks of changes the lines have. */
+export const countBlocks = (lines: DiffLine[]) =>
+  lines.reduce((count, line) => (line.start ? count + 1 : count), 0)
+
+/** Ticking blocks of changes in a diff (to commit only some of them). */
+export interface BlockPicker {
+  isTicked: (block: number) => boolean
+  onToggle: (block: number) => void
+  /** Enabled? */
+  disabled?: boolean
 }
 
 const ROW: Record<DiffLine["kind"], string> = {
@@ -96,9 +125,8 @@ function tokensFor(
 }
 
 /** A row of the view: a line of the diff (by its index), or a fold that hides unchanged lines. */
-type Row =
-  | { type: "line"; index: number }
-  | { type: "fold"; key: string; first: number; count: number }
+type FoldRow = { type: "fold"; key: string; first: number; count: number }
+type Row = { type: "line"; index: number } | FoldRow
 
 /** A fold shorter than this is not worth a row of its own: its lines are shown. */
 const MIN_FOLD = 3
@@ -205,6 +233,8 @@ export function DiffView({
   lines,
   path,
   context = null,
+  split = false,
+  blocks,
 }: {
   lines: DiffLine[]
   /** The file, to pick the language for the colours; none: no colours. */
@@ -214,6 +244,10 @@ export function DiffView({
    * fold shows its lines); null: the whole file.
    */
   context?: number | null
+  /** The old and new file side by side, instead of one column. */
+  split?: boolean
+  /** A checkbox at the start of each block of changes, to commit only some of them. */
+  blocks?: BlockPicker
 }) {
   const language = path ? languageForPath(path) : null
   // Coloured as whole files, also the folded parts: a comment that starts in a fold is right.
@@ -249,76 +283,302 @@ export function DiffView({
       ),
     })
 
+  const tokensOf = (index: number) => {
+    const where = at[index]
+    return where
+      ? tokensFor(
+          (where.side === "after" ? newSide : oldSide)?.lines,
+          where.index,
+          lines[index].text
+        )
+      : null
+  }
+  const foldButton = (row: FoldRow) => (
+    <button
+      key={`fold-${row.key}`}
+      type="button"
+      onClick={() => reveal(row.key)}
+      title={
+        row.count > REVEAL_STEP
+          ? `Show ${REVEAL_STEP} more lines`
+          : "Show these lines"
+      }
+      className={cn(
+        "flex w-full items-center gap-2 px-3 text-left text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+        ROW.gap
+      )}
+    >
+      <UnfoldVerticalIcon className="size-3.5 shrink-0" aria-hidden />
+      {row.count} unchanged lines
+    </button>
+  )
+  const gapRow = (index: number) => (
+    <div
+      key={index}
+      className={cn("px-3 text-center text-muted-foreground", ROW.gap)}
+    >
+      ⋯{lines[index].text && ` ${lines[index].text}`}
+    </div>
+  )
+  // With a block picker: a column in front with a checkbox where each block starts, and the
+  // lines of blocks that are not ticked faded.
+  const pickGutter = (line: DiffLine | undefined) => {
+    if (!blocks) return null
+    const block = line?.start ? line.block : undefined
+    return (
+      <span className="flex w-6 shrink-0 justify-center pt-0.5">
+        {block !== undefined && (
+          <input
+            type="checkbox"
+            aria-label={`Commit change ${block + 1}`}
+            title="Commit this change (untick to leave it out of the commit)"
+            checked={blocks.isTicked(block)}
+            disabled={blocks.disabled}
+            onChange={() => blocks.onToggle(block)}
+            className="size-3.5 cursor-pointer accent-foreground"
+          />
+        )}
+      </span>
+    )
+  }
+  const leftOut = (line: DiffLine | undefined) =>
+    blocks !== undefined && line?.block !== undefined && !blocks.isTicked(line.block)
+
+  if (split) {
+    // Side by side: the old file on the left, the new one on the right; removed and added lines
+    // of a change face each other. Long lines wrap, so both halves stay in view.
+    const cell = (index: number | null, side: "old" | "new") => {
+      const edge = side === "new" && "border-l"
+      if (index === null) return <div className={cn("bg-muted/40", edge)} />
+      const line = lines[index]
+      return (
+        <div className={cn("flex min-w-0", ROW[line.kind], edge)}>
+          <span className="w-10 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">
+            {(side === "old" ? line.oldNo : line.no) ?? ""}
+          </span>
+          <span className="w-4 shrink-0 text-muted-foreground select-none">
+            {MARK[line.kind]}
+          </span>
+          <Code line={line} tokens={tokensOf(index)} wrap />
+        </div>
+      )
+    }
+    return (
+      <div className="w-full py-1 font-mono text-xs leading-5">
+        {splitRows(rows, lines).map((row) => {
+          if (row.type === "fold") return foldButton(row)
+          if (row.type === "gap") return gapRow(row.index)
+          const first = lines[row.left ?? row.right ?? -1]
+          return (
+            <div
+              key={row.key}
+              data-change={row.start ? "" : undefined}
+              className={cn("flex", leftOut(first) && "[&>*:not(:first-child)]:opacity-45")}
+            >
+              {pickGutter(row.start ? first : undefined)}
+              <div className="grid min-w-0 flex-1 grid-cols-2">
+                {cell(row.left, "old")}
+                {cell(row.right, "new")}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
+
   return (
     <div className="min-w-max py-1 font-mono text-xs leading-5">
       {rows.map((row) => {
-        if (row.type === "fold") {
-          return (
-            <button
-              key={`fold-${row.key}`}
-              type="button"
-              onClick={() => reveal(row.key)}
-              title={
-                row.count > REVEAL_STEP
-                  ? `Show ${REVEAL_STEP} more lines`
-                  : "Show these lines"
-              }
-              className={cn(
-                "flex w-full items-center gap-2 px-3 text-left text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
-                ROW.gap
-              )}
-            >
-              <UnfoldVerticalIcon className="size-3.5 shrink-0" aria-hidden />
-              {row.count} unchanged lines
-            </button>
-          )
-        }
+        if (row.type === "fold") return foldButton(row)
         const index = row.index
         const line = lines[index]
-        if (line.kind === "gap") {
-          return (
-            <div
-              key={index}
-              className={cn("px-3 text-center text-muted-foreground", ROW.gap)}
-            >
-              ⋯{line.text && ` ${line.text}`}
-            </div>
-          )
-        }
-        const where = at[index]
-        const tokens = where
-          ? tokensFor(
-              (where.side === "after" ? newSide : oldSide)?.lines,
-              where.index,
-              line.text
-            )
-          : null
+        if (line.kind === "gap") return gapRow(index)
         return (
           <div
             key={index}
             data-change={line.start ? "" : undefined}
-            className={cn("flex", ROW[line.kind])}
+            className={cn("flex", ROW[line.kind], leftOut(line) && "[&>*:not(:first-child)]:opacity-45")}
           >
+            {pickGutter(line)}
             <span className="w-12 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">
               {line.no ?? ""}
             </span>
             <span className="w-4 shrink-0 text-muted-foreground select-none">
               {MARK[line.kind]}
             </span>
-            {tokens && line.text ? (
-              <span className="shiki-code pr-4 whitespace-pre">
-                {tokens.map((token, i) => (
-                  <span key={i} style={token.style}>
-                    {token.content}
-                  </span>
-                ))}
-              </span>
-            ) : (
-              <span className="pr-4 whitespace-pre">{line.text || " "}</span>
-            )}
+            <Code line={line} tokens={tokensOf(index)} />
           </div>
         )
       })}
     </div>
+  )
+}
+
+/** The text of a line, coloured when its tokens are known. */
+function Code({
+  line,
+  tokens,
+  wrap = false,
+}: {
+  line: DiffLine
+  tokens: HighlightedToken[] | null
+  /** Long lines wrap (side by side) instead of making the view wider. */
+  wrap?: boolean
+}) {
+  const layout = wrap
+    ? "min-w-0 pr-2 break-all whitespace-pre-wrap"
+    : "pr-4 whitespace-pre"
+  if (tokens && line.text) {
+    return (
+      <span className={cn("shiki-code", layout)}>
+        {tokens.map((token, i) => (
+          <span key={i} style={token.style}>
+            {token.content}
+          </span>
+        ))}
+      </span>
+    )
+  }
+  return <span className={layout}>{line.text || " "}</span>
+}
+
+type SplitRow =
+  | FoldRow
+  | { type: "gap"; index: number }
+  /** A line on each side (an index into the diff's lines), or an empty side (null). */
+  | { type: "pair"; key: string; left: number | null; right: number | null; start: boolean }
+
+/**
+ * The rows side by side: an unchanged line on both sides, and each block of changes as its
+ * removed lines (left) next to its added lines (right), as many rows as the longer of the two.
+ */
+function splitRows(rows: Row[], lines: DiffLine[]): SplitRow[] {
+  const out: SplitRow[] = []
+  let removed: number[] = []
+  let added: number[] = []
+  const flush = () => {
+    for (let i = 0; i < Math.max(removed.length, added.length); i++) {
+      out.push({
+        type: "pair",
+        key: `c${removed[i] ?? added[i]}`,
+        left: removed[i] ?? null,
+        right: added[i] ?? null,
+        start: i === 0,
+      })
+    }
+    removed = []
+    added = []
+  }
+  for (const row of rows) {
+    if (row.type === "fold") {
+      flush()
+      out.push(row)
+      continue
+    }
+    const line = lines[row.index]
+    if (line.kind === "del") {
+      // Git lists a change's removed lines before its added ones: a removed line after added
+      // ones starts the next change.
+      if (added.length > 0) flush()
+      removed.push(row.index)
+    } else if (line.kind === "add") added.push(row.index)
+    else {
+      flush()
+      if (line.kind === "gap") out.push({ type: "gap", index: row.index })
+      else out.push({ type: "pair", key: `l${row.index}`, left: row.index, right: row.index, start: false })
+    }
+  }
+  flush()
+  return out
+}
+
+const SIDE_BY_SIDE_KEY = "my-code.diffSideBySide"
+
+/** Whether diffs show the old and new file side by side (remembered) or in one column. */
+export function useSideBySide() {
+  const [split, setSplit] = useState(
+    () => localStorage.getItem(SIDE_BY_SIDE_KEY) === "1"
+  )
+  const set = (value: boolean) => {
+    localStorage.setItem(SIDE_BY_SIDE_KEY, value ? "1" : "0")
+    setSplit(value)
+  }
+  return [split, set] as const
+}
+
+/** The switch between one column and side by side, for the bar above a diff. */
+export function SideBySideToggle({
+  split,
+  onChange,
+}: {
+  split: boolean
+  onChange: (split: boolean) => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={split}
+      title={split ? "Show the diff in one column" : "Show the old and new file side by side"}
+      onClick={() => onChange(!split)}
+      className="flex shrink-0 items-center rounded p-0.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:text-foreground"
+    >
+      {split ? <Rows2Icon className="size-3.5" aria-hidden /> : <Columns2Icon className="size-3.5" aria-hidden />}
+      <span className="sr-only">Side by side</span>
+    </button>
+  )
+}
+
+/**
+ * Previous / next change buttons for the bar above a diff: they scroll `scroller` (the diff's
+ * scroll area, `relative`) to the block of changes above or below the one in view.
+ */
+export function ChangeNav({
+  scroller,
+}: {
+  scroller: RefObject<HTMLDivElement | null>
+}) {
+  // The block jumped to last and where the view was then: pressing again with the view at
+  // the end of the file (where it cannot scroll to the next block) still moves on.
+  const last = useRef<{ target: HTMLElement; top: number } | null>(null)
+  const go = (step: 1 | -1) => {
+    const el = scroller.current
+    if (!el) return
+    const marks = [...el.querySelectorAll<HTMLElement>("[data-change]")]
+    if (marks.length === 0) return
+    const anchor = el.scrollTop + el.clientHeight / 3
+    // Pressed again without scrolling in between: on from the block jumped to last (at the end
+    // of the file the view cannot scroll to the next one, so its position would not do).
+    const previous = last.current
+    const target =
+      previous && previous.top === el.scrollTop && marks.includes(previous.target)
+        ? marks[marks.indexOf(previous.target) + step]
+        : step > 0
+          ? marks.find((m) => m.offsetTop > anchor + 2)
+          : marks.findLast((m) => m.offsetTop < anchor - 2)
+    if (!target) return
+    el.scrollTop = Math.max(0, target.offsetTop - el.clientHeight / 3)
+    last.current = { target, top: el.scrollTop }
+    // Shows which block it is, also when the view could not scroll to it.
+    target.classList.remove("change-flash")
+    void target.offsetWidth
+    target.classList.add("change-flash")
+  }
+  const button = (step: 1 | -1) => (
+    <button
+      type="button"
+      title={step > 0 ? "Next change" : "Previous change"}
+      onClick={() => go(step)}
+      className="flex shrink-0 items-center rounded p-0.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+    >
+      {step > 0 ? <ChevronDownIcon className="size-3.5" aria-hidden /> : <ChevronUpIcon className="size-3.5" aria-hidden />}
+      <span className="sr-only">{step > 0 ? "Next change" : "Previous change"}</span>
+    </button>
+  )
+  return (
+    <span className="flex shrink-0 items-center">
+      {button(-1)}
+      {button(1)}
+    </span>
   )
 }

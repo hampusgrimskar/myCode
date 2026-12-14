@@ -443,7 +443,8 @@ function tail(result: RawResult) {
 export async function gitCommit(
   cwd: string,
   files: string[],
-  message: string
+  message: string,
+  parts: CommitPart[] = []
 ): Promise<{ hash: string; subject: string }> {
   const text = message.trim()
   if (!text) throw new GitError("Write a commit message.")
@@ -452,14 +453,160 @@ export async function gitCommit(
   if (!repo) throw new GitError("Not a git repository")
   listedEntries(repo, files)
   const options = { timeout: COMMIT_TIMEOUT_MS }
-  // add -A also records new and deleted files; "--only -- files" then commits just those, which
-  // also works before the first commit.
-  const add = await runRaw(repo.root, ["add", "-A", "--", ...files], options)
-  if (!add.ok) throw new GitError(tail(add) || "git add failed")
-  const commit = await runRaw(repo.root, ["commit", "--only", "-m", text, "--", ...files], options)
-  if (!commit.ok) throw new GitError(tail(commit) || "git commit failed")
+  if (parts.length > 0) {
+    await commitParts(repo, files, text, parts)
+  } else {
+    // add -A also records new and deleted files; "--only -- files" then commits just those, which
+    // also works before the first commit.
+    const add = await runRaw(repo.root, ["add", "-A", "--", ...files], options)
+    if (!add.ok) throw new GitError(tail(add) || "git add failed")
+    const commit = await runRaw(repo.root, ["commit", "--only", "-m", text, "--", ...files], options)
+    if (!commit.ok) throw new GitError(tail(commit) || "git commit failed")
+  }
   const hash = (await runRaw(repo.root, ["rev-parse", "--short", "HEAD"])).stdout.trim()
   return { hash, subject: text.split("\n")[0] }
+}
+
+/**
+ * Some of a changed file's blocks of changes, to commit without the others: `blocks` are their
+ * positions (0 = first) among the `total` blocks the UI showed (a block = lines changed next to
+ * each other, as in a diff without context).
+ */
+export interface CommitPart {
+  path: string
+  blocks: number[]
+  total: number
+}
+
+/**
+ * Commits `files`, of which `parts` only in part, through an index of its own (the real one is
+ * left alone until the commit is made): it starts as the last commit, takes the whole files with
+ * git add and the chosen blocks with git apply --cached. Afterwards the real index takes the
+ * committed files from the new commit, so the blocks left out show as changes still.
+ */
+async function commitParts(repo: RepoStatus, files: string[], message: string, parts: CommitPart[]) {
+  const entries = new Map(listedEntries(repo, files).map((entry) => [entry.path, entry]))
+  for (const part of parts) {
+    if (!entries.has(part.path)) throw new GitError(`Tick ${part.path} to commit some of it.`)
+    if (entries.get(part.path)!.status !== "M" || !repo.hasHead) {
+      throw new GitError(`${part.path} can only be committed whole.`)
+    }
+  }
+  const partial = new Set(parts.map((part) => part.path))
+  const whole = files.filter((file) => !partial.has(file))
+  const dir = await mkdtemp(path.join(os.tmpdir(), "my-code-commit-"))
+  try {
+    const env = { ...process.env, GIT_INDEX_FILE: path.join(dir, "index") }
+    const options = { timeout: COMMIT_TIMEOUT_MS, env }
+    const step = async (args: string[], what: string) => {
+      const result = await runRaw(repo.root, args, options)
+      if (!result.ok) throw new GitError(tail(result) || `${what} failed`)
+    }
+    await step(["read-tree", "HEAD"], "git read-tree")
+    if (whole.length > 0) await step(["--literal-pathspecs", "add", "-A", "--", ...whole], "git add")
+    for (const part of parts) {
+      const patch = path.join(dir, "part.patch")
+      await writeFile(patch, await partPatch(repo.root, part))
+      await step(["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn", patch], `Taking the chosen changes of ${part.path}`)
+    }
+    await step(["commit", "-m", message], "git commit")
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+  // The real index: the committed files as they are in the new commit (the rest stays as it was).
+  const reset = await runRaw(repo.root, ["--literal-pathspecs", "reset", "--quiet", "--", ...files], { timeout: COMMIT_TIMEOUT_MS })
+  if (!reset.ok) throw new GitError(tail(reset) || "git reset failed")
+}
+
+/** A patch with only the chosen blocks of a file's changes against the last commit. */
+async function partPatch(root: string, part: CommitPart): Promise<string> {
+  // No context and no merged hunks: one hunk per block, as the UI counts them. Fixed prefixes,
+  // no colours or external diff tools, whatever the user's git config says.
+  const diff = await runRaw(
+    root,
+    [
+      "--literal-pathspecs",
+      "diff",
+      "--no-color",
+      "--no-ext-diff",
+      "--no-renames",
+      "--unified=0",
+      "--inter-hunk-context=0",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      "HEAD",
+      "--",
+      part.path,
+    ],
+    { maxBuffer: MAX_DIFF_BYTES }
+  )
+  if (!diff.ok) throw new GitError(diff.stderr.trim() || `Could not diff ${part.path}`)
+  const lines = diff.stdout.split("\n")
+  const first = lines.findIndex((line) => line.startsWith("@@"))
+  if (first < 0) throw new GitError(`${part.path} has no changes to commit in part.`)
+  const header = lines.slice(0, first)
+  const hunks: string[][] = []
+  for (const line of lines.slice(first)) {
+    if (line.startsWith("@@")) hunks.push([line])
+    else if (line !== "") hunks.at(-1)!.push(line)
+  }
+  if (hunks.length !== part.total) {
+    throw new GitError(`${part.path} has changed since it was shown. Look at it again.`)
+  }
+  const chosen = new Set(part.blocks.filter((block) => Number.isInteger(block) && block >= 0 && block < hunks.length))
+  if (chosen.size === 0) throw new GitError(`Choose the changes of ${part.path} to commit.`)
+  // A left-out block before a chosen one shifts where the chosen one lands in the new file.
+  let shift = 0
+  const out = [...header]
+  hunks.forEach((hunk, index) => {
+    const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/.exec(hunk[0])
+    if (!match) throw new GitError(`Could not read the changes of ${part.path}`)
+    const oldCount = match[2] === undefined ? 1 : Number(match[2])
+    const newCount = match[4] === undefined ? 1 : Number(match[4])
+    if (chosen.has(index)) {
+      out.push(`@@ -${match[1]},${oldCount} +${Number(match[3]) - shift},${newCount} @@${match[5]}`, ...hunk.slice(1))
+    } else shift += newCount - oldCount
+  })
+  return out.join("\n") + "\n"
+}
+
+/**
+ * Throws away the changes of the given files (relative to the repository root, as listed by
+ * gitStatus): a file the last commit has goes back to it, in the working tree and the index; a
+ * new one (untracked, or added but never committed) is deleted. Only files that are listed as
+ * changed are accepted. This cannot be undone.
+ */
+export async function gitDiscard(cwd: string, files: string[]) {
+  if (files.length === 0) throw new GitError("Choose the files to discard.")
+  const repo = await repoStatus(cwd)
+  if (!repo) throw new GitError("Not a git repository")
+  const entries = listedEntries(repo, files)
+  // Paths are file names, not patterns (a file may be called "*" or ":x").
+  const literal = "--literal-pathspecs"
+  const inHead = new Set<string>()
+  if (repo.hasHead) {
+    const tree = await runRaw(repo.root, [literal, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...files])
+    if (!tree.ok) throw new GitError(tail(tree) || "git ls-tree failed")
+    for (const name of tree.stdout.split("\0")) if (name) inHead.add(name)
+  }
+  const options = { timeout: COMMIT_TIMEOUT_MS }
+  const restore = entries.filter((e) => e.status !== "?" && inHead.has(e.path)).map((e) => e.path)
+  if (restore.length > 0) {
+    const result = await runRaw(repo.root, [literal, "restore", "--source=HEAD", "--staged", "--worktree", "--", ...restore], options)
+    if (!result.ok) throw new GitError(tail(result) || "git restore failed")
+  }
+  const created = entries.filter((e) => !restore.includes(e.path))
+  const staged = created.filter((e) => e.status !== "?").map((e) => e.path)
+  if (staged.length > 0) {
+    const result = await runRaw(repo.root, [literal, "rm", "--cached", "--force", "--quiet", "--", ...staged], options)
+    if (!result.ok) throw new GitError(tail(result) || "git rm failed")
+  }
+  for (const entry of created) {
+    const absolute = path.resolve(repo.root, entry.path)
+    const relative = path.relative(repo.root, absolute)
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) continue
+    await rm(absolute, { force: true })
+  }
 }
 
 /** The entries of these files; one that is not listed as changed (any more) is an error. */

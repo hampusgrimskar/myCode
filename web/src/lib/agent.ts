@@ -337,6 +337,22 @@ export interface CommitInfo {
   count: number
 }
 
+/** Some blocks of changes of a file, to commit without the others (see the server's gitCommit). */
+export interface CommitPart {
+  path: string
+  /** Their positions among the file's blocks (0 = first). */
+  blocks: number[]
+  total: number
+}
+
+/** Where throwing away files' changes from the Changes panel stands. */
+export interface DiscardInfo {
+  status: "idle" | "working" | "done" | "error"
+  /** What was thrown away, or why it failed. */
+  files?: string[]
+  error?: string
+}
+
 type ServerMessage =
   | { type: "hello"; connectors: ConnectorInfo[]; cwd: string }
   | ({ type: "session" } & SessionInfo)
@@ -354,6 +370,7 @@ type ServerMessage =
   | { type: "changes"; files: ChangedFile[] | null; truncated: boolean }
   | { type: "branch_result"; branch?: string; error?: string }
   | { type: "commit_result"; hash?: string; subject?: string; error?: string }
+  | { type: "discard_result"; files?: string[]; error?: string }
   | { type: "stashes"; stashes?: StashInfo[]; error?: string }
   | { type: "stash_result"; action: "stash" | "apply" | "pop" | "drop"; message?: string; error?: string }
   | { type: "log"; commits?: CommitSummary[]; width?: number; truncated?: boolean; error?: string }
@@ -600,6 +617,7 @@ export function useAgent() {
   /** When each file last changed (ms), for files that changed while they were on screen. */
   const [touched, setTouched] = useState<Record<string, number>>({})
   const [commit, setCommit] = useState<CommitInfo>({ status: "idle", count: 0 })
+  const [discard, setDiscard] = useState<DiscardInfo>({ status: "idle" })
   /** The diff of the file last asked for. */
   const [diff, setDiff] = useState<FileDiffInfo | null>(null)
   const [branchCreate, setBranchCreate] = useState<BranchCreateInfo>({ status: "idle", count: 0 })
@@ -764,6 +782,11 @@ export function useAgent() {
             message.error
               ? { status: "error", error: message.error, count: prev.count }
               : { status: "done", hash: message.hash, subject: message.subject, count: prev.count + 1 }
+          )
+          break
+        case "discard_result":
+          setDiscard(
+            message.error ? { status: "error", error: message.error } : { status: "done", files: message.files ?? [] }
           )
           break
         case "stashes":
@@ -1196,9 +1219,15 @@ export function useAgent() {
     setStashResult((prev) => (prev.status === "idle" ? prev : { status: "idle", count: prev.count }))
   }, [])
 
-  /** Commits exactly these changed files; the answer arrives as "commit_result". */
-  const commitFiles = useCallback((files: string[], message: string) => {
-    if (post({ type: "commit", files, message })) {
+  /** Throws away the changes of these files; the answer arrives as "discard_result". */
+  const discardFiles = useCallback((files: string[]) => {
+    if (post({ type: "discard", files })) setDiscard({ status: "working", files })
+  }, [])
+  const clearDiscard = useCallback(() => setDiscard({ status: "idle" }), [])
+
+  /** Commits exactly these changed files (parts: only some blocks of these). */
+  const commitFiles = useCallback((files: string[], message: string, parts: CommitPart[] = []) => {
+    if (post({ type: "commit", files, message, ...(parts.length > 0 ? { parts } : {}) })) {
       setCommit((prev) => ({ status: "committing", count: prev.count }))
     }
   }, [])
@@ -1268,6 +1297,9 @@ export function useAgent() {
     diff,
     commit,
     commitFiles,
+    discard,
+    discardFiles,
+    clearDiscard,
     clearCommit,
     requestDiff,
     stashes,
