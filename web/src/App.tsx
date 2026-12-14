@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ArrowDownIcon, FileDiffIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
@@ -8,6 +8,7 @@ import { BranchPicker } from "@/components/branch-picker"
 import { SyncButtons, SyncNote } from "@/components/sync-buttons"
 import { ChangesPanel } from "@/components/changes-panel"
 import { FolderContext } from "@/components/image-thumb"
+import { AutoApproveContext } from "@/lib/auto-approve"
 import { DirectoryPicker } from "@/components/directory-picker"
 import { Logo } from "@/components/logo"
 import { NotificationPrompt } from "@/components/notification-controls"
@@ -245,9 +246,27 @@ export function App() {
       : -1
   const send = agent.send
   const choose = useCallback((text: string) => void send(text, [], { choice: true }), [send])
+  // What a request card needs to approve an MCP server for the agent it asks for.
+  const { autoApprove, setAutoApprove } = agent
+  const autoApproveConnectorId = agent.connector?.id ?? null
+  const autoApproveContext = useMemo(
+    () => ({
+      connectorId: autoApproveConnectorId,
+      isApproved: (server: string) =>
+        autoApproveConnectorId !== null && (autoApprove.mcp[autoApproveConnectorId] ?? []).includes(server),
+      approve: (server: string) => {
+        if (autoApproveConnectorId === null) return
+        const servers = autoApprove.mcp[autoApproveConnectorId] ?? []
+        if (servers.includes(server)) return
+        setAutoApprove({ ...autoApprove, mcp: { ...autoApprove.mcp, [autoApproveConnectorId]: [...servers, server] } })
+      },
+    }),
+    [autoApprove, autoApproveConnectorId, setAutoApprove]
+  )
 
   return (
     // Relative image paths in replies are resolved against the conversation's folder.
+    <AutoApproveContext value={autoApproveContext}>
     <FolderContext value={cwd}>
     <div className="relative isolate flex h-svh flex-col gap-4 py-6 pr-20 pl-6 text-sm">
       {/* The shade behind the sessions panel, the full height of the window (the logo and the
@@ -329,6 +348,8 @@ export function App() {
               onNew={agent.newSession}
               onOpen={agent.openSession}
               notifications={notifications}
+              autoApprove={agent.autoApprove}
+              onAutoApproveChange={agent.setAutoApprove}
               onDelete={agent.deleteSession}
             />
           </div>
@@ -631,6 +652,7 @@ export function App() {
       </div>
     </div>
     </FolderContext>
+    </AutoApproveContext>
   )
 }
 

@@ -81,6 +81,16 @@ function toolName(meta: unknown, kind: string | null | undefined): string | null
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+/**
+ * The MCP server a tool call belongs to, or null for any other tool. Only Claude Code names it
+ * (`_meta.claudeCode.toolName` is "mcp__<server>__<tool>"); Kiro's MCP tools are not recognised.
+ */
+export function mcpServerOf(meta: unknown): string | null {
+  const name = (meta as { claudeCode?: { toolName?: unknown } } | null | undefined)?.claudeCode?.toolName
+  if (typeof name !== "string" || !name.startsWith("mcp__")) return null
+  return name.slice("mcp__".length).split("__")[0] || null
+}
+
 const stripFileUrl = (path: string) => (path.startsWith("file://") ? path.slice(7) : path)
 
 // Kiro V3 wraps file contents: <file name="…" language="…" >\n<content>\n…\n</content>\n</file>

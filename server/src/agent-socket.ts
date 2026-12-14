@@ -7,6 +7,7 @@ import {
   type Image,
   type PermissionRequest,
 } from "./acp-session.js"
+import { autoApproveOption, NO_AUTO_APPROVE, parseAutoApprove } from "./auto-approve.js"
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
 import { layoutGraph } from "./graph.js"
@@ -87,6 +88,12 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "set_choices", enabled }           whether prompts of this connection tell the agent
  *                                              that the app shows ```choices blocks as buttons
  *                                              (choicesNote; off until the UI turns it on)
+ *   { type: "set_auto_approve", kinds, mcp }   permission requests MyCode answers itself with the
+ *                                              agent's "allow once": kinds = tool kinds ("read",
+ *                                              "edit", "execute", "fetch", "other"), mcp = MCP
+ *                                              servers by connector id ({ claude: ["jira"] }); an
+ *                                              MCP tool follows its server only. Applies to later
+ *                                              requests; none until the UI sends it (auto-approve.ts)
  *   { type: "cancel" }                         stop the running prompt (handled at once); it
  *                                              ends with turn_end { stopReason: "cancelled" }
  *   { type: "cancel_subagent", id }            stop one subagent of the session on screen (handled
@@ -188,7 +195,9 @@ import type { SessionStore } from "./session-store.js"
  *                                              permission_request messages with `subagent: id`;
  *                                              without it they are the session's own agent's
  *   { type: "permission_request", id, toolCallId, title, kind, command, proposal,
- *     options: [{ id, name, kind }], subagent }
+ *     options: [{ id, name, kind }], mcpServer, subagent }
+ *                                              mcpServer: the MCP server of the tool, when the
+ *                                              agent names it (Claude Code), else null
  *                                              proposal (file edits): the change as a diff against
  *                                              the file now { path, displayPath, isNew, text,
  *                                              partial, added, removed, note, error }, or null
@@ -200,8 +209,10 @@ import type { SessionStore } from "./session-store.js"
  *   { type: "queue_returned", items }          stopped or failed: the queued messages were not
  *                                              sent and are given back
  *   { type: "turn_start" }                     the session shown again is still replying
- *   { type: "permission_answered", id, optionId }   (only when a session is shown again) how a
- *                                              permission_request was answered
+ *   { type: "permission_answered", id, optionId, auto? }   how a permission_request was
+ *                                              answered: sent when a session is shown again, and
+ *                                              right after the request when set_auto_approve
+ *                                              answered it (auto: true)
  *   { type: "error", message, connectorId? }   connectorId: that connector could not start
  *     resetsAt?                                a usage limit of the plan is reached until then
  */
@@ -232,6 +243,7 @@ export type ClientMessage =
   | { type: "cancel" }
   | { type: "remove_queued"; id: string }
   | { type: "set_choices"; enabled: boolean }
+  | { type: "set_auto_approve"; kinds: unknown; mcp: unknown }
   | { type: "cancel_subagent"; id: string }
 
 export interface AgentSocketOptions {
@@ -418,6 +430,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   let pendingCommits: { session: AgentSession; commits: MadeCommit[] } | null = null
   // Whether prompts carry choicesNote ("set_choices").
   let choices = false
+  // Which permission requests MyCode answers itself ("set_auto_approve").
+  let autoApprove = NO_AUTO_APPROVE
 
   const send = (message: object) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
@@ -641,9 +655,19 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   }
 
   /** Asks the user for a session's agent; the question waits while the session is not on screen. */
-  function askPermission(slot: Slot, request: PermissionRequest, signal: AbortSignal) {
+  function askPermission(slot: Slot, connectorId: string, request: PermissionRequest, signal: AbortSignal) {
     return new Promise<string | null>((resolve) => {
       const id = `p${nextPermissionId++}`
+      // The user's rules may answer it: shown as a request that is answered at once.
+      const approved = autoApproveOption(autoApprove, connectorId, request)
+      if (approved !== null) {
+        emit(slot, { type: "permission_request", id, ...request })
+        const answered = { type: "permission_answered", id, optionId: approved, auto: true }
+        slot.log.push(answered)
+        if (slot === view) send(answered)
+        resolve(approved)
+        return
+      }
       const answer = (optionId: string | null) => {
         if (!slot.asks.delete(id)) return
         pendingPermissions.delete(id)
@@ -724,7 +748,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             if (done && slot === view) scheduleChanges()
           } else emit(slot, event)
         },
-        (request, signal) => askPermission(slot, request, signal),
+        (request, signal) => askPermission(slot, connector.id, request, signal),
         openId,
         controller.signal
       )
@@ -1190,6 +1214,12 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
     if (message?.type === "set_choices") {
       choices = message.enabled === true
+      return
+    }
+    if (message?.type === "set_auto_approve") {
+      const rules = parseAutoApprove(message)
+      if (rules) autoApprove = rules
+      else send({ type: "error", message: "Expected { type: 'set_auto_approve', kinds: [...], mcp: { connectorId: [...] } }" })
       return
     }
     if (message?.type === "cancel") {

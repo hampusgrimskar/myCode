@@ -2,6 +2,7 @@ import { useState } from "react"
 import { FolderIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
 import { AgentIcon } from "@/components/agent-icon"
+import { AutoApproveButton } from "@/components/auto-approve-dialog"
 import { NotificationSwitch } from "@/components/notification-controls"
 import { ThemeSwitch } from "@/components/theme-switch"
 import { Button } from "@/components/ui/button"
@@ -17,6 +18,7 @@ import { Input } from "@/components/ui/input"
 import type { NotificationSetting } from "@/lib/notifications"
 import { Spinner } from "@/components/ui/spinner"
 import type { ConnectorInfo, SavedSession } from "@/lib/agent"
+import type { AutoApproveRules } from "@/lib/auto-approve"
 import { cn } from "@/lib/utils"
 
 interface SessionSidebarProps {
@@ -32,6 +34,8 @@ interface SessionSidebarProps {
   onNew: () => void
   onOpen: (connectorId: string, sessionId: string) => void
   notifications: NotificationSetting
+  autoApprove: AutoApproveRules
+  onAutoApproveChange: (rules: AutoApproveRules) => void
   onDelete: (connectorId: string, sessionId: string) => void
 }
 
@@ -53,6 +57,8 @@ export function SessionSidebar({
   onNew,
   onOpen,
   notifications,
+  autoApprove,
+  onAutoApproveChange,
   onDelete,
 }: SessionSidebarProps) {
   const [search, setSearch] = useState("")
@@ -197,6 +203,7 @@ export function SessionSidebar({
       <div className="flex items-center gap-1">
         <ThemeSwitch />
         <NotificationSwitch setting={notifications} />
+        <AutoApproveButton rules={autoApprove} connectors={connectors} onChange={onAutoApproveChange} />
       </div>
       <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
         <DialogContent>

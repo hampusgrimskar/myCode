@@ -2,6 +2,7 @@
 // A tiny ACP agent for tests. Replies "echo: <prompt> (session …, cwd …, agent …, model …)" in
 // two chunks. "crash" makes it exit. "permission" makes it ask to run a command (like Kiro: a
 // `tool_call` update, then the request without `kind`) and reply with the outcome;
+// "permission-mcp" asks like "permission", for a Claude Code MCP tool (server "jira", kind "other").
 // "permission-withdraw" asks and withdraws the request after 100 ms. "slow" streams "chunk N "
 // every 50 ms for 2 s. `session/cancel` ends the running prompt with stopReason "cancelled".
 // "tools" runs a shell tool the way Kiro reports it (tool_call, streamed output, then completed
@@ -499,14 +500,15 @@ const app = acp
     // Like Kiro, metadata during every prompt (before the reply).
     if (!plain) await client.notify("_kiro.dev/metadata", metadata(params.sessionId))
 
-    if (text === "permission" || text === "permission-withdraw") {
+    if (text === "permission" || text === "permission-withdraw" || text === "permission-mcp") {
+      const mcp = text === "permission-mcp"
       const toolCall = { toolCallId: "t1", title: "Running: echo hi", rawInput: { command: "echo hi" } }
       await client.notify(acp.methods.client.session.update, {
         sessionId: params.sessionId,
         update: {
           sessionUpdate: "tool_call",
-          kind: "execute",
-          _meta: { kiro: { toolName: "shell" } },
+          kind: mcp ? "other" : "execute",
+          _meta: mcp ? { claudeCode: { toolName: "mcp__jira__create_issue" } } : { kiro: { toolName: "shell" } },
           ...toolCall,
         },
       })

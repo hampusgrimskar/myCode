@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { token, wsUrl } from "@/lib/api"
+import { AUTO_ANSWER, loadAutoApprove, saveAutoApprove, type AutoApproveRules } from "@/lib/auto-approve"
 import { commitMessageNotice } from "@/lib/commit-message"
 import { resetText, type QuotaPool } from "@/lib/quota"
 
@@ -114,6 +115,8 @@ export interface PermissionInfo {
   /** For a file edit: the change it would make; shown while the agent waits for the answer. */
   proposal: ProposalInfo | null
   options: Array<{ id: string; name: string; kind: string }>
+  /** The MCP server of the tool, when the agent names it (Claude Code). */
+  mcpServer: string | null
 }
 
 /** An image attached to a message (base64). */
@@ -364,7 +367,7 @@ type ServerMessage =
   /** The session shown again is still replying. */
   | { type: "turn_start" }
   /** How a replayed permission request was answered (when a session is shown again). */
-  | { type: "permission_answered"; id: string; optionId: string }
+  | { type: "permission_answered"; id: string; optionId: string; auto?: boolean }
   /** connectorId: that connector could not start. */
   | { type: "error"; message: string; connectorId?: string; resetsAt?: string }
   | { type: "quota"; connectorId: string; pools: QuotaPool[] }
@@ -557,6 +560,9 @@ export function useAgent() {
   // Whether prompts tell the agent that ```choices blocks show as buttons (server: choicesNote).
   const [choices, setChoicesState] = useState(() => localStorage.getItem(CHOICES_KEY) !== "off")
   const choicesRef = useRef(choices)
+  // The user's rules for approving permission requests without asking (the server applies them).
+  const [autoApprove, setAutoApproveState] = useState(loadAutoApprove)
+  const autoApproveRef = useRef(autoApprove)
   /** Git branch of the working directory (short hash when detached); null outside a repo. */
   const [gitBranch, setGitBranch] = useState<string | null>(null)
   /** Local branches of the repository, to switch to. */
@@ -662,6 +668,7 @@ export function useAgent() {
       switch (message.type) {
         case "hello": {
           post({ type: "set_choices", enabled: choicesRef.current })
+          post({ type: "set_auto_approve", ...autoApproveRef.current })
           setConnectors(message.connectors)
           setCwdState(message.cwd)
           folder = message.cwd
@@ -946,8 +953,8 @@ export function useAgent() {
           break
         }
         case "permission_request": {
-          const { id, toolCallId, title, kind, command, proposal, options } = message
-          const request = { id, toolCallId, title, kind, command, proposal, options }
+          const { id, toolCallId, title, kind, command, proposal, options, mcpServer } = message
+          const request = { id, toolCallId, title, kind, command, proposal, options, mcpServer }
           change(message.subagent ?? undefined, (prev) => addPermission(prev, request))
           break
         }
@@ -959,7 +966,10 @@ export function useAgent() {
             setPermissionAnswer(
               prev,
               message.id,
-              (request) => request.options.find((o) => o.id === message.optionId)?.name ?? message.optionId
+              (request) =>
+                message.auto
+                  ? AUTO_ANSWER
+                  : (request.options.find((o) => o.id === message.optionId)?.name ?? message.optionId)
             )
           setEntries(answer)
           setSubagents((prev) => inSubagents(prev, answer))
@@ -1055,6 +1065,13 @@ export function useAgent() {
     setChoicesState(enabled)
     localStorage.setItem(CHOICES_KEY, enabled ? "on" : "off")
     post({ type: "set_choices", enabled })
+  }, [])
+
+  const setAutoApprove = useCallback((rules: AutoApproveRules) => {
+    autoApproveRef.current = rules
+    setAutoApproveState(rules)
+    saveAutoApprove(rules)
+    post({ type: "set_auto_approve", ...rules })
   }, [])
 
   const send = useCallback(
@@ -1287,5 +1304,8 @@ export function useAgent() {
     /** Choices blocks as buttons, and the instructions for them in every prompt. */
     choices,
     setChoices,
+    /** The rules for approving permission requests without asking, and their setter. */
+    autoApprove,
+    setAutoApprove,
   }
 }
