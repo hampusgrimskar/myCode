@@ -1,9 +1,10 @@
-import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react"
+import { CheckIcon, ChevronRightIcon, ShieldCheckIcon, XIcon } from "lucide-react"
 
 import { PermissionButtons } from "@/components/permission-card"
 import { ProposalPreview } from "@/components/proposal-preview"
 import { Spinner } from "@/components/ui/spinner"
 import type { PermissionInfo, ToolCallInfo } from "@/lib/agent"
+import { AUTO_ANSWER } from "@/lib/auto-approve"
 import { ToolIcon } from "@/lib/tool-kinds"
 import { cn } from "@/lib/utils"
 
@@ -138,6 +139,8 @@ export function ToolCallEntry({
   onAnswer,
 }: ToolCallEntryProps) {
   const awaitingAnswer = permission !== null && permission.answer === null
+  // Approved by the user's auto-approve rules: a shield in the header instead of a line below.
+  const autoApproved = permission?.answer === AUTO_ANSWER
   // A command with the agent's description of it: the description is the title, and the command
   // shows when the card is opened.
   const described = call.description !== null && call.command !== null
@@ -161,6 +164,16 @@ export function ToolCallEntry({
         <span className="min-w-0 flex-1 truncate">{call.description}</span>
       ) : (
         <ToolText call={call} />
+      )}
+      {autoApproved && (
+        <span
+          role="img"
+          aria-label="Approved automatically by your auto-approve settings"
+          title="Approved automatically by your auto-approve settings"
+          className="shrink-0 text-muted-foreground"
+        >
+          <ShieldCheckIcon className="size-3.5" aria-hidden />
+        </span>
       )}
       <span className="shrink-0 text-xs text-muted-foreground">
         <StatusLabel call={call} awaitingAnswer={awaitingAnswer} />
@@ -219,7 +232,7 @@ export function ToolCallEntry({
         </div>
       )}
 
-      {permission && (
+      {permission && !autoApproved && (
         <div className="px-3 pt-2 pb-3">
           <PermissionButtons
             request={permission.request}
