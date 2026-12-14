@@ -373,14 +373,9 @@ type ServerMessage =
   | { type: "quota"; connectorId: string; pools: QuotaPool[] }
 
 export type ChatEntry =
-  /**
-   * `target`: who the prompt went to, e.g. "Kiro CLI · kiro_default · claude-sonnet-5.5 · high";
-   * empty for messages replayed from a saved session.
-   */
   | {
       role: "user"
       text: string
-      target: string
       images?: Image[]
       /** An answer picked in a choices card or typed in an input card (lib/reply-blocks.ts): shown on the card, not as a message. */
       choice?: boolean
@@ -479,7 +474,7 @@ function addUserText(entries: ChatEntry[], chunk: string): ChatEntry[] {
   }
   const text = chunk.replace(FOLDER_NOTE, "")
   const notice = commitMessageNotice(text)
-  return [...entries, notice ? { role: "notice", text: notice } : { role: "user", text, target: "", ...choice }]
+  return [...entries, notice ? { role: "notice", text: notice } : { role: "user", text, ...choice }]
 }
 
 /** An image of a replayed user message. */
@@ -488,7 +483,7 @@ function addUserImage(entries: ChatEntry[], image: Image): ChatEntry[] {
   if (last?.role === "user") {
     return [...entries.slice(0, -1), { ...last, images: [...(last.images ?? []), image] }]
   }
-  return [...entries, { role: "user", text: "", target: "", images: [image] }]
+  return [...entries, { role: "user", text: "", images: [image] }]
 }
 
 /** A reply chunk: appended to the reply before it. */
@@ -870,7 +865,7 @@ export function useAgent() {
             ...prev,
             notice
               ? { role: "notice", text: notice }
-              : { role: "user", text: message.text, target: "", ...attached },
+              : { role: "user", text: message.text, ...attached },
           ])
           setRunning(true)
           break
@@ -1091,24 +1086,18 @@ export function useAgent() {
       // While a reply runs the server keeps it, and reports it in "queue".
       if (running) return post({ type: "prompt", connectorId: connector.id, text: sent, queued: true, ...attached })
       if (!post({ type: "prompt", connectorId: connector.id, text: sent, ...attached })) return false
-      const target = [
-        connector.name,
-        ...(session?.options.map(describeOption) ?? []),
-      ]
-        .filter(Boolean)
-        .join(" · ")
       // A request that is no message of the user (a commit message) shows as a one-line note.
       const notice = commitMessageNotice(text)
       setEntries((prev) => [
         ...prev,
         notice
           ? { role: "notice", text: notice }
-          : { role: "user", text, target, ...attached, ...(choice || input ? { choice: true } : {}) },
+          : { role: "user", text, ...attached, ...(choice || input ? { choice: true } : {}) },
       ])
       setRunning(true)
       return true
     },
-    [connector, running, session]
+    [connector, running]
   )
 
   /** Picks a value of one of the session's options; the server answers with "session". */
