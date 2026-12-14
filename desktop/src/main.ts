@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import os from "node:os"
 import path from "node:path"
-import { app, BrowserWindow, Menu, nativeTheme, shell } from "electron"
+import { app, BrowserWindow, Menu, shell } from "electron"
 import { loadOrCreateToken, startServer, type RunningServer } from "@my-code/server"
 
 // Set by `npm run dev:desktop` so the window uses Vite's dev server (hot reload).
@@ -56,17 +56,10 @@ async function startAppServer(token: string) {
   return startServer({ ...options, port: APP_PORT }).catch(() => startServer({ ...options, port: 0 }))
 }
 
-// The black icon on light desktops, the white one on dark ones (taskbar, window, dock).
+// One icon on every system (taskbar, window, dock): the logo on its own rounded plate. macOS
+// does not add a plate to an icon set at run time, so it is part of the picture.
 function iconPath() {
-  const variant = nativeTheme.shouldUseDarkColors ? "white" : "black"
-  return path.resolve(import.meta.dirname, `../assets/icon-${variant}.png`)
-}
-
-function updateIcons() {
-  const icon = iconPath()
-  for (const win of BrowserWindow.getAllWindows()) win.setIcon(icon)
-  // macOS takes the window icon from the app bundle; set the dock icon instead.
-  app.dock?.setIcon(icon)
+  return path.resolve(import.meta.dirname, "../assets/icon.png")
 }
 
 async function createWindow(url: string) {
@@ -131,7 +124,6 @@ app.whenReady().then(async () => {
   const url = `${devServerUrl ?? server.url}/#token=${token}`
   await createWindow(url)
   app.dock?.setIcon(iconPath())
-  nativeTheme.on("updated", updateIcons)
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) void createWindow(url)
