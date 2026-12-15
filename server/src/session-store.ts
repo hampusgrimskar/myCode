@@ -32,6 +32,20 @@ export interface StoredSession {
   branch?: string | null
   /** Kiro's ids of its user messages, to fork it at one (see MessageId in acp-session.ts). */
   messageIds?: MessageId[]
+  /** Roots of the repositories its agent changed files in (more may be under its folder). */
+  repos?: string[]
+  /** The files of its Files panel: what its agent wrote or read, and what the user pinned. */
+  files?: WorkFile[]
+}
+
+/** A file of a session's working set (absolute path). Older entries are plain paths: written. */
+export interface WorkFile {
+  path: string
+  written?: boolean
+  /** It did not exist before the agent wrote it. */
+  created?: boolean
+  read?: boolean
+  pinned?: boolean
 }
 
 const key = (connectorId: string, sessionId: string) => `${connectorId}\u0000${sessionId}`
@@ -94,7 +108,7 @@ export class SessionStore {
     connectorId: string,
     sessionId: string,
     changes: Partial<
-      Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "usage" | "preview" | "branch" | "messageIds">
+      Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "usage" | "preview" | "branch" | "messageIds" | "repos" | "files">
     >
   ) {
     const sessions = await this.load()

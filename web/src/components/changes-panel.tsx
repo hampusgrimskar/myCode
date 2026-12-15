@@ -37,6 +37,73 @@ import { cn } from "@/lib/utils"
 const signatureOf = (f: ChangedFile) =>
   `${f.status}:${f.added}:${f.removed}:${f.mtime}`
 
+/** The tabs of the Git panel: Review (all repositories) and the panel repository's others. */
+export type GitTab = "review" | "changes" | "history" | "stash"
+
+const TAB_NAMES: Record<GitTab, string> = {
+  review: "Review",
+  changes: "Commit",
+  history: "History",
+  stash: "Stash",
+}
+
+/**
+ * The Git panel's header: the tabs (with counts where known), the repository picker of the
+ * tabs that work on one repository, `children` (fetch / pull / push) and the close button.
+ */
+export function GitPanelHeader({
+  tab,
+  onTab,
+  tabs = Object.keys(TAB_NAMES) as GitTab[],
+  counts,
+  repo,
+  onClose,
+  children,
+}: {
+  tab: GitTab
+  onTab: (tab: GitTab) => void
+  /** The tabs shown (Review only outside a repository). */
+  tabs?: GitTab[]
+  counts: Partial<Record<GitTab, number | undefined>>
+  repo?: React.ReactNode
+  onClose: () => void
+  children?: React.ReactNode
+}) {
+  return (
+    <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b py-1 pr-1 pl-1.5">
+      <div role="tablist" aria-label="Panel" className="flex gap-1">
+        {tabs.map((name) => (
+          <button
+            key={name}
+            type="button"
+            role="tab"
+            id={`panel-tab-${name}`}
+            aria-selected={tab === name}
+            aria-controls="panel-tabpanel"
+            onClick={() => onTab(name)}
+            className={cn(
+              "rounded-md px-2 py-1 font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
+              tab === name ? "bg-muted" : "text-muted-foreground"
+            )}
+          >
+            {TAB_NAMES[name]}
+            {counts[name] !== undefined && (
+              <span className="ml-1.5 font-normal text-muted-foreground">{counts[name]}</span>
+            )}
+          </button>
+        ))}
+      </div>
+      {repo}
+      <div className="ml-auto flex items-center gap-0.5">
+        {children}
+        <Button variant="ghost" size="icon-sm" aria-label="Close the Git panel" onClick={onClose}>
+          <XIcon />
+        </Button>
+      </div>
+    </header>
+  )
+}
+
 /** The blocks of changes of a file that are ticked, when not all of them are. */
 interface BlockPick {
   /** The file's signature when they were ticked. */
@@ -211,6 +278,13 @@ interface ChangesPanelProps {
   /** Stashes exactly these files, under this message (may be empty). */
   onStash: (files: string[], message: string) => void
   onClose: () => void
+  /** The repository picker, when the conversation has several (shown in the header). */
+  repo?: React.ReactNode
+  /** The tab shown (Review is ReviewPanel, the others are here). */
+  tab: Exclude<GitTab, "review">
+  onTab: (tab: GitTab) => void
+  /** The files of the Review tab (all repositories), for its count. */
+  reviewCount: number
   /** The last discard and how it went. */
   discard: DiscardInfo
   /** Throws away the changes of these files (new ones are deleted). */
@@ -274,13 +348,16 @@ export function ChangesPanel({
   stashing,
   onStash,
   onClose,
+  repo,
+  tab,
+  onTab,
+  reviewCount,
   sync,
   discard,
   onDiscard,
   onDiscardClear,
 }: ChangesPanelProps) {
-  const [tab, setTab] = useState<"changes" | "history" | "stash">("changes")
-  // The stash list (for the tab's count): read again when the files change, which a stash,
+  // The list of stashes (for the tab's count): read again when the files change, which a stash,
   // apply or pop does.
   const { onRequestStashes } = stash
   useEffect(() => {
@@ -446,56 +523,22 @@ export function ChangesPanel({
       aria-label="Changes"
       className="flex h-full w-full min-w-0 flex-col overflow-hidden rounded-lg border bg-background"
     >
-      <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b py-1 pr-1 pl-1.5">
-        <div role="tablist" aria-label="Panel" className="flex gap-1">
-          {(["changes", "history", "stash"] as const).map((name) => (
-            <button
-              key={name}
-              type="button"
-              role="tab"
-              id={`panel-tab-${name}`}
-              aria-selected={tab === name}
-              aria-controls="panel-tabpanel"
-              onClick={() => setTab(name)}
-              className={cn(
-                "rounded-md px-2 py-1 font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
-                tab === name ? "bg-muted" : "text-muted-foreground"
-              )}
-            >
-              {name === "changes"
-                ? "Changes"
-                : name === "history"
-                  ? "History"
-                  : "Stash"}
-              {(name === "changes" || (name === "stash" && stash.stashes)) && (
-                <span className="ml-1.5 font-normal text-muted-foreground">
-                  {name === "changes"
-                    ? changes.files.length
-                    : stash.stashes?.stashes.length}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto flex items-center gap-0.5">
-          {sync.info && (
-            <SyncButtons
-              sync={sync.info}
-              result={sync.result}
-              disabled={sync.disabled}
-              onSync={sync.onSync}
-            />
-          )}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Close changes"
-            onClick={onClose}
-          >
-            <XIcon />
-          </Button>
-        </div>
-      </header>
+      <GitPanelHeader
+        tab={tab}
+        onTab={onTab}
+        counts={{ review: reviewCount, changes: changes.files.length, stash: stash.stashes?.stashes.length }}
+        repo={repo}
+        onClose={onClose}
+      >
+        {sync.info && (
+          <SyncButtons
+            sync={sync.info}
+            result={sync.result}
+            disabled={sync.disabled}
+            onSync={sync.onSync}
+          />
+        )}
+      </GitPanelHeader>
       {/* What git said to the last fetch, pull or push. */}
       {(sync.result.status === "done" || sync.result.status === "error") && (
         <div className="border-b px-3 py-1">

@@ -216,6 +216,57 @@ export interface ChangesInfo {
   truncated: boolean
 }
 
+/** A repository of the conversation, with its uncommitted changes (the change chip). */
+export interface RepoInfo {
+  root: string
+  name: string
+  branch: string | null
+  files: number
+  added: number
+  removed: number
+  truncated: boolean
+  /** Its changed files. */
+  changes: ChangedFile[]
+}
+
+/** A file of the conversation's working set (the Files panel; the server's "files"). */
+export interface WorkFile {
+  /** Absolute. */
+  path: string
+  name: string
+  dir: string
+  /** false: deleted since (or not there yet). */
+  exists: boolean
+  size: number | null
+  mtime: number | null
+  /** The agent wrote it; created: it did not exist before. */
+  written?: boolean
+  created?: boolean
+  /** The agent read it. */
+  read?: boolean
+  /** The user keeps it in the list. */
+  pinned?: boolean
+}
+
+/** The text of such a file (get_file). */
+export interface FileContentInfo {
+  path: string
+  text: string
+  binary: boolean
+  truncated: boolean
+  error?: string
+}
+
+/** When MyCode saw a file change while the agent replied: in which turn (1 = after the first prompt). */
+export interface SeenChange {
+  turn: number
+  /** ms */
+  at: number
+}
+
+/** The key of a file of a repository in `reviewDiffs` and `seenChanges`. */
+export const fileKey = (root: string, path: string) => `${root}\u0000${path}`
+
 /** The diff of one changed file, with the whole file as context (unified format). */
 export interface FileDiffInfo {
   path: string
@@ -372,7 +423,11 @@ type ServerMessage =
   | { type: "cwd"; path: string }
   | { type: "git"; branch: string | null; branches: string[]; remoteBranches?: string[]; sync?: SyncInfo | null }
   | { type: "sync_result"; action: "fetch" | "pull" | "push"; message?: string; error?: string }
-  | { type: "changes"; files: ChangedFile[] | null; truncated: boolean }
+  | { type: "changes"; repo?: string | null; files: ChangedFile[] | null; truncated: boolean }
+  | { type: "repos"; repos: RepoInfo[]; selected: string | null; folderRepo?: string | null }
+  | { type: "files"; files: WorkFile[] }
+  | { type: "pin_result"; path?: string; error?: string }
+  | { type: "file_content"; path: string; text?: string; binary?: boolean; truncated?: boolean; error?: string }
   | { type: "branch_result"; branch?: string; error?: string }
   | { type: "commit_result"; hash?: string; subject?: string; error?: string }
   | { type: "discard_result"; files?: string[]; error?: string }
@@ -381,7 +436,7 @@ type ServerMessage =
   | { type: "log"; commits?: CommitSummary[]; width?: number; truncated?: boolean; error?: string }
   | { type: "commit_files"; hash: string; files?: ChangedFile[]; truncated?: boolean; error?: string }
   | { type: "commit_diff"; hash: string; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
-  | { type: "diff"; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
+  | { type: "diff"; path: string; repo?: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
   // `subagent`: the message belongs to that subagent's own conversation.
   | { type: "user_text"; text: string; images?: Image[]; subagent?: string }
   | { type: "user_image"; image: Image; subagent?: string }
@@ -640,9 +695,37 @@ export function useAgent() {
   useEffect(() => {
     runningRef.current = running
   }, [running])
+  useEffect(() => {
+    turnsRef.current = entries.filter((entry) => entry.role === "user").length
+  }, [entries])
   /** The changed files of the repository (null outside a repo, or not known yet). */
   const [changes, setChanges] = useState<ChangesInfo | null>(null)
   const changesRef = useRef<string | null>(null)
+  /** The repository `changes` is of (the Git panel starts afresh when it changes). */
+  const [changesRepo, setChangesRepo] = useState<string | null>(null)
+  const changesRepoRef = useRef<string | null>(null)
+  /** The repositories of the conversation and the one the Git panel shows. */
+  const [repos, setRepos] = useState<RepoInfo[]>([])
+  const [selectedRepo, setSelectedRepo] = useState<string | null>(null)
+  /** The repository the folder itself is in (null: none); the branch above the prompt is its. */
+  const [folderRepo, setFolderRepo] = useState<string | null>(null)
+  /** The conversation's working set (the Files panel), and the text of the files opened. */
+  const [workFiles, setWorkFiles] = useState<WorkFile[]>([])
+  const [fileContents, setFileContents] = useState<Record<string, FileContentInfo>>({})
+  /** The files' mtimes in the last "files" message, to drop texts that are out of date. */
+  const workMtimes = useRef<Map<string, number | null>>(new Map())
+  /** How the last pin of a file by path went. */
+  const [pinResult, setPinResult] = useState<{ status: "idle" | "working" | "done" | "error"; error?: string }>({
+    status: "idle",
+  })
+  /** The Review tab's diffs, by fileKey. */
+  const [reviewDiffs, setReviewDiffs] = useState<Record<string, FileDiffInfo>>({})
+  /** Files MyCode saw change while the agent replied (shell commands too), by fileKey. */
+  const [seenChanges, setSeenChanges] = useState<Record<string, SeenChange>>({})
+  /** Each file's state in the last "repos" message, to tell which changed. */
+  const repoSignatures = useRef<Map<string, string> | null>(null)
+  /** The number of prompts in the conversation (the turn a change belongs to). */
+  const turnsRef = useRef(0)
   /** When each file last changed (ms), for files that changed while they were on screen. */
   const [touched, setTouched] = useState<Record<string, number>>({})
   const [commit, setCommit] = useState<CommitInfo>({ status: "idle", count: 0 })
@@ -660,6 +743,8 @@ export function useAgent() {
   const [conversation, setConversation] = useState(0)
   /** The agent changed files during a reply, in this conversation: the panel may open by itself. */
   const [changesSeen, setChangesSeen] = useState(false)
+  /** The agent wrote files outside git during a reply, in this conversation: the Files panel may open. */
+  const [filesSeen, setFilesSeen] = useState(false)
   /** Stop was clicked; waiting for the agent to end the turn. */
   const [stopping, setStopping] = useState(false)
 
@@ -779,6 +864,19 @@ export function useAgent() {
           break
         case "changes": {
           const { files, truncated } = message
+          const repo = message.repo ?? null
+          if (repo !== changesRepoRef.current) {
+            // Another repository: nothing of the last one's applies (no flashes, no diffs).
+            changesRepoRef.current = repo
+            setChangesRepo(repo)
+            changesRef.current = null
+            setTouched({})
+            setDiff(null)
+            setLog(null)
+            setStashes(null)
+            setCommitFilesInfo(null)
+            setCommitDiff(null)
+          }
           if (!files) {
             changesRef.current = null
             setChanges(null)
@@ -799,6 +897,27 @@ export function useAgent() {
           }
           changesRef.current = JSON.stringify([...signatures])
           setChanges({ files, truncated })
+          break
+        }
+        case "repos": {
+          setRepos(message.repos)
+          setSelectedRepo(message.selected)
+          setFolderRepo(message.folderRepo ?? null)
+          // Which files changed since the last report, while a reply ran: that turn changed them.
+          const signatures = new Map<string, string>()
+          for (const repo of message.repos) {
+            for (const file of repo.changes) signatures.set(fileKey(repo.root, file.path), `${file.status}:${file.mtime}`)
+          }
+          const previous = repoSignatures.current
+          repoSignatures.current = signatures
+          if (previous && runningRef.current) {
+            const changed = [...signatures].filter(([key, signature]) => previous.get(key) !== signature).map(([key]) => key)
+            if (changed.length > 0) {
+              const seen = { turn: turnsRef.current, at: Date.now() }
+              setSeenChanges((prev) => ({ ...prev, ...Object.fromEntries(changed.map((key) => [key, seen])) }))
+              setChangesSeen(true)
+            }
+          }
           break
         }
         case "branch_result":
@@ -856,15 +975,59 @@ export function useAgent() {
             error: message.error,
           })
           break
-        case "diff":
-          setDiff({
+        case "files": {
+          setWorkFiles(message.files)
+          // Files written while a reply ran (shell commands too): that turn wrote them.
+          const previous = workMtimes.current
+          if (runningRef.current) {
+            const changed = message.files.filter(
+              (f) => f.written && f.mtime !== null && (!previous.has(f.path) || previous.get(f.path) !== f.mtime)
+            )
+            if (changed.length > 0) {
+              const seen = { turn: turnsRef.current, at: Date.now() }
+              setSeenChanges((prev) => ({ ...prev, ...Object.fromEntries(changed.map((f) => [f.path, seen])) }))
+              setFilesSeen(true)
+            }
+          }
+          // Opened files that changed since: their text is asked for again.
+          const now = new Map(message.files.map((f) => [f.path, f.mtime]))
+          workMtimes.current = now
+          setFileContents((prev) => {
+            const kept = Object.entries(prev).filter(([path]) => previous.get(path) === now.get(path))
+            return kept.length === Object.keys(prev).length ? prev : Object.fromEntries(kept)
+          })
+          break
+        }
+        case "pin_result":
+          setPinResult(message.error ? { status: "error", error: message.error } : { status: "done" })
+          break
+        case "file_content":
+          setFileContents((prev) => ({
+            ...prev,
+            [message.path]: {
+              path: message.path,
+              text: message.text ?? "",
+              binary: message.binary ?? false,
+              truncated: message.truncated ?? false,
+              error: message.error,
+            },
+          }))
+          break
+        case "diff": {
+          const info = {
             path: message.path,
             text: message.text ?? "",
             binary: message.binary ?? false,
             partial: message.partial ?? false,
             error: message.error,
-          })
+          }
+          // Asked for by the Review tab (it names the repository), or by the Commit tab.
+          if (message.repo) {
+            const key = fileKey(message.repo, message.path)
+            setReviewDiffs((prev) => ({ ...prev, [key]: info }))
+          } else setDiff(info)
           break
+        }
         case "sessions":
           saved = message.sessions
           setSessions(message.sessions)
@@ -887,6 +1050,12 @@ export function useAgent() {
           setQueue([])
           setConversation((n) => n + 1)
           setChangesSeen(false)
+          setFilesSeen(false)
+          setSeenChanges({})
+          workMtimes.current = new Map()
+          setWorkFiles([])
+          setFileContents({})
+          repoSignatures.current = null
           // The session left may still be replying, in the background: that is not this one.
           setRunning(false)
           setStopping(false)
@@ -896,6 +1065,9 @@ export function useAgent() {
           // "conversation" message).
           setCwdState(message.path)
           folder = message.path
+          setReviewDiffs({})
+          setFileContents({})
+          repoSignatures.current = null
           // Another repository: its changes are reported next.
           changesRef.current = null
           setTouched({})
@@ -1313,6 +1485,31 @@ export function useAgent() {
     post({ type: "refresh_changes" })
   }, [])
 
+  /** Points the Git panel at another repository of the conversation; "changes" and "repos" follow. */
+  const selectRepo = useCallback((root: string) => {
+    post({ type: "select_repo", root })
+  }, [])
+
+  /** The Review tab asks for a file's diff in one of the repositories; it lands in reviewDiffs. */
+  const requestReviewDiff = useCallback((repo: string, path: string) => {
+    post({ type: "get_diff", path, repo })
+  }, [])
+
+  /** The text of a file of the working set; it lands in fileContents. */
+  const requestFile = useCallback((path: string) => {
+    post({ type: "get_file", path })
+  }, [])
+
+  /** Keeps a file in the Files panel (path: absolute, ~/ or relative to the folder), or no longer. */
+  const pinFile = useCallback((path: string, pinned: boolean) => {
+    if (post({ type: "pin_file", path, pinned })) setPinResult({ status: "working" })
+  }, [])
+
+  /** Looks for repositories under the folder again; "repos" follows. */
+  const refreshRepos = useCallback(() => {
+    post({ type: "refresh_repos" })
+  }, [])
+
   /**
    * Asks an agent for its models and global agent configs (it is started briefly in the home
    * folder); "models", "agents" and "lists_refreshed" follow.
@@ -1374,6 +1571,20 @@ export function useAgent() {
     createBranch,
     clearBranchCreate,
     changes,
+    changesRepo,
+    repos,
+    selectedRepo,
+    folderRepo,
+    selectRepo,
+    refreshRepos,
+    reviewDiffs,
+    requestReviewDiff,
+    seenChanges,
+    workFiles,
+    fileContents,
+    requestFile,
+    pinFile,
+    pinResult,
     touched,
     diff,
     commit,
@@ -1402,6 +1613,7 @@ export function useAgent() {
     refreshLists,
     conversation,
     changesSeen,
+    filesSeen,
     sessions,
     newSession,
     openSession,

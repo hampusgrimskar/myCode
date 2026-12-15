@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { ArrowDownIcon, FileDiffIcon, PanelLeftIcon } from "lucide-react"
+import { ArrowDownIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
 import { AppSettings, type SettingsTab } from "@/components/app-settings"
@@ -7,7 +7,7 @@ import { SearchPalette } from "@/components/search-palette"
 import { ChatEntry, type SubagentLinks } from "@/components/chat-entry"
 import { OutlinePanel, PinnedPrompt, useConversationNav } from "@/components/conversation-nav"
 import { BranchPicker } from "@/components/branch-picker"
-import { ChangesPanel } from "@/components/changes-panel"
+import { ChangesPanel, GitPanelHeader, type GitTab } from "@/components/changes-panel"
 import { FolderContext } from "@/components/image-thumb"
 import { AutoApproveContext } from "@/lib/auto-approve"
 import { DirectoryPicker } from "@/components/directory-picker"
@@ -18,6 +18,9 @@ import { ContextUsage, PlanButton, QuotaWarning } from "@/components/plan-panel"
 import { SessionTitle } from "@/components/session-title"
 import { nearestLimit } from "@/lib/quota"
 import { PromptInput } from "@/components/prompt-input"
+import { RepoChip, RepoSelect } from "@/components/repo-chip"
+import { ReviewPanel } from "@/components/review-panel"
+import { FilesChip, FilesPanel } from "@/components/files-panel"
 import { ResizeHandle } from "@/components/resize-handle"
 import { RightBar, type RightPanel } from "@/components/right-bar"
 import { SessionSidebar } from "@/components/session-sidebar"
@@ -107,8 +110,17 @@ export function App() {
   // for the conversation.
   const [panelChoice, setPanelChoice] = useState<{ conversation: number; value: RightPanel | null } | null>(null)
   const userPanel = panelChoice?.conversation === agent.conversation ? panelChoice.value : undefined
-  // Not over the chat: only where it fits beside it.
-  const autoPanel: RightPanel | null = agent.changes && agent.changesSeen && !overlay ? "git" : null
+  // Not over the chat: only where it fits beside it. The Git panel opens when the agent changed
+  // files in a repository, else the Files panel when it wrote files outside git.
+  const hasReview = Boolean(agent.changes) || agent.repos.length > 0
+  const filesWritten = agent.workFiles.filter((f) => f.written).length
+  const autoPanel: RightPanel | null = overlay
+    ? null
+    : agent.changesSeen && hasReview
+      ? "git"
+      : agent.filesSeen && filesWritten > 0
+        ? "files"
+        : null
   const requestedPanel = userPanel !== undefined ? userPanel : autoPanel
   // The subagent shown in the subagent panel: the one opened last, else the newest.
   const [subagentChoice, setSubagentChoice] = useState<{ conversation: number; id: string } | null>(null)
@@ -117,9 +129,17 @@ export function App() {
   const shownSubagent = chosenSubagent ?? subagentList.at(-1)
   const hasPrompts = entries.some((entry) => entry.role === "user" && !entry.choice)
   const shownItems = useMemo(() => groupToolCalls(entries), [entries])
+  // The Git panel's tab; Review (every repository) first.
+  const [gitTab, setGitTab] = useState<GitTab>("review")
+  // Without a repository only Review has something to show.
+  const shownGitTab: GitTab = agent.changes ? gitTab : "review"
+  const reviewCount = agent.repos.reduce((sum, repo) => sum + repo.files, 0)
+  // "Mention" in the Files panel: text for the prompt box.
+  const [promptInsert, setPromptInsert] = useState<{ text: string; count: number } | undefined>(undefined)
   // The git panel needs a repository, the subagent panel a subagent, the outline prompts.
   const activePanel =
-    (requestedPanel === "git" && !agent.changes) ||
+    (requestedPanel === "git" && !hasReview) ||
+    (requestedPanel === "files" && agent.workFiles.length === 0) ||
     (requestedPanel === "subagent" && !shownSubagent) ||
     (requestedPanel === "outline" && !hasPrompts)
       ? null
@@ -146,7 +166,11 @@ export function App() {
   // The terminal is started when first opened and then kept (its shell runs while it is hidden).
   const [terminalUsed, setTerminalUsed] = useState(false)
   const togglePanel = (panel: RightPanel) => {
-    if (activePanel !== panel && panel === "git") agent.refreshChanges()
+    if (activePanel !== panel && panel === "git") {
+      agent.refreshChanges()
+      // New clones under the folder show up too.
+      agent.refreshRepos()
+    }
     if (panel === "terminal") setTerminalUsed(true)
     setPanelChoice({ conversation: agent.conversation, value: activePanel === panel ? null : panel })
   }
@@ -169,7 +193,8 @@ export function App() {
     }
     const available =
       action === "terminal" ||
-      (action === "git" && Boolean(agent.changes)) ||
+      (action === "git" && hasReview) ||
+      (action === "files" && agent.workFiles.length > 0) ||
       (action === "outline" && hasPrompts) ||
       (action === "subagent" && Boolean(shownSubagent))
     if (!available) return
@@ -373,8 +398,10 @@ export function App() {
       />
       <RightBar
         active={activePanel}
-        hasGit={Boolean(agent.changes)}
-        changed={agent.changes?.files.length ?? 0}
+        hasGit={hasReview}
+        changed={reviewCount}
+        filesWritten={filesWritten}
+        files={agent.workFiles.length}
         subagents={subagentList.length}
         subagentsWorking={subagentList.filter(isSubagentActive).length}
         outline={hasPrompts}
@@ -608,7 +635,8 @@ export function App() {
               {(agent.gitBranch || agent.plan.length > 0 || nearestLimit(agent.quota) || agent.usage) && (
                 // Wraps on narrow windows: the right-hand group moves to a line of its own.
                 <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 pb-1">
-                  {agent.gitBranch && (
+                  {/* The folder's own repository only: elsewhere a branch would belong to another folder. */}
+                  {agent.gitBranch && agent.folderRepo !== null && agent.selectedRepo === agent.folderRepo && (
                     <BranchPicker
                       branch={agent.gitBranch}
                       branches={agent.gitBranches}
@@ -620,20 +648,15 @@ export function App() {
                       onCreateEdit={agent.clearBranchCreate}
                     />
                   )}
-                  {agent.changes && (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      aria-expanded={activePanel === "git"}
-                      title="Show the files that differ from the last commit"
-                      onClick={() => togglePanel("git")}
-                      className="shrink-0 font-mono text-muted-foreground hover:text-foreground"
-                    >
-                      <FileDiffIcon />
-                      {agent.changes.files.length === 0
-                        ? "No changes"
-                        : `${agent.changes.files.length}${agent.changes.truncated ? "+" : ""} changed`}
-                    </Button>
+                  {hasReview && (
+                    <RepoChip
+                      repos={agent.repos}
+                      open={activePanel === "git"}
+                      onToggle={() => togglePanel("git")}
+                    />
+                  )}
+                  {filesWritten > 0 && (
+                    <FilesChip files={agent.workFiles} open={activePanel === "files"} onToggle={() => togglePanel("files")} />
                   )}
                   <PlanButton plan={agent.plan} running={running} />
                   {/* How much room is left: the account's plan limit when one is close, and the
@@ -656,6 +679,7 @@ export function App() {
                 queue={agent.queue}
                 onRemoveQueued={agent.removeQueued}
                 returned={agent.returned}
+                insert={promptInsert}
                 cwd={cwd}
                 takesImages={session?.images ?? false}
                 pickers={{
@@ -735,10 +759,41 @@ export function App() {
             )}
           >
             <div className={cn("h-full", shownPanel !== "git" && "hidden")}>
-            {agent.changes && (
+            {hasReview && (
+              <div className={cn("h-full", shownGitTab !== "review" && "hidden")}>
+                <ReviewPanel
+                  key={agent.conversation}
+                  header={
+                    <GitPanelHeader
+                      tab="review"
+                      onTab={setGitTab}
+                      tabs={agent.changes ? undefined : ["review"]}
+                      counts={{ review: reviewCount, changes: agent.changes?.files.length }}
+                      onClose={() => togglePanel("git")}
+                    />
+                  }
+                  repos={agent.repos}
+                  cwd={cwd}
+                  entries={entries}
+                  subagents={agent.subagents}
+                  running={running}
+                  diffs={agent.reviewDiffs}
+                  seen={agent.seenChanges}
+                  onRequestDiff={agent.requestReviewDiff}
+                  onCommit={(root) => {
+                    if (root !== agent.selectedRepo) agent.selectRepo(root)
+                    setGitTab("changes")
+                  }}
+                />
+              </div>
+            )}
+            {agent.changes && shownGitTab !== "review" && (
               <ChangesPanel
+                tab={shownGitTab}
+                onTab={setGitTab}
+                reviewCount={reviewCount}
                 // A new form after each commit: its message and ticks are used up.
-                key={`${agent.commit.count}-${agent.stashResult.count}`}
+                key={`${agent.changesRepo}-${agent.commit.count}-${agent.stashResult.count}`}
                 changes={agent.changes}
                 touched={agent.touched}
                 diff={agent.diff}
@@ -783,9 +838,30 @@ export function App() {
                   onRequestDiff: agent.requestCommitDiff,
                 }}
                 onClose={() => togglePanel("git")}
+                repo={
+                  agent.repos.length > 1 ? (
+                    <RepoSelect repos={agent.repos} selected={agent.selectedRepo} onSelect={agent.selectRepo} />
+                  ) : null
+                }
               />
             )}
             </div>
+            {shownPanel === "files" && (
+              <FilesPanel
+                files={agent.workFiles}
+                cwd={cwd}
+                entries={entries}
+                subagents={agent.subagents}
+                running={running}
+                seen={agent.seenChanges}
+                contents={agent.fileContents}
+                onRequestFile={agent.requestFile}
+                onPin={agent.pinFile}
+                pinResult={agent.pinResult}
+                onMention={(text) => setPromptInsert((prev) => ({ text, count: (prev?.count ?? 0) + 1 }))}
+                onClose={() => togglePanel("files")}
+              />
+            )}
             {shownPanel === "outline" && (
               <OutlinePanel nav={nav} onClose={() => togglePanel("outline")} />
             )}

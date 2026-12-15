@@ -35,7 +35,11 @@ function join(dir: string, name: string) {
 declare global {
   interface Window {
     /** Set by the Electron preload script; absent in a browser. */
-    myCodeDesktop?: { pickDirectory: (defaultPath: string | null) => Promise<string | null> }
+    myCodeDesktop?: {
+      pickDirectory: (defaultPath: string | null) => Promise<string | null>
+      openPath?: (file: string) => Promise<string>
+      showItemInFolder?: (file: string) => Promise<void>
+    }
   }
 }
 

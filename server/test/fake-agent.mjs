@@ -535,6 +535,53 @@ const app = acp
     }
 
     // Like an agent that writes a file and keeps working for a moment afterwards.
+    // "shell-in /abs/dir": a shell command that writes a file in that folder; the tool call names
+    // only the command (as Claude Code's Bash and Kiro's execute_bash do).
+    if (text.startsWith("shell-in ") || text.startsWith("shell-look ") || text.startsWith("shell-write ")) {
+      const look = text.startsWith("shell-look ")
+      // shell-write: a heredoc to an absolute path, as agents write documents with a shell.
+      const writeTo = text.startsWith("shell-write ") ? text.slice("shell-write ".length) : null
+      const dir = writeTo ? path.dirname(writeTo) : text.slice(text.indexOf(" ") + 1)
+      const update = (u) =>
+        client.notify(acp.methods.client.session.update, { sessionId: params.sessionId, update: u })
+      const rawInput = {
+        command: writeTo ? `cat > ${writeTo} <<'EOF'\nx\nEOF` : look ? `ls ${dir}` : `cd ${dir} && echo x > shell.txt`,
+      }
+      await update({ sessionUpdate: "tool_call", toolCallId: "sh1", title: "Bash", kind: "execute", status: "in_progress", rawInput })
+      if (!look) writeFileSync(writeTo ?? path.join(dir, "shell.txt"), "x\n")
+      await update({ sessionUpdate: "tool_call_update", toolCallId: "sh1", status: "completed", rawInput })
+      await say("done")
+      return { stopReason: "end_turn" }
+    }
+
+    // "read-file /abs/file": a read tool call on that file (Claude Code's Read, Kiro's fs_read).
+    if (text.startsWith("read-file ")) {
+      const file = text.slice("read-file ".length)
+      const update = (u) =>
+        client.notify(acp.methods.client.session.update, { sessionId: params.sessionId, update: u })
+      await update({ sessionUpdate: "tool_call", toolCallId: "r1", title: "Read", kind: "read", status: "in_progress", locations: [{ path: file }] })
+      await update({ sessionUpdate: "tool_call_update", toolCallId: "r1", status: "completed" })
+      await say("read")
+      return { stopReason: "end_turn" }
+    }
+
+    // "write-to /abs/file": an edit outside the folder, reported with a diff on its absolute path.
+    if (text.startsWith("write-to ")) {
+      const file = text.slice("write-to ".length)
+      const update = (u) =>
+        client.notify(acp.methods.client.session.update, { sessionId: params.sessionId, update: u })
+      await update({ sessionUpdate: "tool_call", toolCallId: "w2", title: "Write File", kind: "edit", status: "in_progress" })
+      writeFileSync(file, "far\n")
+      await update({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "w2",
+        status: "completed",
+        content: [{ type: "diff", path: file, oldText: null, newText: "far\n" }],
+      })
+      await say("written")
+      return { stopReason: "end_turn" }
+    }
+
     if (text === "write") {
       const update = (u) =>
         client.notify(acp.methods.client.session.update, { sessionId: params.sessionId, update: u })

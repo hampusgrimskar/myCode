@@ -234,6 +234,7 @@ export function DiffView({
   path,
   context = null,
   split = false,
+  wrap = false,
   blocks,
 }: {
   lines: DiffLine[]
@@ -246,6 +247,8 @@ export function DiffView({
   context?: number | null
   /** The old and new file side by side, instead of one column. */
   split?: boolean
+  /** Long lines wrap in one column too, instead of making the view wider. */
+  wrap?: boolean
   /** A checkbox at the start of each block of changes, to commit only some of them. */
   blocks?: BlockPicker
 }) {
@@ -388,7 +391,7 @@ export function DiffView({
   }
 
   return (
-    <div className="min-w-max py-1 font-mono text-xs leading-5">
+    <div className={cn("py-1 font-mono text-xs leading-5", wrap ? "w-full" : "min-w-max")}>
       {rows.map((row) => {
         if (row.type === "fold") return foldButton(row)
         const index = row.index
@@ -407,7 +410,7 @@ export function DiffView({
             <span className="w-4 shrink-0 text-muted-foreground select-none">
               {MARK[line.kind]}
             </span>
-            <Code line={line} tokens={tokensOf(index)} />
+            <Code line={line} tokens={tokensOf(index)} wrap={wrap} />
           </div>
         )
       })}
@@ -427,7 +430,7 @@ function Code({
   wrap?: boolean
 }) {
   const layout = wrap
-    ? "min-w-0 pr-2 break-all whitespace-pre-wrap"
+    ? "min-w-0 pr-2 whitespace-pre-wrap [overflow-wrap:anywhere]"
     : "pr-4 whitespace-pre"
   if (tokens && line.text) {
     return (

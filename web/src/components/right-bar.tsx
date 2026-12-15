@@ -1,4 +1,4 @@
-import { BotIcon, GitBranchIcon, SquareTerminalIcon, TableOfContentsIcon } from "lucide-react"
+import { BotIcon, FilesIcon, GitBranchIcon, SquareTerminalIcon, TableOfContentsIcon } from "lucide-react"
 import type { ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -6,7 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { formatBinding, useKeybinds } from "@/lib/keybinds"
 import { cn } from "@/lib/utils"
 
-export type RightPanel = "git" | "terminal" | "subagent" | "outline"
+export type RightPanel = "git" | "files" | "terminal" | "subagent" | "outline"
 
 interface RightBarProps {
   /** The panel that is open, if any. */
@@ -15,6 +15,9 @@ interface RightBarProps {
   hasGit: boolean
   /** Files changed since the last commit, shown on the git button. */
   changed: number
+  /** The conversation's working set: files written (on the button) and in all; none: no button. */
+  filesWritten: number
+  files: number
   /** Subagents of the conversation, and how many of them work; none: no subagent button. */
   subagents: number
   subagentsWorking: number
@@ -77,7 +80,7 @@ function BarButton({
  * The narrow bar at the right edge of the window: one button per panel that can open on the
  * right (Git, Terminal, the conversation's Outline, and Subagents once the agent started one).
  */
-export function RightBar({ active, hasGit, changed, subagents, subagentsWorking, outline, onToggle }: RightBarProps) {
+export function RightBar({ active, hasGit, changed, filesWritten, files, subagents, subagentsWorking, outline, onToggle }: RightBarProps) {
   return (
     <nav
       aria-label="Panels"
@@ -96,6 +99,23 @@ export function RightBar({ active, hasGit, changed, subagents, subagentsWorking,
           {changed > 0 && (
             <span className="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] leading-4 text-primary-foreground">
               {changed > 99 ? "99+" : changed}
+            </span>
+          )}
+        </BarButton>
+      )}
+      {files > 0 && (
+        <BarButton
+          panel="files"
+          label={active === "files" ? "Hide files" : "Show files"}
+          name="Files"
+          hint={`${filesWritten} written · ${files - filesWritten} read or pinned`}
+          active={active === "files"}
+          onClick={() => onToggle("files")}
+        >
+          <FilesIcon />
+          {filesWritten > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] leading-4 text-primary-foreground">
+              {filesWritten > 99 ? "99+" : filesWritten}
             </span>
           )}
         </BarButton>

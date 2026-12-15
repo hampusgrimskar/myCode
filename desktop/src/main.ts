@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import { existsSync, statSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron"
@@ -123,6 +124,19 @@ app.whenReady().then(async () => {
     const win = BrowserWindow.fromWebContents(event.sender)
     const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
     return result.canceled ? null : (result.filePaths[0] ?? null)
+  })
+
+  // The Files panel: a file of the conversation in its default app, or in Finder. Absolute paths
+  // of existing files only (the page cannot name a URL or a program to run).
+  const existingFile = (file: unknown) =>
+    typeof file === "string" && path.isAbsolute(file) && existsSync(file) && statSync(file).isFile() ? file : null
+  ipcMain.handle("open-path", async (_event, file: unknown) => {
+    const target = existingFile(file)
+    return target ? shell.openPath(target) : "Not an existing file"
+  })
+  ipcMain.handle("show-item-in-folder", (_event, file: unknown) => {
+    const target = existingFile(file)
+    if (target) shell.showItemInFolder(target)
   })
 
   // The backend runs inside the Electron main process.

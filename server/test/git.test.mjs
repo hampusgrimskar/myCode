@@ -24,6 +24,9 @@ import {
   gitSync,
   gitStatus,
   gitSwitch,
+  findRepos,
+  gitRepoOf,
+  gitRepoSummary,
 } from "../dist/git.js"
 
 const git = (cwd, ...args) =>
@@ -709,5 +712,48 @@ describe("gitCommit with parts", () => {
     await assert.rejects(gitCommit(repo, ["n.txt"], "x", [{ path: "f.txt", blocks: [0], total: 1 }]), /Tick f\.txt/)
     assert.equal(git(repo, "rev-list", "--count", "HEAD"), "1")
     assert.equal(git(repo, "diff", "--cached", "--name-only"), "")
+  })
+})
+
+describe("several repositories", () => {
+  let dir
+  before(async () => {
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-repos-")))
+    for (const repo of ["one", "group/two", "group/deep/three", "node_modules/dep", ".hidden/four"]) {
+      await mkdir(path.join(dir, repo), { recursive: true })
+      git(path.join(dir, repo), "init", "--quiet", "--initial-branch=main")
+    }
+    git(path.join(dir, "one"), "commit", "--quiet", "--allow-empty", "-m", "first")
+    await writeFile(path.join(dir, "one", "a.txt"), "1\n2\n")
+  })
+  after(() => rm(dir, { recursive: true, force: true }))
+
+  test("findRepos looks two levels down, not in hidden folders or node_modules", async () => {
+    assert.deepEqual(await findRepos(dir), [path.join(dir, "group/two"), path.join(dir, "one")])
+    assert.deepEqual(await findRepos(dir, 3), [
+      path.join(dir, "group/deep/three"),
+      path.join(dir, "group/two"),
+      path.join(dir, "one"),
+    ])
+  })
+
+  test("gitRepoOf finds the repository of a file that does not exist yet", async () => {
+    assert.equal(await gitRepoOf(path.join(dir, "one", "new", "deeper", "x.ts")), path.join(dir, "one"))
+    assert.equal(await gitRepoOf(path.join(dir, "loose.txt")), null)
+  })
+
+  test("gitRepoSummary counts the changed files and lines", async () => {
+    const summary = await gitRepoSummary(path.join(dir, "one"))
+    assert.deepEqual(summary, {
+      root: path.join(dir, "one"),
+      name: "one",
+      branch: "main",
+      files: 1,
+      added: 2,
+      removed: 0,
+      truncated: false,
+      changes: [{ path: "a.txt", status: "?", added: 2, removed: 0, mtime: summary.changes[0].mtime }],
+    })
+    assert.equal(await gitRepoSummary(dir), null)
   })
 })

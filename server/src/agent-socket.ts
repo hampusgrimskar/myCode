@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import { open, stat } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { WebSocket } from "ws"
@@ -19,6 +20,7 @@ import { titleFromReply } from "./reply-title.js"
 import { previewFromReply } from "./reply-preview.js"
 import {
   GitError,
+  findRepos,
   gitBranch,
   gitBranches,
   gitCommit,
@@ -32,6 +34,10 @@ import {
   gitPull,
   gitPush,
   gitRemoteBranches,
+  gitRepoAt,
+  gitRepoOf,
+  gitRepoRoot,
+  gitRepoSummary,
   gitSync,
   gitStashAction,
   gitStashList,
@@ -39,8 +45,11 @@ import {
   gitStatus,
   gitSwitch,
   type CommitPart,
+  type RepoSummary,
 } from "./git.js"
-import type { SessionStore } from "./session-store.js"
+import type { ToolCallInfo } from "./tool-calls.js"
+import { commandPaths } from "./command-paths.js"
+import type { SessionStore, WorkFile } from "./session-store.js"
 import type { ChoiceCache } from "./model-cache.js"
 import type { AppSettings, SettingsStore } from "./settings-store.js"
 
@@ -68,9 +77,21 @@ import type { AppSettings, SettingsStore } from "./settings-store.js"
  *                                              --ff-only / git push (the first push sets the
  *                                              upstream; never forces); the answer is
  *                                              "sync_result", then "git" and "changes"
- *   { type: "get_diff", path }                 the diff of a changed file (handled at once, also
- *                                              while a reply runs)
+ *   { type: "get_diff", path, repo? }          the diff of a changed file of the panel's repository,
+ *                                              or of `repo` (a root of "repos"; the answer names it
+ *                                              too) (handled at once, also while a reply runs)
+ *   { type: "get_file", path }                 the text of a file of "files" (at most 512 KB); the
+ *                                              answer is "file_content" (at once)
+ *   { type: "pin_file", path, pinned }         keep a file (absolute, ~/ or relative to the folder)
+ *                                              in "files", or no longer; answered with "pin_result"
+ *                                              { path } or { path, error }, then "files" (at once)
  *   { type: "refresh_changes" }                send "changes" again (at once)
+ *   { type: "select_repo", root }              point the Git panel (changes, diffs, history,
+ *                                              stash, branch, commit, ...) at this repository of
+ *                                              "repos"; the answer is "git", "changes", "repos".
+ *                                              A new folder or conversation goes back to the default
+ *   { type: "refresh_repos" }                  look for repositories under the folder again and
+ *                                              send "repos" (at once)
  *   { type: "refresh_lists", connectorId }     ask that agent for its models and its global agent
  *                                              configs with a process of its own, in the home folder
  *                                              (at once, also while a reply runs); answered with
@@ -184,7 +205,8 @@ import type { AppSettings, SettingsStore } from "./settings-store.js"
  *                                              far is sent again (also permission_request and
  *                                              permission_answered), then "session", then
  *                                              "turn_start", and the reply goes on live
- *   { type: "changes", files, truncated }      the changed files of the repository (git status;
+ *   { type: "changes", repo, files, truncated }   the changed files of the repository the Git panel
+ *                                              shows (repo: the folder git ran in; git status;
  *                                              files: [{ path, status M|A|D|?|U, added, removed,
  *                                              mtime }], null outside a repo); sent when they
  *                                              change: after each finished tool call, about
@@ -214,6 +236,26 @@ import type { AppSettings, SettingsStore } from "./settings-store.js"
  *   { type: "commit_diff", hash, path, text, binary, partial }   answer to get_commit_diff, like
  *                                              "diff"; or { hash, path, error }
  *   { type: "cwd", path }                      the directory changed; the session restarts there
+ *   { type: "repos", repos, selected, folderRepo }   the repositories of the conversation: the folder's
+ *                                              own, those in the folders one or two levels under
+ *                                              it, and those its agent changed files in
+ *                                              (StoredSession.repos); repos: [{ root, name, branch,
+ *                                              files, added, removed, truncated, changes }]
+ *                                              (changes: the files as in "changes"); selected = the
+ *                                              root the Git panel shows (null: none); folderRepo =
+ *                                              the root of the folder's own repository (null: the
+ *                                              folder is in none). Sent when it
+ *                                              differs, after each lookup of "changes"
+ *   { type: "files", files }                   the conversation's files outside git (the Files panel;
+ *                                              files in a repository are in "repos"):
+ *                                              [{ path, name, dir, exists, size, mtime, written?,
+ *                                              created?, read?, pinned? }]: files its agent wrote
+ *                                              (edit tool calls; files a shell command names that
+ *                                              were written during the reply) or read (read tool
+ *                                              calls), and files the user pinned
+ *                                              (StoredSession.files). Sent when it differs: after
+ *                                              each lookup of "changes", and when one is added
+ *   { type: "file_content", path, text, binary, truncated }   answer to get_file; or { path, error }
  *   { type: "git", branch, branches, remoteBranches, sync }   git branch of the directory
  *                                              (short hash when detached, null outside a repo),
  *                                              its local branches, the remote branches without a
@@ -283,8 +325,12 @@ export type ClientMessage =
   | { type: "fetch" }
   | { type: "pull" }
   | { type: "push" }
-  | { type: "get_diff"; path: string }
+  | { type: "get_diff"; path: string; repo?: string }
+  | { type: "get_file"; path: string }
+  | { type: "pin_file"; path: string; pinned: boolean }
   | { type: "refresh_changes" }
+  | { type: "select_repo"; root: string }
+  | { type: "refresh_repos" }
   | { type: "refresh_lists"; connectorId: string }
   | { type: "set_settings"; settings: AppSettings }
   | { type: "get_log"; all?: boolean }
@@ -399,6 +445,11 @@ export function folderNote(folder: string) {
   )
 }
 
+/** A conversation's Files panel lists at most this many files. */
+const MAX_WORK_FILES = 500
+/** The Files panel shows at most this much of a file. */
+const MAX_FILE_BYTES = 512 * 1024
+
 /** How often the changed files are looked up while a reply runs. */
 const CHANGES_POLL_MS = 1500
 /** How long an agent may take to start and report its lists (refresh_lists). */
@@ -422,6 +473,14 @@ interface Slot {
   queue: Array<{ id: string; text: string; images: Image[] }>
   /** Latest state the agent reported, by message type (sent again when shown again). */
   state: Map<string, Record<string, unknown>>
+  /** Roots of the repositories its agent changed files in (StoredSession.repos). */
+  repos: string[]
+  /** Its working set, by absolute path (StoredSession.files; the Files panel). */
+  files: Map<string, WorkFile>
+  /** Files a running tool call may write that did not exist when it started (they are created). */
+  missing: Set<string>
+  /** When the running (or last) reply started (ms), to tell which files a shell command changed. */
+  turnStarted: number
 }
 
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
@@ -445,6 +504,55 @@ function readImages(value: unknown): Image[] {
 function readMessageIds(value: unknown): MessageId[] {
   if (!Array.isArray(value)) return []
   return value.filter((m): m is MessageId => typeof m?.id === "string" && typeof m?.hash === "string")
+}
+
+/** The repository roots stored with a session (absolute paths only). */
+function readRepos(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((r): r is string => typeof r === "string" && path.isAbsolute(r))
+}
+
+/** The working set stored with a session; a plain path (an older entry) was written. */
+function readWorkFiles(value: unknown): Map<string, WorkFile> {
+  const files = new Map<string, WorkFile>()
+  if (!Array.isArray(value)) return files
+  for (const entry of value) {
+    const file: WorkFile | null =
+      typeof entry === "string"
+        ? { path: entry, written: true }
+        : typeof entry?.path === "string"
+          ? {
+              path: entry.path,
+              ...(entry.written === true ? { written: true } : {}),
+              ...(entry.created === true ? { created: true } : {}),
+              ...(entry.read === true ? { read: true } : {}),
+              ...(entry.pinned === true ? { pinned: true } : {}),
+            }
+          : null
+    if (file && path.isAbsolute(file.path) && files.size < MAX_WORK_FILES) files.set(file.path, file)
+  }
+  return files
+}
+
+/** The files a finished tool call read (read tools name them), as absolute paths. */
+function readPaths(call: ToolCallInfo, base: string): string[] {
+  if (call.kind !== "read" || !call.path) return []
+  const file = call.path.startsWith("file://") ? call.path.slice(7) : call.path
+  return [path.resolve(base, file)]
+}
+
+/** Files a finished tool call changed, with whether it created them (no old text in its diff). */
+function writtenPaths(call: ToolCallInfo, base: string): Array<{ file: string; created: boolean }> {
+  const resolve = (file: string) => path.resolve(base, file.startsWith("file://") ? file.slice(7) : file)
+  const created = new Set(call.diffs.filter((d) => d.oldText === null).map((d) => resolve(d.path)))
+  return changedPaths(call, base).map((file) => ({ file, created: created.has(file) }))
+}
+
+/** Files a finished tool call changed (or names, for tools that change files), as absolute paths. */
+function changedPaths(call: ToolCallInfo, base: string): string[] {
+  const editing = call.kind === "edit" || call.kind === "delete" || call.kind === "move"
+  const files = [...call.diffs.map((d) => d.path), ...(editing && call.path ? [call.path] : [])]
+  return [...new Set(files.map((file) => path.resolve(base, file.startsWith("file://") ? file.slice(7) : file)))]
 }
 
 /** The messages of a session that make up its conversation (kept to show it again). */
@@ -506,16 +614,291 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   const send = (message: object) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
   }
-  /** Sends the git branch of the working directory (the agent may switch it during a turn). */
+
+  /**
+   * The repository the Git panel shows, picked with select_repo; null = the default one (see
+   * repoDir). Set back to null when the folder or the conversation changes.
+   */
+  let selectedRepo: string | null = null
+  /** The repositories of the folder, looked up once per folder (refresh_repos looks again). */
+  let workspaceRepos: { folder: string; repos: Promise<string[]> } | null = null
+  /** The repository of each folder of a changed file, so a tool call costs no git call twice. */
+  const repoOfDir = new Map<string, Promise<string | null>>()
+  /** The repository a file is in (by its folder, looked up once), or null. */
+  function repoOfFile(file: string) {
+    const dir = path.dirname(file)
+    let root = repoOfDir.get(dir)
+    if (!root) {
+      root = gitRepoOf(file)
+      repoOfDir.set(dir, root)
+    }
+    return root
+  }
+
+  /** The folder's own repository, then the ones in the folders under it, as git names their roots. */
+  function scanWorkspace(force = false) {
+    if (force || !workspaceRepos || workspaceRepos.folder !== cwd) {
+      const folder = cwd
+      const repos = (async () => {
+        const own = await gitRepoRoot(folder)
+        const below = await Promise.all((await findRepos(folder)).map(gitRepoRoot))
+        return [...new Set([own, ...below].filter((root): root is string => root !== null))]
+      })()
+      workspaceRepos = { folder, repos }
+    }
+    return workspaceRepos.repos
+  }
+
+  /** The repositories of the conversation on screen: its folder's, then the ones its agent changed files in. */
+  async function knownRepos() {
+    return [...new Set([...(await scanWorkspace()), ...(view?.repos ?? [])])]
+  }
+
+  /** Where the Git panel's git commands run: the picked repository, else the folder's, else the first one known. */
+  async function repoDir() {
+    if (selectedRepo) return selectedRepo
+    return (await gitRepoRoot(cwd)) ?? (await knownRepos())[0] ?? cwd
+  }
+
+  /**
+   * Adds what a finished tool call worked on: the files it wrote or read to the slot's working
+   * set (the Files panel), and the repositories of the files it changed.
+   */
+  async function noteRepos(slot: Slot, call: ToolCallInfo) {
+    const base = slot.session?.cwd ?? cwd
+    let reposAdded = false
+    let filesChanged = false
+    const rootOf = (target: string, lookup: (target: string) => Promise<string | null>) => {
+      let root = repoOfDir.get(target)
+      if (!root) {
+        root = lookup(target)
+        repoOfDir.set(target, root)
+      }
+      return root
+    }
+    const add = (root: string | null) => {
+      if (!root || slot.repos.includes(root)) return
+      slot.repos.push(root)
+      reposAdded = true
+    }
+    const mark = (file: string, flags: Omit<WorkFile, "path">) => {
+      const known = slot.files.get(file)
+      if (!known && slot.files.size >= MAX_WORK_FILES) return
+      const next: WorkFile = { ...(known ?? { path: file }) }
+      if (flags.written) next.written = true
+      // Created by its first write only (a later "new file" diff of a file it made is the same).
+      if (flags.created && !known?.written) next.created = true
+      if (flags.read) next.read = true
+      if (JSON.stringify(next) === JSON.stringify(known)) return
+      slot.files.set(file, next)
+      filesChanged = true
+    }
+    for (const { file, created } of writtenPaths(call, base)) {
+      const root = await rootOf(path.dirname(file), () => gitRepoOf(file))
+      add(root)
+      // Files in a repository are the Git panel's; the Files panel has the others.
+      if (!root) mark(file, { written: true, created: created || slot.missing.delete(file) })
+    }
+    for (const file of readPaths(call, base)) {
+      if (!(await rootOf(path.dirname(file), () => gitRepoOf(file)))) mark(file, { read: true })
+    }
+    // A shell command may change files anywhere: the repositories of the absolute paths it names
+    // join when they have uncommitted changes (one it only read from would be noise); a file it
+    // names outside git joins the working set when it was written during this reply.
+    if (call.command) {
+      for (const target of commandPaths(call.command)) {
+        const root = await rootOf(target, gitRepoAt)
+        const info = await stat(target).catch(() => null)
+        if (!root && info?.isFile() && info.mtimeMs >= slot.turnStarted - 1000) {
+          // Created: missing when the command started, or born during this reply (where the file
+          // system keeps a birth time; the command may have run before that check).
+          const born = info.birthtimeMs > 0 && info.birthtimeMs >= slot.turnStarted - 1000
+          mark(target, { written: true, created: slot.missing.delete(target) || born })
+        }
+        if (!root || slot.repos.includes(root)) continue
+        if (((await gitRepoSummary(root))?.files ?? 0) > 0) add(root)
+      }
+    }
+    if (!reposAdded && !filesChanged) return
+    await storeWork(slot)
+    if (slot !== view) return
+    if (reposAdded) void sendRepos()
+    if (filesChanged) void sendFiles()
+  }
+
+  /**
+   * A tool call that has not run yet (pending or in progress): the files it names that do not
+   * exist now. When it has run and wrote one of them, it created it (see noteRepos).
+   */
+  async function noteMissing(slot: Slot, call: ToolCallInfo) {
+    const base = slot.session?.cwd ?? cwd
+    const targets = [
+      ...(call.kind === "edit" && call.path ? [path.resolve(base, call.path)] : []),
+      ...(call.command ? commandPaths(call.command) : []),
+    ]
+    for (const target of targets) {
+      if (slot.missing.has(target) || slot.files.get(target)?.written) continue
+      if (!(await stat(target).catch(() => null))) slot.missing.add(target)
+    }
+  }
+
+  /** Saves a slot's repositories and working set with its session. */
+  async function storeWork(slot: Slot) {
+    if (!slot.session) return
+    await sessionStore.update(slot.session.connector.id, slot.session.id, {
+      repos: slot.repos,
+      files: [...slot.files.values()],
+    })
+  }
+
+  /** What the Files panel shows of a file: the working set's flags and the file now. */
+  async function workFile(file: WorkFile) {
+    const info = await stat(file.path).catch(() => null)
+    return {
+      ...file,
+      name: path.basename(file.path),
+      dir: path.dirname(file.path),
+      exists: info?.isFile() ?? false,
+      size: info?.isFile() ? info.size : null,
+      mtime: info?.isFile() ? Math.round(info.mtimeMs) : null,
+    }
+  }
+
+  /** The last "files" message, so only differences are sent. */
+  let lastFiles = ""
+  let filesBusy = false
+  let filesAgain = false
+
+  /** Sends the working set of the conversation on screen (the Files panel) when it differs (`force`: also when not). */
+  async function sendFiles(force = false) {
+    if (force) lastFiles = ""
+    if (filesBusy) {
+      filesAgain = true
+      return
+    }
+    filesBusy = true
+    try {
+      do {
+        filesAgain = false
+        const slot = view
+        // Older working sets may hold files in a repository: those stay out (unless pinned).
+        const kept = await Promise.all(
+          [...(slot?.files.values() ?? [])].map(async (f) => (f.pinned || !(await repoOfFile(f.path)) ? f : null))
+        )
+        const files = await Promise.all(kept.filter((f): f is WorkFile => f !== null).map(workFile))
+        if (slot !== view || socket.readyState !== socket.OPEN) continue
+        const message = { type: "files", files }
+        const json = JSON.stringify(message)
+        if (json !== lastFiles) {
+          lastFiles = json
+          send(message)
+        }
+      } while (filesAgain)
+    } finally {
+      filesBusy = false
+    }
+  }
+
+  /** pin_file: the user keeps a file in the Files panel (or no longer does). */
+  async function pinFile(file: unknown, pinned: unknown) {
+    const slot = view
+    if (!slot || typeof file !== "string" || typeof pinned !== "boolean") {
+      send({ type: "pin_result", error: "Expected { type: 'pin_file', path, pinned }" })
+      return
+    }
+    const target = file.startsWith("~/") ? path.join(homeDir, file.slice(2)) : path.resolve(slot.session?.cwd ?? cwd, file)
+    const known = slot.files.get(target)
+    if (pinned) {
+      const info = await stat(target).catch(() => null)
+      if (!info?.isFile()) {
+        send({ type: "pin_result", path: file, error: `No file at ${target}` })
+        return
+      }
+      if (!known && slot.files.size >= MAX_WORK_FILES) {
+        send({ type: "pin_result", path: file, error: "Too many files in this conversation" })
+        return
+      }
+      slot.files.set(target, { ...(known ?? { path: target }), pinned: true })
+    } else if (known) {
+      const { pinned: _, ...rest } = known
+      // A file that is only pinned leaves the list.
+      if (rest.written || rest.read) slot.files.set(target, rest)
+      else slot.files.delete(target)
+    }
+    send({ type: "pin_result", path: target })
+    await storeWork(slot)
+    await sendFiles()
+  }
+
+  /** A file of the working set as text, for the Files panel (only those: the path comes from the UI). */
+  async function sendFileContent(file: unknown) {
+    const base = { type: "file_content", path: file }
+    try {
+      if (typeof file !== "string" || !view?.files.has(file)) throw new Error("Not a file of this conversation")
+      const handle = await open(file, "r")
+      try {
+        const buffer = Buffer.alloc(MAX_FILE_BYTES + 1)
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+        const bytes = buffer.subarray(0, Math.min(bytesRead, MAX_FILE_BYTES))
+        if (bytes.includes(0)) send({ ...base, text: "", binary: true, truncated: false })
+        else send({ ...base, text: bytes.toString("utf8"), binary: false, truncated: bytesRead > MAX_FILE_BYTES })
+      } finally {
+        await handle.close()
+      }
+    } catch (error) {
+      const missing = (error as NodeJS.ErrnoException)?.code === "ENOENT"
+      send({ ...base, error: missing ? "The file no longer exists." : error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  /** The last "repos" message, so only differences are sent. */
+  let lastRepos = ""
+  let reposBusy = false
+  let reposAgain = false
+
+  /** Sends the repositories of the conversation with their changes, and the one the Git panel shows. */
+  async function sendRepos(force = false) {
+    if (force) lastRepos = ""
+    if (reposBusy) {
+      reposAgain = true
+      return
+    }
+    reposBusy = true
+    try {
+      do {
+        reposAgain = false
+        const folder = cwd
+        const picked = selectedRepo
+        const roots = await knownRepos()
+        const repos = (await Promise.all(roots.map(gitRepoSummary))).filter((r): r is RepoSummary => r !== null)
+        const selected = await gitRepoRoot(await repoDir())
+        const folderRepo = await gitRepoRoot(folder)
+        if (folder !== cwd || picked !== selectedRepo || socket.readyState !== socket.OPEN) continue
+        const message = { type: "repos", repos, selected, folderRepo }
+        const json = JSON.stringify(message)
+        if (json !== lastRepos) {
+          lastRepos = json
+          send(message)
+        }
+      } while (reposAgain)
+    } finally {
+      reposBusy = false
+    }
+  }
+
+  /** Sends the git branch of the repository the panel shows (the agent may switch it during a turn). */
   async function sendGit() {
     const folder = cwd
+    const picked = selectedRepo
+    const dir = await repoDir()
     const [branch, branches, remoteBranches, sync] = await Promise.all([
-      gitBranch(folder),
-      gitBranches(folder),
-      gitRemoteBranches(folder),
-      gitSync(folder),
+      gitBranch(dir),
+      gitBranches(dir),
+      gitRemoteBranches(dir),
+      gitSync(dir),
     ])
-    if (folder === cwd) send({ type: "git", branch, branches, remoteBranches, sync })
+    if (folder === cwd && picked === selectedRepo) send({ type: "git", branch, branches, remoteBranches, sync })
+    void sendRepos()
   }
 
   /** The last "changes" message, so only differences are sent. */
@@ -541,9 +924,16 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       do {
         changesAgain = false
         const folder = cwd
-        const changes = await gitStatus(folder)
-        if (folder !== cwd || socket.readyState !== socket.OPEN) continue
-        const message = { type: "changes", files: changes?.files ?? null, truncated: changes?.truncated ?? false }
+        const picked = selectedRepo
+        const dir = await repoDir()
+        const changes = await gitStatus(dir)
+        if (folder !== cwd || picked !== selectedRepo || socket.readyState !== socket.OPEN) continue
+        const message = {
+          type: "changes",
+          repo: changes ? dir : null,
+          files: changes?.files ?? null,
+          truncated: changes?.truncated ?? false,
+        }
         const json = JSON.stringify(message)
         if (json !== lastChanges) {
           lastChanges = json
@@ -553,6 +943,10 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     } finally {
       changesBusy = false
     }
+    // The Review tab shows every repository, the Files panel the files' sizes: both follow the
+    // same lookups.
+    void sendRepos()
+    void sendFiles()
   }
 
   function scheduleChanges() {
@@ -560,16 +954,25 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     changesDebounce = setTimeout(() => void sendChanges(), CHANGES_DEBOUNCE_MS)
   }
 
-  /** The diff of a changed file. A failure is part of the answer, not an "error" message: that one would stop a running reply in the UI. */
-  async function sendDiff(file: unknown) {
-    if (typeof file !== "string" || !file) {
-      send({ type: "diff", path: file, error: "Expected { type: 'get_diff', path }" })
+  /**
+   * The diff of a changed file, of the panel's repository or (`repo`, the Review tab) of another
+   * repository of the conversation; the answer then names it too. A failure is part of the
+   * answer, not an "error" message: that one would stop a running reply in the UI.
+   */
+  async function sendDiff(file: unknown, repo: unknown) {
+    const named = typeof repo === "string" ? { repo } : {}
+    if (typeof file !== "string" || !file || (repo !== undefined && typeof repo !== "string")) {
+      send({ type: "diff", path: file, ...named, error: "Expected { type: 'get_diff', path, repo? }" })
       return
     }
     try {
-      send({ type: "diff", path: file, ...(await gitDiff(cwd, file)) })
+      if (typeof repo === "string" && !(await knownRepos()).includes(repo)) {
+        throw new GitError(`Not a repository of this conversation: ${repo}`)
+      }
+      const dir = typeof repo === "string" ? repo : await repoDir()
+      send({ type: "diff", path: file, ...named, ...(await gitDiff(dir, file)) })
     } catch (error) {
-      send({ type: "diff", path: file, error: error instanceof Error ? error.message : String(error) })
+      send({ type: "diff", path: file, ...named, error: error instanceof Error ? error.message : String(error) })
     }
   }
 
@@ -585,7 +988,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   /** pull or push; a refusal is an answer. */
   async function syncAction(action: "pull" | "push" | "fetch", run: (folder: string) => Promise<string>) {
     try {
-      send({ type: "sync_result", action, message: await run(cwd) })
+      send({ type: "sync_result", action, message: await run(await repoDir()) })
     } catch (error) {
       if (!(error instanceof GitError)) throw error
       send({ type: "sync_result", action, error: error.message })
@@ -603,7 +1006,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       if (!(error instanceof GitError)) throw error
       send({ type: "stash_result", action, error: error.message })
     } finally {
-      send({ type: "stashes", stashes: (await gitStashList(cwd)) ?? [] })
+      send({ type: "stashes", stashes: (await gitStashList(await repoDir())) ?? [] })
       await sendGit()
       await sendChanges()
     }
@@ -834,9 +1237,18 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     let started: AgentSession | undefined
     const controller = new AbortController()
     starting = { controller, connectorId: connector.id }
-    const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, busy: false, queue: [], state: new Map() }
+    const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, busy: false, queue: [], state: new Map(), repos: [], files: new Map(), missing: new Set(), turnStarted: 0 }
     view = slot
     const stored = openId === undefined ? undefined : await sessionStore.get(connector.id, openId)
+    slot.repos = readRepos(stored?.repos)
+    slot.files = readWorkFiles(stored?.files)
+    void sendFiles(true)
+    // Another conversation: the Git panel shows its default repository again.
+    if (selectedRepo !== null) {
+      selectedRepo = null
+      void sendGit()
+      void sendChanges(true)
+    } else void sendRepos()
     try {
       session = await AgentSession.start(
         connector,
@@ -872,6 +1284,10 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             // A finished tool call may have changed files.
             const done = event.call.status === "completed" || event.call.status === "failed"
             if (done && slot === view) scheduleChanges()
+            // Before it runs: the files it may write that do not exist yet (it then creates them).
+            if (!done) void noteMissing(slot, event.call)
+            // Files in another repository add it to the conversation's.
+            if (event.call.status === "completed") void noteRepos(slot, event.call)
           } else emit(slot, event)
         },
         (request, signal) => askPermission(slot, connector.id, request, signal),
@@ -999,6 +1415,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         ...(preview ? { preview } : {}),
         // Kiro named the turn's message: kept, to fork at it after the session is opened again.
         ...(active.messageIds().length ? { messageIds: active.messageIds() } : {}),
+        ...(slot.repos.length ? { repos: slot.repos } : {}),
+        ...(slot.files.size ? { files: [...slot.files.values()] } : {}),
       })
       // Done in the background: nothing keeps it alive any more.
       if (slot !== view) closeSlot(slot)
@@ -1052,6 +1470,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       if (queued) emit(slot, { type: "queued_sent", text, ...attachments })
       else slot.log.push({ type: "user_text", text, ...attachments })
       slot.busy = true
+      slot.turnStarted = Date.now()
       updatePolling()
       void sendSessions()
       // The reply runs on its own: other messages (another session, git) do not wait for it.
@@ -1080,6 +1499,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         if (error instanceof DirectoryError) throw new UserError(error.message)
         throw error
       }
+      selectedRepo = null
       const previous = session
       const resume = interruptedStart
       interruptedStart = null
@@ -1169,6 +1589,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       if (live?.session) {
         endSession()
         show(live)
+        selectedRepo = null
+        void sendFiles(true)
         if (live.session.cwd !== cwd) {
           cwd = live.session.cwd
           send({ type: "cwd", path: cwd })
@@ -1197,6 +1619,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       }
       if (target !== cwd) {
         cwd = target
+        selectedRepo = null
         send({ type: "cwd", path: cwd })
         void sendGit()
         void sendChanges(true)
@@ -1241,12 +1664,20 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
 
   /** Git actions: their own queue, so they never wait for the agent. */
   const gitHandlers: Record<string, (message: Record<string, unknown>) => Promise<void>> = {
+    async select_repo({ root }) {
+      if (typeof root !== "string") throw new UserError("Expected { type: 'select_repo', root }")
+      if (!(await knownRepos()).includes(root)) throw new UserError(`Not a repository of this conversation: ${root}`)
+      selectedRepo = root
+      await sendGit()
+      await sendChanges(true)
+    },
+
     async switch_branch({ branch }) {
       if (typeof branch !== "string" || !branch) {
         throw new UserError("Expected { type: 'switch_branch', branch }")
       }
       try {
-        await gitSwitch(cwd, branch)
+        await gitSwitch(await repoDir(), branch)
       } catch (error) {
         if (error instanceof GitError) throw new UserError(error.message)
         throw error
@@ -1259,7 +1690,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     async create_branch({ name }) {
       if (typeof name !== "string") throw new UserError("Expected { type: 'create_branch', name }")
       try {
-        send({ type: "branch_result", branch: await gitCreateBranch(cwd, name) })
+        send({ type: "branch_result", branch: await gitCreateBranch(await repoDir(), name) })
       } catch (error) {
         if (!(error instanceof GitError)) throw error
         send({ type: "branch_result", error: error.message })
@@ -1278,7 +1709,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw new UserError("Expected { type: 'stash', files, message }")
       }
       await stashAnswer("stash", async () => {
-        await gitStashPush(cwd, files as string[], message)
+        await gitStashPush(await repoDir(), files as string[], message)
         return "Stashed."
       })
     },
@@ -1287,7 +1718,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       if ((action !== "apply" && action !== "pop" && action !== "drop") || typeof index !== "number" || typeof hash !== "string") {
         throw new UserError("Expected { type: 'stash_action', action, index, hash }")
       }
-      await stashAnswer(action, () => gitStashAction(cwd, action, index, hash))
+      await stashAnswer(action, async () => gitStashAction(await repoDir(), action, index, hash))
     },
 
     async pull() {
@@ -1315,14 +1746,18 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw new UserError("Expected parts: [{ path, blocks, total }]")
       }
       try {
-        const { hash, subject } = await gitCommit(cwd, files as string[], message, (parts as CommitPart[] | undefined) ?? [])
+        const dir = await repoDir()
+        const { hash, subject } = await gitCommit(dir, files as string[], message, (parts as CommitPart[] | undefined) ?? [])
         send({ type: "commit_result", hash, subject })
         // Tell the agent of this session with its next message (there is none to tell without one).
+        // Files of a repository outside the folder are named by their full path.
+        const outside = path.relative(dir, cwd).startsWith("..") || path.isAbsolute(path.relative(dir, cwd))
+        const named = (files as string[]).map((file) => (outside ? path.join(dir, file) : file))
         if (session) {
           const earlier = pendingCommits?.session === session ? pendingCommits.commits : []
           pendingCommits = {
             session,
-            commits: [...earlier, { hash, subject, files: files as string[] }],
+            commits: [...earlier, { hash, subject, files: named }],
           }
         }
       } catch (error) {
@@ -1337,7 +1772,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw new UserError("Expected { type: 'discard', files }")
       }
       try {
-        await gitDiscard(cwd, files as string[])
+        await gitDiscard(await repoDir(), files as string[])
         send({ type: "discard_result", files })
       } catch (error) {
         if (!(error instanceof GitError)) throw error
@@ -1371,12 +1806,20 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     // running in the queue.
     // The diff of a file and a refresh of the changes are wanted while a reply runs too.
     if (message?.type === "get_diff") {
-      void sendDiff(message.path)
+      void sendDiff(message.path, message.repo)
+      return
+    }
+    if (message?.type === "get_file") {
+      void sendFileContent(message.path)
+      return
+    }
+    if (message?.type === "pin_file") {
+      void pinFile(message.path, message.pinned)
       return
     }
     if (message?.type === "get_log") {
       void answer({ type: "log" }, async () => {
-        const log = await gitLog(cwd, message.all === true)
+        const log = await gitLog(await repoDir(), message.all === true)
         if (!log) throw new GitError("Not a git repository")
         const { rows, width } = layoutGraph(log.commits)
         return {
@@ -1389,7 +1832,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
     if (message?.type === "get_stashes") {
       void answer({ type: "stashes" }, async () => {
-        const stashes = await gitStashList(cwd)
+        const stashes = await gitStashList(await repoDir())
         if (!stashes) throw new GitError("Not a git repository")
         return { stashes }
       })
@@ -1397,17 +1840,23 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
     if (message?.type === "get_commit") {
       const hash = String(message.hash)
-      void answer({ type: "commit_files", hash }, async () => ({ ...(await gitCommitFiles(cwd, hash)) }))
+      void answer({ type: "commit_files", hash }, async () => ({ ...(await gitCommitFiles(await repoDir(), hash)) }))
       return
     }
     if (message?.type === "get_commit_diff") {
       const hash = String(message.hash)
       const file = String(message.path)
-      void answer({ type: "commit_diff", hash, path: file }, async () => ({ ...(await gitCommitDiff(cwd, hash, file)) }))
+      void answer({ type: "commit_diff", hash, path: file }, async () => ({ ...(await gitCommitDiff(await repoDir(), hash, file)) }))
       return
     }
     if (message?.type === "refresh_changes") {
       void sendChanges(true)
+      return
+    }
+    // Looks for repositories under the folder again (new clones), then sends "repos".
+    if (message?.type === "refresh_repos") {
+      void scanWorkspace(true)
+      void sendRepos(true)
       return
     }
     // Its own short-lived agent process: never waits for the session's agent.
