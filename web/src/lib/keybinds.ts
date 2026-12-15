@@ -3,7 +3,7 @@ import { useMemo } from "react"
 import { useSetting, type StoredKeybinds } from "@/lib/settings"
 
 /** What a key can be set for. */
-export type KeybindAction = "search" | "git" | "terminal" | "outline" | "subagent" | "theme"
+export type KeybindAction = "search" | "git" | "files" | "terminal" | "outline" | "subagent" | "theme"
 
 export interface KeybindInfo {
   id: KeybindAction
@@ -15,6 +15,7 @@ export interface KeybindInfo {
 export const KEYBIND_ACTIONS: KeybindInfo[] = [
   { id: "search", name: "Search", description: "Sessions, messages, folders, branches and settings." },
   { id: "git", name: "Git panel", description: "Changes, History and Stash." },
+  { id: "files", name: "Files panel", description: "The files the agent wrote and read, and pinned ones." },
   { id: "terminal", name: "Terminal", description: "A shell in the conversation's folder." },
   { id: "outline", name: "Outline", description: "The prompts of the conversation." },
   { id: "subagent", name: "Subagents", description: "The work of the subagents." },
@@ -37,6 +38,7 @@ const MOD = isMac ? "Meta" : "Ctrl"
 export const DEFAULT_KEYBINDS: Record<KeybindAction, Binding> = {
   search: `${MOD}+KeyK`,
   git: `${MOD}+KeyG`,
+  files: `${MOD}+KeyU`,
   terminal: `${MOD}+KeyJ`,
   outline: `${MOD}+KeyB`,
   subagent: `${MOD}+KeyI`,

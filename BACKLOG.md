@@ -22,10 +22,8 @@ choice (cards: Kiro CLI, Claude Code; the last one used is preselected, a start 
 card) with the folder picker below it; the agent is fixed from the first prompt on, and the folder
 picker then moves to the top right. A left sidebar lists the sessions started in
 MyCode, of all agents and folders, from `~/.my-code/sessions.json`, each with its agent's name; one
-can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. A session left while it replies or waits for an answer works on in the background (spinner / amber dot in the sidebar) and can be opened again mid-reply. Subagents the agent starts show as cards in the conversation, their work in the right panel. The git branch of the folder is shown above the
-prompt box and can be switched there, or a new one created; pull and push buttons with ahead/behind counts sit at the right end of that row. A Changes panel on the right lists the files that differ from
-the last commit, live while the agent works, with their diffs; a History tab next to it shows the commit graph (all branches or the current one, with labels) and the files and diffs of a commit, and a Stash tab the stashes (apply / pop / drop); the commit box has a Stash button. A bar at the right edge opens the Git panel or a Terminal (a real shell, always dark) in the same place. A file edit that asks permission shows
-its change in context above Allow/Deny. The Changes panel also has a commit box (tick files, message, Commit; "Write message" asks the agent in the chat). The prompt box has a `/` command menu, `@file` completion, image paste / drop / pick, and queues a message sent during a reply; the agent's plan opens from the row above it, the context % sits by the model picker with details (and Claude's plan limits) in the settings dialog. Sessions can be searched, renamed (from the header breadcrumb) and deleted, and forked from any turn (a fork icon under the turn); notifications tell when a reply is done or needs an answer. `npm run package` builds the installable app (AppImage / .deb, .dmg on macOS).
+can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. A session left while it replies or waits for an answer works on in the background (spinner / amber dot in the sidebar) and can be opened again mid-reply. Subagents the agent starts show as cards in the conversation, their work in the right panel. Each conversation knows several repos (its folder's, those under it, and those the agent changes files in, also through shell commands); above the prompt the folder repo's branch (switchable, or a new one) and the uncommitted lines ("+x −y", per repo on hover), and a files icon with the number of files written outside git. The Git panel opens on Review: every changed file of every repo, folded, with diffs, Viewed ticks and the turn that changed each; Commit (tick files or blocks, message, Commit; "Write message" asks the agent), History (commit graph, files and diffs of a commit) and Stash work on one repo with a picker, fetch / pull / push in its header. A Files panel lists the files outside git the agent wrote or read, and pinned ones, with their text. A bar at the right edge opens the Git panel, the Files panel or a Terminal (a real shell, always dark) in the same place. A file edit that asks permission shows
+its change in context above Allow/Deny. The prompt box has a `/` command menu, `@file` completion, image paste / drop / pick, and queues a message sent during a reply; the agent's plan opens from the row above it, the context % sits by the model picker with details (and Claude's plan limits) in the settings dialog. Sessions can be searched, renamed (from the header breadcrumb) and deleted, and forked from any turn (a fork icon under the turn); notifications tell when a reply is done or needs an answer. `npm run package` builds the installable app (AppImage / .deb, .dmg on macOS).
 
 | Area | State |
 |---|---|
@@ -33,7 +31,7 @@ its change in context above Allow/Deny. The Changes panel also has a commit box 
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk/unstable`) starts the chosen connector (`connectors.ts`: `kiro-cli acp --agent-engine=v3`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 188 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 199 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -50,7 +48,15 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    finished reply; Kiro's `/recap` and `/context` (methods exist, see Decisions); Kiro plan credits
    through a short-lived V2 process (`/usage`), left out for now.
 
-5. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
+5. **Git redesign, follow-ups** (from the review redesign, 2026-12-15): (a) session and turn
+   baselines (a `git stash create` snapshot per repo at session and turn start) for "This
+   session" / "Last turn" views in Review; (b) line comments on diffs, sent to the agent as one
+   prompt; (c) hosts from the remote URL: GitHub / GitLab PR or MR links and creation, Gerrit
+   `refs/for` push and Change-Id; (d) repos the agent only commits in (clean afterwards) are not
+   found; paths built in scripts or variables are not seen; (e) an "Open all" in Review;
+   (f) the branch picker shows only for the folder's own repo: let Commit / History switch
+   branches of the repo they show.
+6. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
    History tab, new branch. Next, in this order (user asked for stash, rebase, a history graph and
    remote branches on top of the original list): (c) ~~pull / push~~ (done; the ↓ count needs fetch, step d) with ahead/behind counts
    (pull = `--ff-only`, push sets the upstream the first time, never force), (d) ~~remote branches~~ (done): fetch, remote branches in the branch list (switching creates the local tracking
@@ -64,44 +70,45 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    when the user discarded files it changed (like panel commits); deselect a commit in History
    (Esc / click it again) to get the full list back. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-6. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
+7. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
    that outlive the turn; check Kiro on the Mac (does it send ACP subagents, or need its own
    handling); report upstream that claude-agent-acp passes the background-launch acknowledgment on
    as the subagent's message. Maybe: running subagents under their session in the sidebar.
    Separate idea (user asked, not decided): delegate work to a new session, in its own worktree.
-7. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+8. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-8. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+9. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-9. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-10. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-11. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+10. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+11. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+12. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
     500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-12. **Electron install step.** The Electron binary did not download during `npm install` on the
+13. **Electron install step.** The Electron binary did not download during `npm install` on the
     first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
     On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
     `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
     for `node_modules/electron/dist/electron`. Both need sudo.
-13. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+14. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-14. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-15. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+15. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+16. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-16. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+17. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-17. **Long session list**: hide (or mark) sessions whose folder no longer exists (opening them
+18. **Long session list**: hide (or mark) sessions whose folder no longer exists (opening them
     is an error). Folding folders and a Recent group are done.
-18. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+19. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
-19. Later: offer agents from the ACP Registry
+20. **Later**: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
-19. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
+21. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
 
 ## Done
 
+- 2026-12-15: Git redesign for review and observability, and a Files panel (user; branch `feat/multi-repo-git`, user tested each step). Several repos per conversation: the folder's own, repos one or two levels under it (`findRepos`, no hidden folders or node_modules), repos of files that edit/delete/move tool calls changed, and repos of absolute paths in shell commands that have uncommitted changes (`server/src/command-paths.ts`: cd, git -C, arguments, redirections, `--opt=`, `~/`; no relative paths, globs, variables or system folders; at most 20); stored as `StoredSession.repos`. The Git panel's first tab is Review (`components/review-panel.tsx`): every changed file of every repo in one list, files folded (an overview), diffs lazy-loaded with 10 lines of context and wrapped lines, Viewed ticks (cleared when the file changes) with "N of M viewed" and a progress bar, and a turn tag per file (`lib/change-origin.ts`: the turn whose tool calls changed it, subagents included, or the turn during which polling saw it change; tooltip with the prompt and tools). Changes is renamed Commit; Commit, History and Stash work on one repo with a picker (`RepoSelect`, `select_repo`); "Commit…" per repo opens it. Above the prompt: the branch only for the folder's own repo; "+x −y" in green and red ("in N repos" when several), hover: per repo name, branch icon and branch, and "+x −y in N files" on a menu-coloured tooltip. Files panel (`components/files-panel.tsx`, right-bar button, Cmd/Ctrl+U, files icon with a count above the prompt): the files outside git the agent wrote (new / changed / deleted, turn tag, size) or read (folded), and pinned ones (`pin_file`, by path); a row shows the text (Markdown rendered, code highlighted, 512 KB, `get_file` only for files of the list); on hover mention in the prompt (`insert` prop of PromptInput), copy path, and in the desktop app open / show in Finder (`open-path`, `show-item-in-folder` IPC, existing absolute files only). Stored as `StoredSession.files`. Auto-open: Git after repo changes in a reply, Files after files written outside git. 199 server tests; build, lint, typecheck clean. Checked in the dev app and with real Kiro (temp folder outside git: read, write tool, shell heredoc). Not checked: dark theme for most of it, two repos with changes at once, the Electron window and its Open / Show in Finder buttons, the pin form, mention. PR #91.
 - 2026-12-15: Folder picker uses the system's folder dialog in the desktop app (preload `desktop/src/preload.cts` exposes `window.myCodeDesktop.pickDirectory`, main process `pick-directory` IPC); the browser keeps the custom dialog. `scripts/package.mjs` copies `preload.cjs`. Build, typecheck and lint pass; checked by the user in Electron.
 - 2026-12-15: Keybinds tab in the settings (user): the keys of Search, the Git, Terminal, Outline and Subagents panels and the light/dark switch can be changed. `lib/keybinds.ts` holds the actions, defaults (changed the same day, user: Cmd on macOS, Ctrl elsewhere, plus K search, G git, J terminal, B outline, I subagents; D for the theme), the key text ("Ctrl+Shift+KeyG": modifiers then the key's `code`, so layout-independent; "" = no key) and `actionForEvent`; it replaces `lib/panel-shortcuts.ts` and `lib/search-shortcut.ts`. Stored as `keybinds` in settings.json (only what differs from the default; server `settings-store.ts` keeps string values). `components/keybind-settings.tsx`: click a key, press the new one; Esc cancels, Backspace removes the key, a reset arrow shows for changed keys; refused with a message when another action has it, or when it is a plain key other than a letter, digit or function key. While recording, no action runs. App's capture handler, the right bar tooltips, the search box hint and the theme provider (the `d` handler) read the keys; a plain key is still ignored in fields. 188 server tests (the settings test covers keybinds); web build, lint, `tsc -p tsconfig.app.json` clean. Checked in the built app on a second server (:3056): the tab, a conflict message, Esc, a new Search key opening the box while the old one does not, a new Terminal key, Backspace and reset, values in settings.json, no console errors. Not checked: the Electron window, a key held down with Alt on macOS (types special characters in fields), non-US layouts (keys show with the US letter of their place), the dark theme, the theme key rebound to a modifier combination. PR #89.
 - 2026-12-15: Global search (user): Cmd+K (Ctrl+K elsewhere; Ctrl+K stays free on macOS for the terminal) opens a search box (`components/search-palette.tsx`) with sessions (title, folder, branch, last reply), messages in sessions (snippet, highlighted match, who wrote it, number of messages), folders (switches the folder), branches of the open folder (switches), settings tabs and theme. Every typed word must match; arrows / Ctrl+N / Ctrl+P and Enter. Messages come from `GET /api/search?q=` (`server/src/search.ts`): reads the agents' own history of the stored sessions on each query, no index (Kiro V3 `~/.kiro/sessions/<folder>/<id>/messages.jsonl`, user text and "Say" messages, not reasoning; Kiro V2 `cli/<id>.jsonl`; Claude Code `~/.claude/projects/<folder>/<id>.jsonl`); MyCode's hidden notes are cut off, one hit per session, at most 30, 8 files at once, files over 100 MB skipped. Cmd+S was not used (user chose Cmd+K; the browser keeps it for Save); the key is set in the Keybinds tab. `AppSettings` is now controlled (`open`, `tab`), so the search opens it at a tab. 188 server tests (8 new); web build, lint, `tsc -p tsconfig.app.json` clean. Checked in the built app on a second server (:3055, own settings and sessions file): the box, the grouped results, Kiro messages found in the real history in about 0.12 s (15 stored Kiro sessions), Enter on "Settings: Models" opened that tab, no console errors. Not checked: Claude Code history with real data, the Electron window, light and dark both (light only), a very large history, no search button (the key is the only way in). PR #89.
@@ -194,6 +201,16 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Decisions
 
+- **Git and files are two panels** (user, 2026-12-15): the Git panel is for repos only (Review
+  first, for reading the changes; Commit / History / Stash per repo); files outside git are in the
+  Files panel, without diffs (user: for docs work, seeing the files matters, not diffs). Files in
+  a repo are not listed in the Files panel (user changed their mind after trying a Diff in Git link).
+- **Review files start folded** (user): the tab opens as an overview; a Viewed tick folds a file.
+- **Above the prompt** (user): the branch only for the folder's own repo; "+x −y" in green and
+  red without an icon; a files icon with a count for files written outside git.
+- **No folder snapshots for files outside git**: a scan of e.g. ~/Documents per turn is too slow
+  and large; the working set comes from tool calls and shell command paths instead. An agent's own
+  list of files (a reply block) was discussed and left out: it is the agent's claim, not observed.
 Record decisions here so they are not re-discussed. Include the reason.
 
 - **Third-party credit lives in the source comment only** (2026-12-14, user): the pstack writing rules carry their credit and full MIT text in a `/*!` comment above `WRITING_RULES`; no `THIRD_PARTY_NOTICES.md`. MIT only needs the notice with the copied text, and tsc keeps the comment in `server/dist`, so the packaged app has it too.

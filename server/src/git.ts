@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
@@ -361,6 +361,107 @@ async function repoStatus(cwd: string): Promise<RepoStatus | null> {
 export async function gitStatus(cwd: string): Promise<Changes | null> {
   const status = await repoStatus(cwd)
   return status && { files: status.files, truncated: status.truncated }
+}
+
+// --- Several repositories in one session -------------------------------------------------------
+
+/** The root of the repository `dir` is in, or null outside one. */
+export async function gitRepoRoot(dir: string): Promise<string | null> {
+  const top = await runRaw(dir, ["rev-parse", "--show-toplevel"])
+  return top.ok ? top.stdout.trim() || null : null
+}
+
+/** The root of the repository a file is in; the file (and its folder) need not exist yet. */
+export async function gitRepoOf(file: string): Promise<string | null> {
+  let dir = path.dirname(file)
+  for (;;) {
+    const exists = await stat(dir).then(
+      (info) => info.isDirectory(),
+      () => false
+    )
+    if (exists) return gitRepoRoot(dir)
+    const parent = path.dirname(dir)
+    if (parent === dir) return null
+    dir = parent
+  }
+}
+
+/** The root of the repository a path is in: a folder itself, or a file (which need not exist yet). */
+export async function gitRepoAt(target: string): Promise<string | null> {
+  const isDir = await stat(target).then(
+    (info) => info.isDirectory(),
+    () => false
+  )
+  return isDir ? gitRepoRoot(target) : gitRepoOf(target)
+}
+
+/** At most this many repositories are found under a folder. */
+const MAX_FOUND_REPOS = 50
+/** Folders that are never searched for repositories. */
+const SKIPPED_DIRS = new Set(["node_modules", "dist", "build", "target", "vendor"])
+
+/**
+ * The repositories in the folders under `dir`, `depth` levels down (a folder with a `.git` is
+ * one; hidden folders and SKIPPED_DIRS are left out), sorted by path. `dir` itself is not
+ * included: gitRepoRoot tells whether it is in one.
+ */
+export async function findRepos(dir: string, depth = 2): Promise<string[]> {
+  const found: string[] = []
+  const walk = async (folder: string, level: number) => {
+    if (found.length >= MAX_FOUND_REPOS) return
+    const entries = await readdir(folder, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      if (found.length >= MAX_FOUND_REPOS) return
+      if (!entry.isDirectory() || entry.name.startsWith(".") || SKIPPED_DIRS.has(entry.name)) continue
+      const child = path.join(folder, entry.name)
+      const isRepo = await stat(path.join(child, ".git")).then(
+        () => true,
+        () => false
+      )
+      if (isRepo) found.push(child)
+      else if (level < depth) await walk(child, level + 1)
+    }
+  }
+  await walk(dir, 1)
+  return found.sort()
+}
+
+/** One repository of a session, for the change chip above the prompt. */
+export interface RepoSummary {
+  root: string
+  /** The folder's name. */
+  name: string
+  /** As gitBranch. */
+  branch: string | null
+  /** Changed files (at most MAX_FILES are counted) and their lines. */
+  files: number
+  added: number
+  removed: number
+  truncated: boolean
+  /** The changed files, as gitStatus lists them (the Review tab). */
+  changes: ChangedFile[]
+}
+
+/** null when `root` is no longer a repository. */
+export async function gitRepoSummary(root: string): Promise<RepoSummary | null> {
+  const status = await repoStatus(root)
+  if (!status) return null
+  let added = 0
+  let removed = 0
+  for (const file of status.files) {
+    added += file.added ?? 0
+    removed += file.removed ?? 0
+  }
+  return {
+    root: status.root,
+    name: path.basename(status.root),
+    branch: await gitBranch(status.root),
+    files: status.files.length,
+    added,
+    removed,
+    truncated: status.truncated,
+    changes: status.files,
+  }
 }
 
 export interface FileDiff {

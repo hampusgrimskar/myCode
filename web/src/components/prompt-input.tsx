@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
 import { ArrowUpIcon, ImagePlusIcon, SquareIcon, XIcon } from "lucide-react"
 
 import { SuggestionMenu, type Suggestion } from "@/components/command-menu"
@@ -58,6 +58,8 @@ interface PromptInputProps {
   onRemoveQueued: (id: string) => void
   /** Queued messages that were not sent; `count` changes with each return. */
   returned: { items: QueuedMessage[]; count: number }
+  /** Text to add at the cursor (a file mentioned from the Files panel); `count` changes with each. */
+  insert?: { text: string; count: number }
   /** The folder, for "@" completion. */
   cwd: string | null
   /** The agent takes images. */
@@ -86,6 +88,7 @@ export function PromptInput({
   queue,
   onRemoveQueued,
   returned,
+  insert,
   cwd,
   takesImages,
   disabled,
@@ -131,6 +134,30 @@ export function PromptInput({
     setText([...returned.items.map((i) => i.text), text].filter(Boolean).join("\n\n"))
     setImages([...returned.items.flatMap((i) => i.images), ...images].slice(0, MAX_IMAGES))
   }
+
+  // A mention from the Files panel goes in at the cursor, with a space on each side; the box
+  // gets the focus after it (at focusAt).
+  const [seenInserts, setSeenInserts] = useState(insert?.count ?? 0)
+  const [focusAt, setFocusAt] = useState<number | null>(null)
+  if (insert && insert.count !== seenInserts) {
+    setSeenInserts(insert.count)
+    const at = Math.min(cursor, text.length)
+    const before = text.slice(0, at)
+    const after = text.slice(at)
+    const added = `${before && !/\s$/.test(before) ? " " : ""}${insert.text}${/^\s/.test(after) ? "" : " "}`
+    setText(before + added + after)
+    setCursor(at + added.length)
+    setFocusAt(at + added.length)
+  }
+  // After a mention: the box takes the focus, with the cursor after it.
+  useEffect(() => {
+    if (focusAt === null) return
+    const el = textarea.current
+    if (el) {
+      el.focus()
+      el.setSelectionRange(focusAt, focusAt)
+    }
+  }, [focusAt, seenInserts])
 
   const canSend =
     !disabled &&

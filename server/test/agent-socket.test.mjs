@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { after, before, describe, test } from "node:test"
@@ -1562,6 +1562,194 @@ describe("agent socket", () => {
     assert.equal((await c.until((m) => m.type === "changes")).files.length, 1)
     c.socket.close()
     await rm(repo, { recursive: true, force: true })
+  })
+
+  test("repos: the repositories under the folder are listed, and select_repo points the Git panel at one", async () => {
+    const workspace = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-repos-")))
+    const a = path.join(workspace, "a")
+    const b = path.join(workspace, "group", "b")
+    for (const repo of [a, b]) {
+      await mkdir(repo, { recursive: true })
+      execFileSync("git", ["-C", repo, "init", "--quiet", "--initial-branch=main"])
+      execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "first"])
+    }
+    await writeFile(path.join(b, "new.txt"), "x\ny\n")
+    const c = await open(server)
+    await c.until((m) => m.type === "changes")
+    c.messages.length = 0
+    send(c, { type: "set_cwd", path: workspace })
+    // The folder is no repository: the first one found is shown.
+    const listed = await c.until((m) => m.type === "repos" && m.repos.length === 2)
+    assert.deepEqual(
+      listed.repos.map((r) => [r.name, r.branch, r.files, r.added]),
+      [["a", "main", 0, 0], ["b", "main", 1, 2]]
+    )
+    assert.equal(listed.selected, a)
+    assert.equal((await c.until((m) => m.type === "changes" && m.repo === a)).files.length, 0)
+
+    c.messages.length = 0
+    send(c, { type: "select_repo", root: b })
+    const changes = await c.until((m) => m.type === "changes" && m.repo === b)
+    assert.deepEqual(changes.files.map((f) => f.path), ["new.txt"])
+    assert.equal((await c.until((m) => m.type === "repos")).selected, b)
+    send(c, { type: "get_diff", path: "new.txt" })
+    assert.match((await c.until((m) => m.type === "diff" && m.path === "new.txt")).text, /^\+x$/m)
+
+    // Only repositories of the conversation can be picked.
+    send(c, { type: "select_repo", root: os.tmpdir() })
+    assert.match((await c.until((m) => m.type === "error")).message, /Not a repository of this conversation/)
+    // The Review tab asks any repository of the conversation for a diff.
+    assert.deepEqual(listed.repos[1].changes.map((f) => f.path), ["new.txt"])
+    send(c, { type: "select_repo", root: a })
+    send(c, { type: "get_diff", path: "new.txt", repo: b })
+    const fromB = await c.until((m) => m.type === "diff" && m.repo === b)
+    assert.match(fromB.text, /^\+y$/m)
+    send(c, { type: "get_diff", path: "new.txt", repo: os.tmpdir() })
+    assert.match((await c.until((m) => m.type === "diff" && m.repo === os.tmpdir())).error, /Not a repository/)
+
+    // Another folder goes back to the default repository.
+    c.messages.length = 0
+    send(c, { type: "set_cwd", path: a })
+    const back = await c.until((m) => m.type === "repos")
+    assert.equal(back.selected, a)
+    assert.equal(back.folderRepo, a)
+    assert.equal(listed.folderRepo, null, "the workspace folder is in no repository")
+    c.socket.close()
+    await rm(workspace, { recursive: true, force: true })
+  })
+
+  test("repos: a repository anywhere else joins the conversation when the agent edits a file in it", async () => {
+    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-plain-")))
+    const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-far-")))
+    execFileSync("git", ["-C", far, "init", "--quiet", "--initial-branch=main"])
+    const c = await open(server)
+    await c.until((m) => m.type === "changes")
+    send(c, { type: "set_cwd", path: folder })
+    await c.until((m) => m.type === "cwd" && m.path === folder)
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+    c.messages.length = 0
+    c.prompt(`write-to ${path.join(far, "src", "..", "far.txt")}`)
+    const repos = await c.until((m) => m.type === "repos" && m.repos.some((r) => r.root === far && r.files === 1))
+    assert.equal(repos.folderRepo, null)
+    assert.deepEqual(repos.repos.find((r) => r.root === far).changes.map((f) => f.path), ["far.txt"])
+    await c.until((m) => m.type === "turn_end")
+    // Stored with the session: opened again, it still knows the repository.
+    const id = c.lastSession.sessionId
+    const storedRepos = () =>
+      JSON.parse(readFileSync(path.join(state, "my-code-sessions.json"), "utf8")).sessions.find((s) => s.connectorId === "fake" && s.sessionId === id)?.repos
+    for (let i = 0; i < 50 && !storedRepos(); i++) await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.deepEqual(storedRepos(), [far])
+    c.socket.close()
+    await rm(folder, { recursive: true, force: true })
+    await rm(far, { recursive: true, force: true })
+  })
+
+  test("files: what the agent wrote and read, pins, get_file; kept with the session", async () => {
+    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-docs-")))
+    const elsewhere = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-notes-")))
+    const source = path.join(elsewhere, "log.txt")
+    await writeFile(source, "error at 12:00\n")
+    const c = await open(server)
+    await c.until((m) => m.type === "changes")
+    send(c, { type: "set_cwd", path: folder })
+    await c.until((m) => m.type === "cwd" && m.path === folder)
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+    const spec = path.join(folder, "spec.md")
+    const byPath = (m) => Object.fromEntries((m.files ?? []).map((f) => [f.path, f]))
+    // A file in a repository is the Git panel's: it stays out of "files".
+    const repo = path.join(folder, "repo")
+    await mkdir(repo)
+    execFileSync("git", ["-C", repo, "init", "--quiet", "--initial-branch=main"])
+    c.messages.length = 0
+    c.prompt(`write-to ${path.join(repo, "code.ts")}`)
+    await c.until((m) => m.type === "repos" && m.repos.some((r) => r.root === repo && r.files === 1))
+    await c.until((m) => m.type === "turn_end")
+    assert.equal(c.messages.some((m) => m.type === "files" && m.files.length > 0), false)
+    c.messages.length = 0
+    c.prompt(`write-to ${spec}`)
+    const first = byPath(await c.until((m) => m.type === "files" && m.files.length === 1))
+    assert.deepEqual(
+      [first[spec].name, first[spec].exists, first[spec].size, first[spec].written, first[spec].created],
+      ["spec.md", true, 4, true, true]
+    )
+    await c.until((m) => m.type === "turn_end")
+    // Read by a read tool call; written by a shell heredoc elsewhere.
+    c.messages.length = 0
+    c.prompt(`read-file ${source}`)
+    assert.equal(byPath(await c.until((m) => m.type === "files" && m.files.length === 2))[source].read, true)
+    await c.until((m) => m.type === "turn_end")
+    const notes = path.join(elsewhere, "notes.md")
+    c.messages.length = 0
+    c.prompt(`shell-write ${notes}`)
+    const third = byPath(await c.until((m) => m.type === "files" && m.files.length === 3))
+    // It did not exist when the command started: created.
+    assert.deepEqual([third[notes].written, third[notes].created], [true, true])
+    await c.until((m) => m.type === "turn_end")
+    // A file a command only names (written before this reply) is not listed.
+    const old = path.join(elsewhere, "old.md")
+    await writeFile(old, "old\n")
+    await utimes(old, new Date(2020, 0, 1), new Date(2020, 0, 1))
+    c.messages.length = 0
+    c.prompt(`shell-look ${old}`)
+    await c.until((m) => m.type === "turn_end")
+    assert.equal(c.messages.some((m) => m.type === "files" && m.files.length > 3), false)
+
+    // Pins: a file the user keeps in the list; unpinned, it leaves (it was only pinned).
+    send(c, { type: "pin_file", path: old, pinned: true })
+    assert.equal((await c.until((m) => m.type === "pin_result")).path, old)
+    assert.equal(byPath(await c.until((m) => m.type === "files" && m.files.length === 4))[old].pinned, true)
+    send(c, { type: "pin_file", path: path.join(elsewhere, "missing.md"), pinned: true })
+    assert.match((await c.until((m) => m.type === "pin_result" && m.error)).error, /No file at/)
+    c.messages.length = 0
+    send(c, { type: "pin_file", path: old, pinned: false })
+    await c.until((m) => m.type === "files" && m.files.length === 3)
+
+    send(c, { type: "get_file", path: spec })
+    const content = await c.until((m) => m.type === "file_content" && m.path === spec)
+    assert.deepEqual([content.text, content.binary, content.truncated], ["far\n", false, false])
+    send(c, { type: "get_file", path: "/etc/hosts" })
+    assert.match((await c.until((m) => m.type === "file_content" && m.path === "/etc/hosts")).error, /Not a file of this conversation/)
+
+    // Opened again, the session brings its files back.
+    const id = c.lastSession.sessionId
+    send(c, { type: "new_session", connectorId: "fake" })
+    await c.until((m) => m.type === "files" && m.files.length === 0)
+    c.messages.length = 0
+    send(c, { type: "open_session", connectorId: "fake", sessionId: id })
+    await c.until((m) => m.type === "files" && m.files.length === 3)
+    c.socket.close()
+    for (const dir of [folder, elsewhere]) await rm(dir, { recursive: true, force: true })
+  })
+
+  test("repos: a shell command that changes files in a repository elsewhere adds it", async () => {
+    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-plain-")))
+    const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-shell-")))
+    const quiet = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-read-")))
+    for (const repo of [far, quiet]) execFileSync("git", ["-C", repo, "init", "--quiet", "--initial-branch=main"])
+    const c = await open(server)
+    await c.until((m) => m.type === "changes")
+    send(c, { type: "set_cwd", path: folder })
+    await c.until((m) => m.type === "cwd" && m.path === folder)
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+    c.messages.length = 0
+    c.prompt(`shell-in ${far}`)
+    const repos = await c.until((m) => m.type === "repos" && m.repos.some((r) => r.root === far))
+    assert.deepEqual(repos.repos.find((r) => r.root === far).changes.map((f) => f.path), ["shell.txt"])
+    await c.until((m) => m.type === "turn_end")
+    // A repository the command only reads from (no changes in it) stays out.
+    c.messages.length = 0
+    c.prompt(`shell-look ${quiet}`)
+    await c.until((m) => m.type === "turn_end")
+    c.messages.length = 0
+    send(c, { type: "refresh_repos" })
+    const after = await c.until((m) => m.type === "repos")
+    assert.ok(after.repos.some((r) => r.root === far))
+    assert.ok(!after.repos.some((r) => r.root === quiet))
+    c.socket.close()
+    for (const dir of [folder, far, quiet]) await rm(dir, { recursive: true, force: true, maxRetries: 5 })
   })
 
   test("a file edit that asks permission comes with its change as a diff against the file now", async () => {
