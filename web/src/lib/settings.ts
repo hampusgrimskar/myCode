@@ -9,6 +9,9 @@ import { readAutoApprove, type AutoApproveRules } from "@/lib/auto-approve"
  * file, so the page shows them at once, before the server has answered. A setting changed while
  * the server cannot be reached is sent when it can.
  */
+/** Keys the user set for actions (lib/keybinds.ts): an action's id and its key, "" for none. */
+export type StoredKeybinds = Record<string, string>
+
 export interface AppSettings {
   theme?: "system" | "light" | "dark"
   notifications?: "on" | "off"
@@ -20,6 +23,7 @@ export interface AppSettings {
   interactiveReplies?: boolean
   /** The agent chosen last, for the next conversation. */
   lastConnector?: string
+  keybinds?: StoredKeybinds
 }
 
 type Key = keyof AppSettings
@@ -61,6 +65,11 @@ const CACHE: { [K in Key]-?: { storageKey: string; read: (text: string) => AppSe
     read: (text) => text || undefined,
     write: (value) => value,
   },
+  keybinds: {
+    storageKey: "my-code.keybinds",
+    read: (text) => readStrings(parseJson(text)),
+    write: (value) => JSON.stringify(value),
+  },
 }
 
 const KEYS = Object.keys(CACHE) as Key[]
@@ -83,11 +92,17 @@ function readFavourites(value: unknown): Record<string, string[]> | undefined {
   return result
 }
 
+function readStrings(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+}
+
 /** One setting from text in its cache form, or from the server's JSON value. */
 function readValue<K extends Key>(key: K, value: unknown): AppSettings[K] {
   if (value === undefined || value === null) return undefined
   if (key === "autoApprove") return readAutoApprove(value) as AppSettings[K]
   if (key === "favouriteModels" || key === "favouriteAgents") return readFavourites(value) as AppSettings[K]
+  if (key === "keybinds") return readStrings(value) as AppSettings[K]
   if (key === "interactiveReplies") return (typeof value === "boolean" ? value : undefined) as AppSettings[K]
   return typeof value === "string" ? (CACHE[key].read(value) as AppSettings[K]) : undefined
 }

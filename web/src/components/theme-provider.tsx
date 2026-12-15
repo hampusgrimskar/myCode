@@ -1,5 +1,6 @@
 import * as React from "react"
 
+import { actionForEvent, hasCommandModifier, isEditableTarget, resolveKeybinds } from "@/lib/keybinds"
 import { getSetting, setSetting, useSetting } from "@/lib/settings"
 
 type Theme = "dark" | "light" | "system"
@@ -47,25 +48,6 @@ function disableTransitionsTemporarily() {
       })
     })
   }
-}
-
-function isEditableTarget(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement)) {
-    return false
-  }
-
-  if (target.isContentEditable) {
-    return true
-  }
-
-  const editableParent = target.closest(
-    "input, textarea, select, [contenteditable='true']"
-  )
-  if (editableParent) {
-    return true
-  }
-
-  return false
 }
 
 export function ThemeProvider({
@@ -119,19 +101,13 @@ export function ThemeProvider({
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat) {
+      // The key is set in the settings (lib/keybinds.ts); a plain one is not for fields.
+      const keys = resolveKeybinds(getSetting("keybinds"))
+      if (actionForEvent(event, keys) !== "theme") {
         return
       }
 
-      if (event.metaKey || event.ctrlKey || event.altKey) {
-        return
-      }
-
-      if (isEditableTarget(event.target)) {
-        return
-      }
-
-      if (event.key.toLowerCase() !== "d") {
+      if (!hasCommandModifier(keys.theme ?? "") && isEditableTarget(event.target)) {
         return
       }
 

@@ -3,7 +3,7 @@ import type { ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { shortcutLabel } from "@/lib/panel-shortcuts"
+import { formatBinding, useKeybinds } from "@/lib/keybinds"
 import { cn } from "@/lib/utils"
 
 export type RightPanel = "git" | "terminal" | "subagent" | "outline"
@@ -41,7 +41,7 @@ function BarButton({
   onClick: () => void
   children: ReactNode
 }) {
-  const shortcut = shortcutLabel(panel)
+  const binding = useKeybinds()[panel]
   return (
     <Tooltip>
       <TooltipTrigger
@@ -65,7 +65,7 @@ function BarButton({
       <TooltipContent side="left">
         <span className="flex items-baseline justify-between gap-3">
           <span className="font-medium">{name}</span>
-          <kbd className="font-sans opacity-70">{shortcut}</kbd>
+          {binding && <kbd className="font-sans opacity-70">{formatBinding(binding)}</kbd>}
         </span>
         <span className="block opacity-70">{hint}</span>
       </TooltipContent>

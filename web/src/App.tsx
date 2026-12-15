@@ -2,7 +2,8 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { ArrowDownIcon, FileDiffIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
-import { AppSettings } from "@/components/app-settings"
+import { AppSettings, type SettingsTab } from "@/components/app-settings"
+import { SearchPalette } from "@/components/search-palette"
 import { ChatEntry, type SubagentLinks } from "@/components/chat-entry"
 import { OutlinePanel, PinnedPrompt, useConversationNav } from "@/components/conversation-nav"
 import { BranchPicker } from "@/components/branch-picker"
@@ -39,7 +40,7 @@ import { useNotifications, useNotificationSetting } from "@/lib/notifications"
 import { commitMessagePrompt, extractCommitMessage } from "@/lib/commit-message"
 import { groupToolCalls, type GroupEntry } from "@/lib/tool-groups"
 import { cn } from "@/lib/utils"
-import { panelForKey } from "@/lib/panel-shortcuts"
+import { actionForEvent, hasCommandModifier, isEditableTarget, useKeybinds } from "@/lib/keybinds"
 
 /** How far from the end of the conversation (px) the "Go to bottom" button shows. */
 const GO_TO_BOTTOM_DISTANCE = 200
@@ -77,6 +78,10 @@ export function App() {
   const isNew = connected && entries.length === 0 && !running && !agent.opening
   // Forking opens another session: not while this one replies or a session starts.
   const canFork = connected && !running && !pending
+  /** The search box (Cmd+K) and the app settings dialog, which the search opens at a tab too. */
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [appSettingsOpen, setAppSettingsOpen] = useState(false)
+  const [appSettingsTab, setAppSettingsTab] = useState<SettingsTab>("general")
   /** The prompt bar's settings dialog (Settings2): its button and the context ring open it. */
   const [settingsOpen, setSettingsOpen] = useState(false)
   // While an agent starts (pending) the folder, the sessions and git stay usable: the server
@@ -145,22 +150,32 @@ export function App() {
     if (panel === "terminal") setTerminalUsed(true)
     setPanelChoice({ conversation: agent.conversation, value: activePanel === panel ? null : panel })
   }
-  // The panels' keys (lib/panel-shortcuts.ts) work everywhere, also in the prompt box and the
-  // terminal: caught before they reach them. A panel that cannot open now (no repository, no
-  // prompts, no subagents) leaves its key alone.
+  // The keys of the actions (lib/keybinds.ts, set in the settings) work everywhere, also in the
+  // prompt box and the terminal: caught before they reach them. A panel that cannot open now (no
+  // repository, no prompts, no subagents) leaves its key alone, as does a plain key (no Ctrl, Alt
+  // or Cmd) typed in a field. The theme's key is handled by the theme provider.
+  const keybinds = useKeybinds()
   const shortcutRef = useRef<(event: KeyboardEvent) => void>(() => {})
   const onShortcut = (event: KeyboardEvent) => {
-    const panel = panelForKey(event)
-    if (!panel) return
+    const action = actionForEvent(event, keybinds)
+    if (!action || action === "theme") return
+    const binding = keybinds[action]
+    if (binding && !hasCommandModifier(binding) && isEditableTarget(event.target)) return
+    if (action === "search") {
+      event.preventDefault()
+      event.stopPropagation()
+      setSearchOpen((open) => !open)
+      return
+    }
     const available =
-      panel === "terminal" ||
-      (panel === "git" && Boolean(agent.changes)) ||
-      (panel === "outline" && hasPrompts) ||
-      (panel === "subagent" && Boolean(shownSubagent))
+      action === "terminal" ||
+      (action === "git" && Boolean(agent.changes)) ||
+      (action === "outline" && hasPrompts) ||
+      (action === "subagent" && Boolean(shownSubagent))
     if (!available) return
     event.preventDefault()
     event.stopPropagation()
-    togglePanel(panel)
+    togglePanel(action)
   }
   // The listener reads the latest state through the ref.
   useEffect(() => {
@@ -426,6 +441,10 @@ export function App() {
               onOpen={agent.openSession}
               footer={
                 <AppSettings
+                  open={appSettingsOpen}
+                  onOpenChange={setAppSettingsOpen}
+                  tab={appSettingsTab}
+                  onTabChange={setAppSettingsTab}
                   connectors={agent.connectors}
                   notifications={notifications}
                   autoApprove={agent.autoApprove}
@@ -791,6 +810,24 @@ export function App() {
           </div>
         </div>
       </div>
+      <SearchPalette
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        sessions={agent.sessions}
+        connected={connected}
+        running={running}
+        cwd={cwd}
+        gitBranch={agent.gitBranch}
+        gitBranches={agent.gitBranches}
+        gitRemoteBranches={agent.gitRemoteBranches}
+        onOpenSession={agent.openSession}
+        onSetCwd={setCwd}
+        onSwitchBranch={agent.switchBranch}
+        onOpenSettings={(tab) => {
+          setAppSettingsTab(tab)
+          setAppSettingsOpen(true)
+        }}
+      />
     </div>
     </FolderContext>
     </AutoApproveContext>

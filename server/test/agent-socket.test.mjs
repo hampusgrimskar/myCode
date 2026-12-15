@@ -1215,6 +1215,7 @@ describe("agent socket", () => {
         theme: "dark",
         favouriteModels: { kiro: ["claude-opus-5.5"] },
         interactiveReplies: false,
+        keybinds: { search: "Meta+KeyP", terminal: "", git: 5 },
         // Not settings, or not in their shape: dropped.
         unknown: 1,
         notifications: "maybe",
@@ -1224,6 +1225,8 @@ describe("agent socket", () => {
     const heard = await b.until((m) => m.type === "settings" && m.settings.theme === "dark")
     assert.deepEqual(heard.settings.favouriteModels, { kiro: ["claude-opus-5.5"] })
     assert.equal(heard.settings.interactiveReplies, false)
+    // Keys of actions: a key or "" for none; a value that is no text is dropped.
+    assert.deepEqual(heard.settings.keybinds, { search: "Meta+KeyP", terminal: "" })
     assert.equal(heard.settings.unknown, undefined)
     assert.equal(heard.settings.notifications, undefined)
 
