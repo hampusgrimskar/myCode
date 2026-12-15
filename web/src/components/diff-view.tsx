@@ -5,6 +5,7 @@ import {
   Columns2Icon,
   Rows2Icon,
   UnfoldVerticalIcon,
+  WrapTextIcon,
 } from "lucide-react"
 
 import { languageForPath, type HighlightedToken } from "@/lib/highlight"
@@ -329,7 +330,7 @@ export function DiffView({
     if (!blocks) return null
     const block = line?.start ? line.block : undefined
     return (
-      <span className="flex w-6 shrink-0 justify-center pt-0.5">
+      <span className="flex w-5 shrink-0 justify-center pt-0.5">
         {block !== undefined && (
           <input
             type="checkbox"
@@ -344,6 +345,11 @@ export function DiffView({
       </span>
     )
   }
+  // The line number column fits the largest number of the file, plus room before the sign.
+  const digits = String(
+    lines.reduce((most, line) => Math.max(most, line.no ?? 0, line.oldNo ?? 0), 0)
+  ).length
+  const numberWidth = { width: `calc(${digits}ch + 0.75rem)` }
   const leftOut = (line: DiffLine | undefined) =>
     blocks !== undefined && line?.block !== undefined && !blocks.isTicked(line.block)
 
@@ -356,10 +362,10 @@ export function DiffView({
       const line = lines[index]
       return (
         <div className={cn("flex min-w-0", ROW[line.kind], edge)}>
-          <span className="w-10 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">
+          <span style={numberWidth} className="shrink-0 pr-1.5 text-right text-muted-foreground/70 select-none">
             {(side === "old" ? line.oldNo : line.no) ?? ""}
           </span>
-          <span className="w-4 shrink-0 text-muted-foreground select-none">
+          <span className="w-3 shrink-0 text-muted-foreground select-none">
             {MARK[line.kind]}
           </span>
           <Code line={line} tokens={tokensOf(index)} wrap />
@@ -367,7 +373,7 @@ export function DiffView({
       )
     }
     return (
-      <div className="w-full py-1 font-mono text-xs leading-5">
+      <div className="w-full py-1 font-mono text-(length:--code-size) leading-[1.667]">
         {splitRows(rows, lines).map((row) => {
           if (row.type === "fold") return foldButton(row)
           if (row.type === "gap") return gapRow(row.index)
@@ -391,7 +397,7 @@ export function DiffView({
   }
 
   return (
-    <div className={cn("py-1 font-mono text-xs leading-5", wrap ? "w-full" : "min-w-max")}>
+    <div className={cn("py-1 font-mono text-(length:--code-size) leading-[1.667]", wrap ? "w-full" : "min-w-max")}>
       {rows.map((row) => {
         if (row.type === "fold") return foldButton(row)
         const index = row.index
@@ -404,10 +410,10 @@ export function DiffView({
             className={cn("flex", ROW[line.kind], leftOut(line) && "[&>*:not(:first-child)]:opacity-45")}
           >
             {pickGutter(line)}
-            <span className="w-12 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">
+            <span style={numberWidth} className="shrink-0 pr-1.5 text-right text-muted-foreground/70 select-none">
               {line.no ?? ""}
             </span>
-            <span className="w-4 shrink-0 text-muted-foreground select-none">
+            <span className="w-3 shrink-0 text-muted-foreground select-none">
               {MARK[line.kind]}
             </span>
             <Code line={line} tokens={tokensOf(index)} wrap={wrap} />
@@ -508,6 +514,40 @@ export function useSideBySide() {
     setSplit(value)
   }
   return [split, set] as const
+}
+
+const WRAP_KEY = "my-code.diffWrap"
+
+/** Whether long lines of a one-column diff wrap (the default; remembered) or scroll sideways. */
+export function useWrap() {
+  const [wrap, setWrap] = useState(() => localStorage.getItem(WRAP_KEY) !== "0")
+  const set = (value: boolean) => {
+    localStorage.setItem(WRAP_KEY, value ? "1" : "0")
+    setWrap(value)
+  }
+  return [wrap, set] as const
+}
+
+/** The line wrap switch for the bar above a one-column diff (side by side always wraps). */
+export function WrapToggle({
+  wrap,
+  onChange,
+}: {
+  wrap: boolean
+  onChange: (wrap: boolean) => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={wrap}
+      title={wrap ? "Do not wrap long lines" : "Wrap long lines"}
+      onClick={() => onChange(!wrap)}
+      className="flex shrink-0 items-center rounded p-0.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:text-foreground"
+    >
+      <WrapTextIcon className="size-3.5" aria-hidden />
+      <span className="sr-only">Wrap long lines</span>
+    </button>
+  )
 }
 
 /** The switch between one column and side by side, for the bar above a diff. */

@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
+import { XIcon } from "lucide-react"
 
 import { CommitGraph, ROW_HEIGHT } from "@/components/commit-graph"
 import { CommitView } from "@/components/commit-view"
-import { SplitHandle } from "@/components/resize-handle"
+import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type {
   ChangesInfo,
   CommitRef,
   CommitDiffInfo,
   CommitFilesInfo,
+  CommitSummary,
   LogInfo,
 } from "@/lib/agent"
 import { cn } from "@/lib/utils"
@@ -79,18 +81,50 @@ const REF_KIND: Record<CommitRef["kind"], string> = {
   branch: "Branch",
 }
 
-/** Where the share of the History tab's height that the commit list takes is remembered. */
-const SPLIT_KEY = "my-code.historySplit"
-const SPLIT_MIN = 0.15
-const SPLIT_MAX = 0.85
-
 export const formatTime = (seconds: number) =>
   new Date(seconds * 1000).toLocaleString(undefined, {
     dateStyle: "medium",
     timeStyle: "short",
   })
 
-/** The commits of the current branch; a click shows the files and diffs of that commit. */
+/** One commit of the list: its piece of the graph, refs, subject, short hash, author and time. */
+function CommitRow({
+  commit,
+  width,
+  current,
+}: {
+  commit: CommitSummary
+  width: number
+  current: boolean
+}) {
+  return (
+    <>
+      <CommitGraph
+        row={commit.graph}
+        width={width}
+        merge={commit.parents.length > 1}
+      />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <Refs refs={commit.refs} />
+          <span className={cn("truncate", current && "font-medium")}>
+            {commit.subject}
+          </span>
+        </span>
+        <span className="truncate text-xs text-muted-foreground">
+          <span className="font-mono">{commit.short}</span> · {commit.author} ·{" "}
+          {formatTime(commit.time)}
+        </span>
+      </span>
+    </>
+  )
+}
+
+/**
+ * The commits of the current branch (or of all branches) as a graph. A click on one replaces the
+ * graph with that commit: its row, its full message, and its files and diffs. Close goes back to
+ * the graph, scrolled where it was.
+ */
 export function HistoryTab({
   log,
   files,
@@ -104,12 +138,6 @@ export function HistoryTab({
   const [hash, setHash] = useState<string | null>(null)
   // Every branch and tag, or only what the current branch reaches.
   const [all, setAll] = useState(true)
-  // The commit list's share of the height (the rest is the commit's files and diff).
-  const [split, setSplit] = useState(() => {
-    const saved = Number(localStorage.getItem(SPLIT_KEY))
-    return saved >= SPLIT_MIN && saved <= SPLIT_MAX ? saved : 0.45
-  })
-  const container = useRef<HTMLDivElement>(null)
 
   // Read again when the branch changes or files change (the agent may have committed).
   useEffect(() => {
@@ -130,80 +158,73 @@ export function HistoryTab({
     return <p className="p-3 text-muted-foreground">No commits yet.</p>
   }
 
+  // The full message arrives with the commit's files.
+  const message = commit && files?.hash === commit.hash ? files.message : null
+
   return (
-    <div ref={container} className="flex min-h-0 flex-1 flex-col">
-      <label className="flex cursor-pointer items-center gap-2 border-b px-3 py-1 text-xs text-muted-foreground">
-        <input
-          type="checkbox"
-          checked={all}
-          onChange={(event) => setAll(event.target.checked)}
-          className="size-3.5 cursor-pointer accent-foreground"
-        />
-        All branches and tags
-      </label>
-      <ul
-        aria-label="Commits"
-        // Until a commit is chosen the list takes the whole height.
-        style={commit ? { height: `${split * 100}%` } : undefined}
-        className={cn(
-          "overflow-y-auto p-1",
-          commit ? "shrink-0" : "min-h-0 flex-1"
-        )}
-      >
-        {log.commits.map((c) => (
-          <li key={c.hash}>
-            <button
-              type="button"
-              aria-current={c.hash === commit?.hash ? "true" : undefined}
-              onClick={() => setHash(c.hash)}
-              style={{ height: ROW_HEIGHT }}
-              className={cn(
-                "flex w-full min-w-0 items-center gap-1 rounded-md pr-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
-                c.hash === commit?.hash && "bg-muted"
-              )}
-            >
-              <CommitGraph
-                row={c.graph}
-                width={log.width}
-                merge={c.parents.length > 1}
-              />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <Refs refs={c.refs} />
-                  <span
-                    className={cn(
-                      "truncate",
-                      c.hash === commit?.hash && "font-medium"
-                    )}
-                  >
-                    {c.subject}
-                  </span>
-                </span>
-                <span className="truncate text-xs text-muted-foreground">
-                  <span className="font-mono">{c.short}</span> · {c.author} ·{" "}
-                  {formatTime(c.time)}
-                </span>
-              </span>
-            </button>
-          </li>
-        ))}
-        {log.truncated && (
-          <li className="px-2 py-1 text-xs text-muted-foreground">
-            Only the latest {log.commits.length} commits are listed.
-          </li>
-        )}
-      </ul>
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* The graph stays mounted while a commit is open, so it keeps its scroll position. */}
+      <div className={cn("flex min-h-0 flex-1 flex-col", commit && "hidden")}>
+        <label className="flex cursor-pointer items-center gap-2 border-b px-3 py-1 text-xs text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={all}
+            onChange={(event) => setAll(event.target.checked)}
+            className="size-3.5 cursor-pointer accent-foreground"
+          />
+          All branches and tags
+        </label>
+        <ul aria-label="Commits" className="min-h-0 flex-1 overflow-y-auto p-1">
+          {log.commits.map((c) => (
+            <li key={c.hash}>
+              <button
+                type="button"
+                onClick={() => setHash(c.hash)}
+                style={{ height: ROW_HEIGHT }}
+                className="flex w-full min-w-0 items-center gap-1 rounded-md pr-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                <CommitRow commit={c} width={log.width} current={false} />
+              </button>
+            </li>
+          ))}
+          {log.truncated && (
+            <li className="px-2 py-1 text-xs text-muted-foreground">
+              Only the latest {log.commits.length} commits are listed.
+            </li>
+          )}
+        </ul>
+      </div>
       {commit && (
         <>
-          <SplitHandle
-            label="Resize the commit list"
-            fraction={split}
-            min={SPLIT_MIN}
-            max={SPLIT_MAX}
-            container={() => container.current}
-            onChange={setSplit}
-            onDone={(value) => localStorage.setItem(SPLIT_KEY, String(value))}
-          />
+          <div className="shrink-0 border-b p-1">
+            <div
+              style={{ height: ROW_HEIGHT }}
+              className="flex min-w-0 items-center gap-1 rounded-md bg-muted pr-1"
+            >
+              <CommitRow commit={commit} width={log.width} current />
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Close the commit and show the graph"
+                title="Back to the graph"
+                onClick={() => setHash(null)}
+              >
+                <XIcon />
+              </Button>
+            </div>
+            <div className="max-h-40 overflow-y-auto px-2 pt-2 pb-1">
+              {message === null ? (
+                <p className="text-xs text-muted-foreground">Loading…</p>
+              ) : (
+                <p className="text-sm break-words whitespace-pre-wrap">
+                  {message || commit.subject}
+                </p>
+              )}
+              <p className="mt-1 font-mono text-xs break-all text-muted-foreground">
+                {commit.hash}
+              </p>
+            </div>
+          </div>
           <CommitView
             hash={commit.hash}
             hint="Choose a commit to see what it changed."

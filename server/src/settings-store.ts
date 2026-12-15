@@ -25,9 +25,12 @@ export interface AppSettings {
   lastConnector?: string
   /** Keys the user set for actions: an action's id and its key, "" for none (web/src/lib/keybinds.ts). */
   keybinds?: Record<string, string>
+  /** The font size of code (diffs and code blocks), in px. */
+  codeSize?: number
 }
 
 const THEMES = new Set(["system", "light", "dark"])
+const CODE_SIZES = new Set([8, 9, 10, 11, 12, 13, 14])
 
 /** The known settings of `value` that have the right shape; the rest is dropped. */
 export function readSettings(value: unknown): AppSettings {
@@ -49,6 +52,7 @@ export function readSettings(value: unknown): AppSettings {
   }
   if (typeof v.interactiveReplies === "boolean") settings.interactiveReplies = v.interactiveReplies
   if (typeof v.lastConnector === "string" && v.lastConnector) settings.lastConnector = v.lastConnector
+  if (typeof v.codeSize === "number" && CODE_SIZES.has(v.codeSize)) settings.codeSize = v.codeSize
   const keybinds = v.keybinds
   if (keybinds && typeof keybinds === "object" && !Array.isArray(keybinds)) {
     settings.keybinds = Object.fromEntries(

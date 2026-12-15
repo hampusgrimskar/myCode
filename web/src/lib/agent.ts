@@ -264,7 +264,7 @@ export interface SeenChange {
   at: number
 }
 
-/** The key of a file of a repository in `reviewDiffs` and `seenChanges`. */
+/** The key of a file of a repository in `seenChanges`. */
 export const fileKey = (root: string, path: string) => `${root}\u0000${path}`
 
 /** The diff of one changed file, with the whole file as context (unified format). */
@@ -322,6 +322,8 @@ export interface CommitFilesInfo {
   hash: string
   files: ChangedFile[]
   truncated: boolean
+  /** The commit's full message (subject and body). */
+  message: string
   error?: string
 }
 
@@ -434,7 +436,7 @@ type ServerMessage =
   | { type: "stashes"; stashes?: StashInfo[]; error?: string }
   | { type: "stash_result"; action: "stash" | "apply" | "pop" | "drop"; message?: string; error?: string }
   | { type: "log"; commits?: CommitSummary[]; width?: number; truncated?: boolean; error?: string }
-  | { type: "commit_files"; hash: string; files?: ChangedFile[]; truncated?: boolean; error?: string }
+  | { type: "commit_files"; hash: string; files?: ChangedFile[]; truncated?: boolean; message?: string; error?: string }
   | { type: "commit_diff"; hash: string; path: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
   | { type: "diff"; path: string; repo?: string; text?: string; binary?: boolean; partial?: boolean; error?: string }
   // `subagent`: the message belongs to that subagent's own conversation.
@@ -718,8 +720,6 @@ export function useAgent() {
   const [pinResult, setPinResult] = useState<{ status: "idle" | "working" | "done" | "error"; error?: string }>({
     status: "idle",
   })
-  /** The Review tab's diffs, by fileKey. */
-  const [reviewDiffs, setReviewDiffs] = useState<Record<string, FileDiffInfo>>({})
   /** Files MyCode saw change while the agent replied (shell commands too), by fileKey. */
   const [seenChanges, setSeenChanges] = useState<Record<string, SeenChange>>({})
   /** Each file's state in the last "repos" message, to tell which changed. */
@@ -962,6 +962,7 @@ export function useAgent() {
             hash: message.hash,
             files: message.files ?? [],
             truncated: message.truncated ?? false,
+            message: message.message ?? "",
             error: message.error,
           })
           break
@@ -1021,11 +1022,8 @@ export function useAgent() {
             partial: message.partial ?? false,
             error: message.error,
           }
-          // Asked for by the Review tab (it names the repository), or by the Commit tab.
-          if (message.repo) {
-            const key = fileKey(message.repo, message.path)
-            setReviewDiffs((prev) => ({ ...prev, [key]: info }))
-          } else setDiff(info)
+          // Diffs of another repository (asked for with a "repo") are not used.
+          if (!message.repo) setDiff(info)
           break
         }
         case "sessions":
@@ -1065,7 +1063,6 @@ export function useAgent() {
           // "conversation" message).
           setCwdState(message.path)
           folder = message.path
-          setReviewDiffs({})
           setFileContents({})
           repoSignatures.current = null
           // Another repository: its changes are reported next.
@@ -1490,11 +1487,6 @@ export function useAgent() {
     post({ type: "select_repo", root })
   }, [])
 
-  /** The Review tab asks for a file's diff in one of the repositories; it lands in reviewDiffs. */
-  const requestReviewDiff = useCallback((repo: string, path: string) => {
-    post({ type: "get_diff", path, repo })
-  }, [])
-
   /** The text of a file of the working set; it lands in fileContents. */
   const requestFile = useCallback((path: string) => {
     post({ type: "get_file", path })
@@ -1577,8 +1569,6 @@ export function useAgent() {
     folderRepo,
     selectRepo,
     refreshRepos,
-    reviewDiffs,
-    requestReviewDiff,
     seenChanges,
     workFiles,
     fileContents,

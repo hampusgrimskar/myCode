@@ -231,8 +231,9 @@ import type { AppSettings, SettingsStore } from "./settings-store.js"
  *                                              error } (conflict, changed list, ...): an answer, not
  *                                              an "error" message; "stashes", "git" and "changes"
  *                                              follow
- *   { type: "commit_files", hash, files, truncated }   answer to get_commit (files as in "changes",
- *                                              mtime null); or { hash, error }
+ *   { type: "commit_files", hash, files, truncated, message }   answer to get_commit (files as in
+ *                                              "changes", mtime null; message: the full commit
+ *                                              message); or { hash, error }
  *   { type: "commit_diff", hash, path, text, binary, partial }   answer to get_commit_diff, like
  *                                              "diff"; or { hash, path, error }
  *   { type: "cwd", path }                      the directory changed; the session restarts there

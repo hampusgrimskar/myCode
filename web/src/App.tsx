@@ -7,7 +7,7 @@ import { SearchPalette } from "@/components/search-palette"
 import { ChatEntry, type SubagentLinks } from "@/components/chat-entry"
 import { OutlinePanel, PinnedPrompt, useConversationNav } from "@/components/conversation-nav"
 import { BranchPicker } from "@/components/branch-picker"
-import { ChangesPanel, GitPanelHeader, type GitTab } from "@/components/changes-panel"
+import { ChangesPanel, type GitTab } from "@/components/changes-panel"
 import { FolderContext } from "@/components/image-thumb"
 import { AutoApproveContext } from "@/lib/auto-approve"
 import { DirectoryPicker } from "@/components/directory-picker"
@@ -19,7 +19,6 @@ import { SessionTitle } from "@/components/session-title"
 import { nearestLimit } from "@/lib/quota"
 import { PromptInput } from "@/components/prompt-input"
 import { RepoChip, RepoSelect } from "@/components/repo-chip"
-import { ReviewPanel } from "@/components/review-panel"
 import { FilesChip, FilesPanel } from "@/components/files-panel"
 import { ResizeHandle } from "@/components/resize-handle"
 import { RightBar, type RightPanel } from "@/components/right-bar"
@@ -42,6 +41,7 @@ import {
 import { useNotifications, useNotificationSetting } from "@/lib/notifications"
 import { commitMessagePrompt, extractCommitMessage } from "@/lib/commit-message"
 import { groupToolCalls, type GroupEntry } from "@/lib/tool-groups"
+import { useSetting } from "@/lib/settings"
 import { cn } from "@/lib/utils"
 import { actionForEvent, hasCommandModifier, isEditableTarget, useKeybinds } from "@/lib/keybinds"
 
@@ -69,6 +69,11 @@ export function App() {
   const connected = status === "connected"
   const notifications = useNotificationSetting()
   useNotifications(agent.sessions, agent.openSession, notifications.enabled)
+  // The code font size setting (diffs and code blocks) is a CSS variable on the page.
+  const codeSize = useSetting("codeSize") ?? 12
+  useEffect(() => {
+    document.documentElement.style.setProperty("--code-size", `${codeSize}px`)
+  }, [codeSize])
   /** The open session, once it is saved (on its first prompt). */
   const saved = session
     ? agent.sessions.find((s) => s.id === session.sessionId && s.connectorId === session.connectorId)
@@ -112,11 +117,11 @@ export function App() {
   const userPanel = panelChoice?.conversation === agent.conversation ? panelChoice.value : undefined
   // Not over the chat: only where it fits beside it. The Git panel opens when the agent changed
   // files in a repository, else the Files panel when it wrote files outside git.
-  const hasReview = Boolean(agent.changes) || agent.repos.length > 0
+  const hasRepo = Boolean(agent.changes) || agent.repos.length > 0
   const filesWritten = agent.workFiles.filter((f) => f.written).length
   const autoPanel: RightPanel | null = overlay
     ? null
-    : agent.changesSeen && hasReview
+    : agent.changesSeen && hasRepo
       ? "git"
       : agent.filesSeen && filesWritten > 0
         ? "files"
@@ -129,16 +134,14 @@ export function App() {
   const shownSubagent = chosenSubagent ?? subagentList.at(-1)
   const hasPrompts = entries.some((entry) => entry.role === "user" && !entry.choice)
   const shownItems = useMemo(() => groupToolCalls(entries), [entries])
-  // The Git panel's tab; Review (every repository) first.
-  const [gitTab, setGitTab] = useState<GitTab>("review")
-  // Without a repository only Review has something to show.
-  const shownGitTab: GitTab = agent.changes ? gitTab : "review"
-  const reviewCount = agent.repos.reduce((sum, repo) => sum + repo.files, 0)
+  // The Git panel's tab.
+  const [gitTab, setGitTab] = useState<GitTab>("changes")
+  const changedCount = agent.repos.reduce((sum, repo) => sum + repo.files, 0)
   // "Mention" in the Files panel: text for the prompt box.
   const [promptInsert, setPromptInsert] = useState<{ text: string; count: number } | undefined>(undefined)
   // The git panel needs a repository, the subagent panel a subagent, the outline prompts.
   const activePanel =
-    (requestedPanel === "git" && !hasReview) ||
+    (requestedPanel === "git" && !hasRepo) ||
     (requestedPanel === "files" && agent.workFiles.length === 0) ||
     (requestedPanel === "subagent" && !shownSubagent) ||
     (requestedPanel === "outline" && !hasPrompts)
@@ -193,7 +196,7 @@ export function App() {
     }
     const available =
       action === "terminal" ||
-      (action === "git" && hasReview) ||
+      (action === "git" && hasRepo) ||
       (action === "files" && agent.workFiles.length > 0) ||
       (action === "outline" && hasPrompts) ||
       (action === "subagent" && Boolean(shownSubagent))
@@ -398,8 +401,8 @@ export function App() {
       />
       <RightBar
         active={activePanel}
-        hasGit={hasReview}
-        changed={reviewCount}
+        hasGit={hasRepo}
+        changed={changedCount}
         filesWritten={filesWritten}
         files={agent.workFiles.length}
         subagents={subagentList.length}
@@ -648,7 +651,7 @@ export function App() {
                       onCreateEdit={agent.clearBranchCreate}
                     />
                   )}
-                  {hasReview && (
+                  {hasRepo && (
                     <RepoChip
                       repos={agent.repos}
                       open={activePanel === "git"}
@@ -759,39 +762,10 @@ export function App() {
             )}
           >
             <div className={cn("h-full", shownPanel !== "git" && "hidden")}>
-            {hasReview && (
-              <div className={cn("h-full", shownGitTab !== "review" && "hidden")}>
-                <ReviewPanel
-                  key={agent.conversation}
-                  header={
-                    <GitPanelHeader
-                      tab="review"
-                      onTab={setGitTab}
-                      tabs={agent.changes ? undefined : ["review"]}
-                      counts={{ review: reviewCount, changes: agent.changes?.files.length }}
-                      onClose={() => togglePanel("git")}
-                    />
-                  }
-                  repos={agent.repos}
-                  cwd={cwd}
-                  entries={entries}
-                  subagents={agent.subagents}
-                  running={running}
-                  diffs={agent.reviewDiffs}
-                  seen={agent.seenChanges}
-                  onRequestDiff={agent.requestReviewDiff}
-                  onCommit={(root) => {
-                    if (root !== agent.selectedRepo) agent.selectRepo(root)
-                    setGitTab("changes")
-                  }}
-                />
-              </div>
-            )}
-            {agent.changes && shownGitTab !== "review" && (
+            {agent.changes && (
               <ChangesPanel
-                tab={shownGitTab}
+                tab={gitTab}
                 onTab={setGitTab}
-                reviewCount={reviewCount}
                 // A new form after each commit: its message and ticks are used up.
                 key={`${agent.changesRepo}-${agent.commit.count}-${agent.stashResult.count}`}
                 changes={agent.changes}

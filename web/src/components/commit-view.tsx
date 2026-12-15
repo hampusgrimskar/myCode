@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import { STATUS } from "@/components/change-status"
+import { SplitHandle, useStoredSplit } from "@/components/resize-handle"
 import {
   ChangeNav,
   DIFF_CONTEXT,
   DiffView,
   SideBySideToggle,
+  WrapToggle,
   WholeFileToggle,
   hidesLines,
   parseDiff,
   useSideBySide,
+  useWrap,
   useWholeFile,
 } from "@/components/diff-view"
 import type { CommitDiffInfo, CommitFilesInfo } from "@/lib/agent"
@@ -56,8 +59,12 @@ export function CommitView({
     if (hash && path) onRequestDiff(hash, path)
   }, [hash, path, onRequestDiff])
 
+  // The file list's share of the height (at most; a short list takes less).
+  const area = useRef<HTMLDivElement>(null)
+  const [listSplit, setListSplit, storeListSplit] = useStoredSplit("my-code.commitViewFileList", 0.25, 0.08, 0.85)
   const [whole, setWhole] = useWholeFile()
   const [split, setSplit] = useSideBySide()
+  const [wrap, setWrap] = useWrap()
   const shown =
     diff && hash && diff.hash === hash && diff.path === path ? diff : null
   const lines = useMemo(
@@ -96,10 +103,11 @@ export function CommitView({
     return <p className="p-3 text-muted-foreground">No files changed.</p>
   }
   return (
-    <>
+    <div ref={area} className="flex min-h-0 flex-1 flex-col">
       <ul
         aria-label="Files"
-        className="max-h-[25%] shrink-0 overflow-y-auto border-b p-1"
+        style={{ maxHeight: `${listSplit * 100}%` }}
+        className="shrink-0 overflow-y-auto p-1"
       >
         {shownFiles.files.map((f) => {
           const status = STATUS[f.status]
@@ -163,6 +171,15 @@ export function CommitView({
           </li>
         )}
       </ul>
+      <SplitHandle
+        label="Resize the file list"
+        fraction={listSplit}
+        min={0.08}
+        max={0.85}
+        container={() => area.current}
+        onChange={setListSplit}
+        onDone={storeListSplit}
+      />
       <div className="flex items-center justify-between gap-2 border-b px-3 py-1 text-xs text-muted-foreground">
         <span className="min-w-0 truncate font-mono" title={path}>
           {path}
@@ -174,6 +191,7 @@ export function CommitView({
           {!shown?.partial && (whole || folds) && (
             <WholeFileToggle whole={whole} onChange={setWhole} />
           )}
+          {!split && <WrapToggle wrap={wrap} onChange={setWrap} />}
           <SideBySideToggle split={split} onChange={setSplit} />
           <ChangeNav scroller={scroller} />
         </span>
@@ -195,9 +213,10 @@ export function CommitView({
             path={path}
             context={whole ? null : DIFF_CONTEXT}
             split={split}
+            wrap={wrap}
           />
         )}
       </div>
-    </>
+    </div>
   )
 }
