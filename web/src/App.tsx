@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { ArrowDownIcon, FileDiffIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
+import { AppSettings } from "@/components/app-settings"
 import { ChatEntry, type SubagentLinks } from "@/components/chat-entry"
 import { OutlinePanel, PinnedPrompt, useConversationNav } from "@/components/conversation-nav"
 import { BranchPicker } from "@/components/branch-picker"
@@ -421,9 +422,17 @@ export function App() {
               disabled={!connected}
               onNew={agent.newSession}
               onOpen={agent.openSession}
-              notifications={notifications}
-              autoApprove={agent.autoApprove}
-              onAutoApproveChange={agent.setAutoApprove}
+              footer={
+                <AppSettings
+                  connectors={agent.connectors}
+                  notifications={notifications}
+                  autoApprove={agent.autoApprove}
+                  onAutoApproveChange={agent.setAutoApprove}
+                  models={agent.models}
+                  modelRefresh={agent.modelRefresh}
+                  onRefreshModels={agent.refreshModels}
+                />
+              }
               onRename={agent.renameSession}
               onDelete={agent.deleteSession}
             />
@@ -626,6 +635,7 @@ export function App() {
                 takesImages={session?.images ?? false}
                 pickers={{
                   connectorName: agent.connector?.name ?? null,
+                  connectorId: agent.connector?.id ?? null,
                   options: session?.options ?? null,
                   onOptionChange: agent.setOption,
                   locked: !connected || running || pending,

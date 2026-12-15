@@ -1,8 +1,8 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react"
-import { ArrowUpIcon, BrainIcon, ImagePlusIcon, SquareIcon, XIcon } from "lucide-react"
+import { ArrowUpIcon, ImagePlusIcon, SquareIcon, XIcon } from "lucide-react"
 
-import { ChoiceSelect } from "@/components/choice-select"
 import { SuggestionMenu, type Suggestion } from "@/components/command-menu"
+import { ModelSelect } from "@/components/model-select"
 import { ContextUsage } from "@/components/plan-panel"
 import type { QuotaPool } from "@/lib/quota"
 import { SessionSettings } from "@/components/session-settings"
@@ -26,6 +26,8 @@ import { IMAGE_TYPES, matchFiles, MAX_IMAGE_BYTES, MAX_IMAGES, readImage, useFil
 export interface Pickers {
   /** The conversation's agent (chosen in the empty conversation); null if there is none. */
   connectorName: string | null
+  /** Its connector id, for its favourite models. */
+  connectorId: string | null
   /** The session's settings, one picker each, in the agent's order; null while it starts. */
   options: ConfigOption[] | null
   onOptionChange: (optionId: string, value: string) => void
@@ -196,6 +198,8 @@ export function PromptInput({
   }
 
   const { options, locked, connectorName } = pickers
+  const modelOption = options?.find((o) => o.category === "model") ?? null
+  const effortOption = options?.find((o) => o.category === "thought_level") ?? null
 
   return (
     <form onSubmit={submit} className="relative">
@@ -322,23 +326,16 @@ export function PromptInput({
             </>
           )}
           <ContextUsage usage={usage} />
-          {/* Model and effort here; the agent's other settings behind the cogwheel. */}
-          {options?.filter(isMainOption).map((option) => (
-            <ChoiceSelect
-              key={option.id}
-              label={option.name}
-              choices={option.choices}
-              value={option.currentId}
-              placeholder="Default"
+          {/* Model and effort in one picker; the agent's other settings behind the cogwheel. */}
+          {(modelOption || effortOption) && (
+            <ModelSelect
+              connectorId={pickers.connectorId}
+              model={modelOption}
+              effort={effortOption}
               readOnly={locked}
-              onChange={(value) => pickers.onOptionChange(option.id, value)}
-              icon={
-                option.category === "thought_level" ? (
-                  <BrainIcon className="text-muted-foreground" />
-                ) : undefined
-              }
+              onChange={pickers.onOptionChange}
             />
-          ))}
+          )}
           <SessionSettings
             title={`${connectorName ?? "Agent"} settings`}
             options={options?.filter((o) => !isMainOption(o)) ?? []}

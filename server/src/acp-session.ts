@@ -1086,6 +1086,70 @@ export class AgentSession {
     }
   }
 
+  /**
+   * The models the agent offers, asked with a process of its own: it starts a session to read
+   * them and deletes that session again where the agent can (Kiro saves every session).
+   */
+  static async listModels(connector: Connector, cwd: string): Promise<Choice[]> {
+    const child = spawn(connector.command, connector.args, {
+      cwd,
+      env: connector.env ? { ...process.env, ...connector.env } : process.env,
+      stdio: ["pipe", "pipe", "ignore"],
+    })
+    const failed = new Promise<never>((_, reject) => {
+      child.once("error", (error: NodeJS.ErrnoException) =>
+        reject(
+          new UserError(
+            error.code === "ENOENT"
+              ? `Could not start "${connector.command}": not installed (not found on PATH)`
+              : `Could not start "${connector.command}": ${error.message}`
+          )
+        )
+      )
+      child.once("exit", () => reject(new UserError(`${connector.name} exited`)))
+    })
+    failed.catch(() => {})
+    const connection = acp
+      .client({ name: CLIENT_INFO.name })
+      // Its updates (settings, Kiro's startup tool call) are not needed.
+      .onNotification(acp.methods.client.session.update, () => {})
+      .connect(
+        acp.ndJsonStream(
+          Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
+          Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>
+        )
+      )
+    try {
+      const init = (await Promise.race([
+        connection.agent.request(acp.methods.agent.initialize, {
+          protocolVersion: acp.PROTOCOL_VERSION,
+          clientCapabilities: {},
+          clientInfo: CLIENT_INFO,
+        }),
+        failed,
+      ])) as acp.InitializeResponse
+      const response = await Promise.race([
+        connection.agent.request(acp.methods.agent.session.new, { cwd, mcpServers: [] }),
+        failed,
+      ])
+      // Standard config options (Kiro V3, Claude Code), else Kiro V2's unstable `models`.
+      const option = toConfigOptions(response.configOptions ?? []).find((o) => o.category === "model")
+      const legacy = (response as { models?: SessionModelState | null }).models
+      const models =
+        option?.choices ?? legacy?.availableModels.map((m) => choice(m.modelId, m.name, m.description)) ?? []
+      if (init.agentCapabilities?.sessionCapabilities?.delete) {
+        await Promise.race([
+          connection.agent.request(acp.methods.agent.session.delete, { sessionId: response.sessionId }),
+          failed,
+        ]).catch(() => {}) // a leftover empty session is no reason to fail
+      }
+      return models
+    } finally {
+      connection.close()
+      child.kill()
+    }
+  }
+
   /** Takes the agent's config options as the new state; returns true if anything changed. */
   private applyConfigOptions(options: acp.SessionConfigOption[]) {
     const before = JSON.stringify(this.standard)

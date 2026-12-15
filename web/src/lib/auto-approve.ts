@@ -2,8 +2,8 @@ import { createContext } from "react"
 
 /**
  * The rules for answering an agent's permission requests without asking (the server answers with
- * the agent's "allow once", see server/src/auto-approve.ts). They are kept here, in the browser,
- * and sent to the server on every connection and change.
+ * the agent's "allow once", see server/src/auto-approve.ts). They are an app setting
+ * (lib/settings.ts), sent to the server on every connection and change.
  */
 
 /** The groups of tool kinds the user can approve. */
@@ -33,28 +33,21 @@ export const NO_RULES: AutoApproveRules = { kinds: [], mcp: {} }
 /** Shown as the answer of a request MyCode approved by its rules (the server sends `auto`). */
 export const AUTO_ANSWER = "automatic"
 
-const KEY = "my-code.auto-approve"
 const KIND_IDS: readonly string[] = AUTO_KINDS.map((k) => k.id)
 
-export function loadAutoApprove(): AutoApproveRules {
-  try {
-    const stored = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<AutoApproveRules> | null
-    const kinds = (Array.isArray(stored?.kinds) ? stored.kinds : []).filter(
-      (k): k is AutoKindId => typeof k === "string" && KIND_IDS.includes(k)
-    )
-    const mcp: Record<string, string[]> = {}
-    for (const [id, servers] of Object.entries(stored?.mcp ?? {})) {
-      const names = Array.isArray(servers) ? servers.filter((s) => typeof s === "string" && s) : []
-      if (names.length > 0) mcp[id] = names
-    }
-    return { kinds, mcp }
-  } catch {
-    return NO_RULES
+/** The rules in `value` (a stored setting), or undefined when it is not in their shape. */
+export function readAutoApprove(value: unknown): AutoApproveRules | undefined {
+  const stored = value as Partial<AutoApproveRules> | null | undefined
+  if (!stored || typeof stored !== "object") return undefined
+  const kinds = (Array.isArray(stored.kinds) ? stored.kinds : []).filter(
+    (k): k is AutoKindId => typeof k === "string" && KIND_IDS.includes(k)
+  )
+  const mcp: Record<string, string[]> = {}
+  for (const [id, servers] of Object.entries(stored.mcp ?? {})) {
+    const names = Array.isArray(servers) ? servers.filter((s) => typeof s === "string" && s) : []
+    if (names.length > 0) mcp[id] = names
   }
-}
-
-export function saveAutoApprove(rules: AutoApproveRules) {
-  localStorage.setItem(KEY, JSON.stringify(rules))
+  return { kinds, mcp }
 }
 
 /** What a request card needs to offer "auto-approve this MCP server" for the agent it belongs to. */

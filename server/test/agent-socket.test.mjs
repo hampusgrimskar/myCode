@@ -78,6 +78,8 @@ describe("agent socket", () => {
       token: TOKEN,
       cwd,
       sessionsFile: path.join(state, "my-code-sessions.json"),
+      modelsFile: path.join(state, "my-code-models.json"),
+      settingsFile: path.join(state, "my-code-settings.json"),
       connectors: [
         { id: "fake", name: "Fake", command: process.execPath, args: [fakeAgent] },
         { id: "missing", name: "Missing", command: "definitely-not-installed-xyz", args: [] },
@@ -1140,6 +1142,93 @@ describe("agent socket", () => {
     send(c, { type: "cancel" })
     await c.until((m) => m.type === "turn_end")
     c.socket.close()
+  })
+
+  test("model lists: saved from a session, refreshed with a process of their own", async () => {
+    const c = await open(server)
+    await c.until((m) => m.type === "models")
+    // A session's models are saved and reported (other tests' sessions may have saved them first).
+    send(c, { type: "start", connectorId: "v3" })
+    await c.until((m) => m.type === "session")
+    const saved = await c.until((m) => m.type === "models" && m.agents.v3)
+    assert.deepEqual(saved.agents.v3.models.map((m) => m.id), ["big", "small"])
+    assert.match(saved.agents.v3.updatedAt, /^\d{4}-\d\d-\d\dT/)
+
+    // Refreshed without a session: Kiro V2 style `models`, names and descriptions kept.
+    c.messages.length = 0
+    send(c, { type: "refresh_models", connectorId: "fake" })
+    const done = await c.until((m) => m.type === "models_refreshed")
+    assert.deepEqual(done, { type: "models_refreshed", connectorId: "fake" })
+    const lists = c.messages.find((m) => m.type === "models")
+    assert.deepEqual(lists.agents.fake.models, [
+      { id: "big", name: "Big model" },
+      { id: "small", name: "Small model", description: "Cheaper" },
+    ])
+    // The lists survive the server: they are in models.json (other tests' agents too).
+    const file = JSON.parse(readFileSync(path.join(state, "my-code-models.json"), "utf8"))
+    assert.deepEqual(file.agents.fake.models, lists.agents.fake.models)
+    assert.deepEqual(file.agents.v3.models.map((m) => m.id), ["big", "small"])
+
+    // The session the refresh started is deleted again where the agent can.
+    const stored = () => Object.keys(JSON.parse(readFileSync(path.join(state, "sessions.json"), "utf8")))
+    const before = stored()
+    c.messages.length = 0
+    send(c, { type: "refresh_models", connectorId: "v3" })
+    assert.equal((await c.until((m) => m.type === "models_refreshed")).error, undefined)
+    assert.deepEqual(stored().filter((id) => !before.includes(id)), [])
+
+    // An agent that cannot start: the answer says why.
+    send(c, { type: "refresh_models", connectorId: "missing" })
+    const failed = await c.until((m) => m.type === "models_refreshed" && m.connectorId === "missing")
+    assert.match(failed.error, /not installed/)
+    c.socket.close()
+  })
+
+  test("app settings: sent with hello, stored in settings.json, shared with other connections", async () => {
+    const settingsFile = path.join(state, "my-code-settings.json")
+    const a = await open(server)
+    const hello = await a.until((m) => m.type === "hello")
+    assert.equal(typeof hello.settings, "object")
+    const b = await open(server)
+    await b.until((m) => m.type === "hello")
+
+    send(a, {
+      type: "set_settings",
+      settings: {
+        theme: "dark",
+        favouriteModels: { kiro: ["claude-opus-5.5"] },
+        interactiveReplies: false,
+        // Not settings, or not in their shape: dropped.
+        unknown: 1,
+        notifications: "maybe",
+      },
+    })
+    // The other connection hears of it too.
+    const heard = await b.until((m) => m.type === "settings" && m.settings.theme === "dark")
+    assert.deepEqual(heard.settings.favouriteModels, { kiro: ["claude-opus-5.5"] })
+    assert.equal(heard.settings.interactiveReplies, false)
+    assert.equal(heard.settings.unknown, undefined)
+    assert.equal(heard.settings.notifications, undefined)
+
+    // A later change keeps the earlier ones.
+    send(a, { type: "set_settings", settings: { autoApprove: { kinds: ["read"], mcp: {} }, lastConnector: "v3" } })
+    const both = await a.until((m) => m.type === "settings" && m.settings.lastConnector === "v3")
+    assert.equal(both.settings.theme, "dark")
+    assert.deepEqual(both.settings.autoApprove, { kinds: ["read"], mcp: {} })
+
+    // In the file, and with hello of a new connection (as after a restart).
+    const file = JSON.parse(readFileSync(settingsFile, "utf8"))
+    assert.equal(file.theme, "dark")
+    assert.equal(file.lastConnector, "v3")
+    const c = await open(server)
+    assert.deepEqual((await c.until((m) => m.type === "hello")).settings, both.settings)
+
+    // A change another server made to the file is kept: each change reads it again.
+    await writeFile(settingsFile, JSON.stringify({ ...file, theme: "light" }))
+    send(a, { type: "set_settings", settings: { notifications: "on" } })
+    const merged = await a.until((m) => m.type === "settings" && m.settings.notifications === "on")
+    assert.equal(merged.settings.theme, "light")
+    for (const s of [a, b, c]) s.socket.close()
   })
 
   test("sessions can be renamed and deleted, also from the agent's history", async () => {

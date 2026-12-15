@@ -17,7 +17,14 @@ describe("terminal", () => {
   before(async () => {
     process.env.SHELL = "/bin/sh" // the same shell wherever the tests run
     dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-term-")))
-    server = await startServer({ port: 0, token: TOKEN, cwd: dir, sessionsFile: path.join(dir, "sessions.json") })
+    server = await startServer({
+      port: 0,
+      token: TOKEN,
+      cwd: dir,
+      sessionsFile: path.join(dir, "sessions.json"),
+      modelsFile: path.join(dir, "models.json"),
+      settingsFile: path.join(dir, "settings.json"),
+    })
   })
   after(async () => {
     process.env.SHELL = previousShell
