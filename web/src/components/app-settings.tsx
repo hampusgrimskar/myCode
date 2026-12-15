@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef } from "react"
 import { RefreshCwIcon, SettingsIcon, StarIcon } from "lucide-react"
 
 import { AgentIcon } from "@/components/agent-icon"
 import { AutoApproveSettings } from "@/components/auto-approve-settings"
 import { ChoiceSelect } from "@/components/choice-select"
+import { KeybindSettings } from "@/components/keybind-settings"
 import { useTheme } from "@/components/theme-provider"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -19,11 +20,19 @@ const TABS = [
   { id: "models", name: "Models" },
   { id: "agents", name: "Agents" },
   { id: "auto-approve", name: "Auto-approve" },
+  { id: "keybinds", name: "Keybinds" },
 ] as const
 
-type TabId = (typeof TABS)[number]["id"]
+export type SettingsTab = (typeof TABS)[number]["id"]
+/** The settings tabs, for the search. */
+export const SETTINGS_TABS = TABS
 
 interface AppSettingsProps {
+  /** The dialog is controlled: the search opens it at a tab too. */
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  tab: SettingsTab
+  onTabChange: (tab: SettingsTab) => void
   connectors: ConnectorInfo[]
   notifications: NotificationSetting
   autoApprove: AutoApproveRules
@@ -41,8 +50,7 @@ interface AppSettingsProps {
  * models and agents, auto-approve. A cogwheel at the bottom of the sessions pane opens them.
  */
 export function AppSettings(props: AppSettingsProps) {
-  const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<TabId>("general")
+  const { open, onOpenChange: setOpen, tab, onTabChange: setTab } = props
   return (
     <>
       <Button
@@ -113,6 +121,7 @@ export function AppSettings(props: AppSettingsProps) {
                 onChange={props.onAutoApproveChange}
               />
             )}
+            {tab === "keybinds" && <KeybindSettings />}
           </div>
         </DialogContent>
       </Dialog>

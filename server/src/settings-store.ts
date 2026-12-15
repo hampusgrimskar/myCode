@@ -23,6 +23,8 @@ export interface AppSettings {
   interactiveReplies?: boolean
   /** The agent chosen last, for the next conversation. */
   lastConnector?: string
+  /** Keys the user set for actions: an action's id and its key, "" for none (web/src/lib/keybinds.ts). */
+  keybinds?: Record<string, string>
 }
 
 const THEMES = new Set(["system", "light", "dark"])
@@ -47,6 +49,12 @@ export function readSettings(value: unknown): AppSettings {
   }
   if (typeof v.interactiveReplies === "boolean") settings.interactiveReplies = v.interactiveReplies
   if (typeof v.lastConnector === "string" && v.lastConnector) settings.lastConnector = v.lastConnector
+  const keybinds = v.keybinds
+  if (keybinds && typeof keybinds === "object" && !Array.isArray(keybinds)) {
+    settings.keybinds = Object.fromEntries(
+      Object.entries(keybinds).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length <= 64)
+    )
+  }
   return settings
 }
 

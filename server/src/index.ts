@@ -17,6 +17,7 @@ import { handleTerminalSocket } from "./terminal.js"
 import { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
 import { DirectoryError, listDirectories, listFiles } from "./dirs.js"
 import { sendImage } from "./images.js"
+import { DEFAULT_HISTORY_ROOTS, searchContent, type HistoryRoots } from "./search.js"
 
 export { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
 export { DEFAULT_TOKEN_FILE, generateToken, loadOrCreateToken } from "./token.js"
@@ -47,6 +48,8 @@ export interface ServerOptions {
   homeDir?: string
   /** Where the app settings are kept. Defaults to ~/.my-code/settings.json. */
   settingsFile?: string
+  /** Where the agents keep their session history, for searching it. Defaults to their own folders. */
+  historyRoots?: Partial<HistoryRoots>
 }
 
 export interface RunningServer {
@@ -137,6 +140,7 @@ export async function startServer(
   } = options
   if (!token) throw new Error("startServer: a token is required")
   const expectedToken = Buffer.from(token)
+  const historyRoots: HistoryRoots = { ...DEFAULT_HISTORY_ROOTS, ...options.historyRoots }
 
   const server = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://localhost")
@@ -171,6 +175,18 @@ export async function startServer(
               ? sendJson(res, 400, { error: error.message })
               : sendJson(res, 500, { error: "Internal error" })
         )
+        return
+      }
+      // The messages of the stored sessions that contain `q` (read from the agents' history).
+      if (pathname === "/api/search" && req.method === "GET") {
+        const q = new URL(req.url ?? "/", "http://localhost").searchParams.get("q") ?? ""
+        sessionStore
+          .list()
+          .then((sessions) => searchContent(sessions, q, historyRoots))
+          .then(
+            (hits) => sendJson(res, 200, { hits }),
+            () => sendJson(res, 500, { error: "Internal error" })
+          )
         return
       }
       // An image file an agent reply names: `path` absolute, "~/..." or relative to `base`.
