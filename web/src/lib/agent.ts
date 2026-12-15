@@ -387,6 +387,8 @@ type ServerMessage =
   | ({ type: "permission_request"; subagent?: string | null } & PermissionInfo)
   | { type: "permission_closed"; id: string }
   | { type: "turn_end"; stopReason: string }
+  /** The conversation can be forked after the entry before it (the end of a turn). */
+  | { type: "fork_point"; point: number }
   /** The session shown again is still replying. */
   | { type: "turn_start" }
   /** How a replayed permission request was answered (when a session is shown again). */
@@ -395,7 +397,7 @@ type ServerMessage =
   | { type: "error"; message: string; connectorId?: string; resetsAt?: string }
   | { type: "quota"; connectorId: string; pools: QuotaPool[] }
 
-export type ChatEntry =
+export type ChatEntry = (
   | {
       role: "user"
       text: string
@@ -421,6 +423,10 @@ export type ChatEntry =
   | { role: "subagent"; id: string }
   | { role: "notice"; text: string }
   | { role: "error"; text: string }
+) & {
+  /** The last entry of a turn the conversation can be forked after (the server's fork point). */
+  forkPoint?: number
+}
 
 export type Status = "connecting" | "connected" | "offline" | "no token"
 
@@ -1015,6 +1021,15 @@ export function useAgent() {
             setEntries((prev) => [...prev, { role: "notice", text: "Stopped." }])
           }
           break
+        case "fork_point": {
+          // Marks the turn's last entry; the fork button shows below it.
+          const { point } = message
+          setEntries((prev) => {
+            const last = prev.at(-1)
+            return last ? [...prev.slice(0, -1), { ...last, forkPoint: point }] : prev
+          })
+          break
+        }
         case "quota":
           setQuota({ connectorId: message.connectorId, pools: message.pools })
           break
@@ -1182,6 +1197,14 @@ export function useAgent() {
     post({ type: "open_session", connectorId, sessionId })
   }, [])
 
+  /**
+   * Copies the conversation up to a fork point into a new session, which the server then opens
+   * (a "conversation" message and its replay follow).
+   */
+  const fork = useCallback((point: number) => {
+    if (post({ type: "fork", point })) setPending(true)
+  }, [])
+
   const renameSession = useCallback((connectorId: string, sessionId: string, title: string) => {
     post({ type: "rename_session", connectorId, sessionId, title })
   }, [])
@@ -1320,6 +1343,7 @@ export function useAgent() {
     sessions,
     newSession,
     openSession,
+    fork,
     renameSession,
     deleteSession,
     entries,

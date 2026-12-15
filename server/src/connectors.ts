@@ -28,7 +28,9 @@ const claudeAgentAcp = path.join(
 )
 
 export const DEFAULT_CONNECTORS: Connector[] = [
-  { id: "kiro", name: "Kiro CLI", command: "kiro-cli", args: ["acp"] },
+  // The V3 engine explicitly: plain `acp` may start the V2 engine, which cannot fork a session
+  // (no `sessionCapabilities.fork`) and never answers `session/fork`.
+  { id: "kiro", name: "Kiro CLI", command: "kiro-cli", args: ["acp", "--agent-engine=v3"] },
   {
     id: "claude",
     name: "Claude Code",
