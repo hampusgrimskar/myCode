@@ -32,6 +32,13 @@ function join(dir: string, name: string) {
   return dir.endsWith("/") ? dir + name : `${dir}/${name}`
 }
 
+declare global {
+  interface Window {
+    /** Set by the Electron preload script; absent in a browser. */
+    myCodeDesktop?: { pickDirectory: (defaultPath: string | null) => Promise<string | null> }
+  }
+}
+
 interface DirectoryPickerProps {
   cwd: string | null
   disabled: boolean
@@ -80,6 +87,13 @@ export function DirectoryPicker({
 
   const openDialog = () => {
     if (!cwd) return
+    // The desktop app uses the system's folder dialog instead of the dialog below.
+    if (window.myCodeDesktop) {
+      void window.myCodeDesktop.pickDirectory(cwd).then((path) => {
+        if (path && path !== cwd) onChange(path)
+      })
+      return
+    }
     setOpen(true)
     setListing(null)
     setError(null)
