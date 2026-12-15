@@ -24,6 +24,8 @@ export interface AppSettings {
   /** The agent chosen last, for the next conversation. */
   lastConnector?: string
   keybinds?: StoredKeybinds
+  /** The font size of code (diffs and code blocks), in px. */
+  codeSize?: number
 }
 
 type Key = keyof AppSettings
@@ -70,7 +72,15 @@ const CACHE: { [K in Key]-?: { storageKey: string; read: (text: string) => AppSe
     read: (text) => readStrings(parseJson(text)),
     write: (value) => JSON.stringify(value),
   },
+  codeSize: {
+    storageKey: "my-code.code-size",
+    read: (text) => (CODE_SIZES.includes(Number(text)) ? Number(text) : undefined),
+    write: (value) => String(value),
+  },
 }
+
+/** The font sizes code can have, in px; 12 is the default. */
+export const CODE_SIZES = [8, 9, 10, 11, 12, 13, 14]
 
 const KEYS = Object.keys(CACHE) as Key[]
 
@@ -104,6 +114,7 @@ function readValue<K extends Key>(key: K, value: unknown): AppSettings[K] {
   if (key === "favouriteModels" || key === "favouriteAgents") return readFavourites(value) as AppSettings[K]
   if (key === "keybinds") return readStrings(value) as AppSettings[K]
   if (key === "interactiveReplies") return (typeof value === "boolean" ? value : undefined) as AppSettings[K]
+  if (key === "codeSize") return (typeof value === "number" ? CACHE.codeSize.read(String(value)) : undefined) as AppSettings[K]
   return typeof value === "string" ? (CACHE[key].read(value) as AppSettings[K]) : undefined
 }
 

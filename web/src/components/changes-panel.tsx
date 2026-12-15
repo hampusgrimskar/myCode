@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { ArchiveIcon, SparklesIcon, Undo2Icon, XIcon } from "lucide-react"
+import { ArchiveIcon, GitCommitHorizontalIcon, HistoryIcon, Undo2Icon, WandSparklesIcon, XIcon } from "lucide-react"
 
 import { STATUS } from "@/components/change-status"
 import {
@@ -7,20 +7,24 @@ import {
   DIFF_CONTEXT,
   DiffView,
   SideBySideToggle,
+  WrapToggle,
   WholeFileToggle,
   countBlocks,
   hidesLines,
   parseDiff,
   useSideBySide,
+  useWrap,
   useWholeFile,
   type BlockPicker,
 } from "@/components/diff-view"
 import { HistoryTab, type HistoryProps } from "@/components/history-tab"
 import { StashTab, type StashProps } from "@/components/stash-tab"
+import { SplitHandle, useStoredSplit } from "@/components/resize-handle"
 import { SyncButtons, SyncNote } from "@/components/sync-buttons"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type {
   ChangedFile,
   ChangesInfo,
@@ -37,24 +41,29 @@ import { cn } from "@/lib/utils"
 const signatureOf = (f: ChangedFile) =>
   `${f.status}:${f.added}:${f.removed}:${f.mtime}`
 
-/** The tabs of the Git panel: Review (all repositories) and the panel repository's others. */
-export type GitTab = "review" | "changes" | "history" | "stash"
+/** The tabs of the Git panel; each works on the repository of the picker. */
+export type GitTab = "changes" | "history" | "stash"
 
 const TAB_NAMES: Record<GitTab, string> = {
-  review: "Review",
   changes: "Commit",
   history: "History",
   stash: "Stash",
 }
 
+/** The tabs' icons; the name is in a tooltip. */
+const TAB_ICONS: Record<GitTab, typeof HistoryIcon> = {
+  changes: GitCommitHorizontalIcon,
+  history: HistoryIcon,
+  stash: ArchiveIcon,
+}
+
 /**
- * The Git panel's header: the tabs (with counts where known), the repository picker of the
- * tabs that work on one repository, `children` (fetch / pull / push) and the close button.
+ * The Git panel's header: the repository picker (when there are several), the tabs (with counts
+ * where known), `children` (fetch / pull / push) and the close button. The tabs are icons.
  */
-export function GitPanelHeader({
+function GitPanelHeader({
   tab,
   onTab,
-  tabs = Object.keys(TAB_NAMES) as GitTab[],
   counts,
   repo,
   onClose,
@@ -62,38 +71,52 @@ export function GitPanelHeader({
 }: {
   tab: GitTab
   onTab: (tab: GitTab) => void
-  /** The tabs shown (Review only outside a repository). */
-  tabs?: GitTab[]
   counts: Partial<Record<GitTab, number | undefined>>
   repo?: React.ReactNode
   onClose: () => void
   children?: React.ReactNode
 }) {
   return (
-    <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b py-1 pr-1 pl-1.5">
+    <header className="@container flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b py-1 pr-1 pl-1.5">
+      {repo && (
+        <div className="flex items-center gap-2">
+          {repo}
+          <div aria-hidden className="h-4 w-px bg-border" />
+        </div>
+      )}
       <div role="tablist" aria-label="Panel" className="flex gap-1">
-        {tabs.map((name) => (
-          <button
-            key={name}
-            type="button"
-            role="tab"
-            id={`panel-tab-${name}`}
-            aria-selected={tab === name}
-            aria-controls="panel-tabpanel"
-            onClick={() => onTab(name)}
-            className={cn(
-              "rounded-md px-2 py-1 font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
-              tab === name ? "bg-muted" : "text-muted-foreground"
-            )}
-          >
-            {TAB_NAMES[name]}
-            {counts[name] !== undefined && (
-              <span className="ml-1.5 font-normal text-muted-foreground">{counts[name]}</span>
-            )}
-          </button>
-        ))}
+        {(Object.keys(TAB_NAMES) as GitTab[]).map((name) => {
+          const Icon = TAB_ICONS[name]
+          return (
+            <Tooltip key={name}>
+              <TooltipTrigger
+                delay={300}
+                render={
+                  <button
+                    type="button"
+                    role="tab"
+                    id={`panel-tab-${name}`}
+                    aria-selected={tab === name}
+                    aria-controls="panel-tabpanel"
+                    onClick={() => onTab(name)}
+                    className={cn(
+                      "flex h-7 items-center rounded-md px-2 font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
+                      tab === name ? "bg-muted" : "text-muted-foreground"
+                    )}
+                  />
+                }
+              >
+                <Icon aria-hidden className="size-4" />
+                <span className="sr-only">{TAB_NAMES[name]}</span>
+                {counts[name] !== undefined && (
+                  <span className="ml-1.5 font-normal text-muted-foreground">{counts[name]}</span>
+                )}
+              </TooltipTrigger>
+              <TooltipContent side="bottom">{TAB_NAMES[name]}</TooltipContent>
+            </Tooltip>
+          )
+        })}
       </div>
-      {repo}
       <div className="ml-auto flex items-center gap-0.5">
         {children}
         <Button variant="ghost" size="icon-sm" aria-label="Close the Git panel" onClick={onClose}>
@@ -280,11 +303,9 @@ interface ChangesPanelProps {
   onClose: () => void
   /** The repository picker, when the conversation has several (shown in the header). */
   repo?: React.ReactNode
-  /** The tab shown (Review is ReviewPanel, the others are here). */
-  tab: Exclude<GitTab, "review">
+  /** The tab shown. */
+  tab: GitTab
   onTab: (tab: GitTab) => void
-  /** The files of the Review tab (all repositories), for its count. */
-  reviewCount: number
   /** The last discard and how it went. */
   discard: DiscardInfo
   /** Throws away the changes of these files (new ones are deleted). */
@@ -351,7 +372,6 @@ export function ChangesPanel({
   repo,
   tab,
   onTab,
-  reviewCount,
   sync,
   discard,
   onDiscard,
@@ -455,6 +475,7 @@ export function ChangesPanel({
   const shown = diff && diff.path === path ? diff : null
   const [whole, setWhole] = useWholeFile()
   const [split, setSplit] = useSideBySide()
+  const [wrap, setWrap] = useWrap()
   const lines = useMemo(
     () => (shown && !shown.error ? parseDiff(shown.text) : []),
     [shown]
@@ -503,6 +524,9 @@ export function ChangesPanel({
   // The first change of a file comes into view when the file is opened (not on each update,
   // which would pull the view away from what is being read).
   const scroller = useRef<HTMLDivElement>(null)
+  // The file list's share of the height above the commit form (at most; a short list takes less).
+  const listArea = useRef<HTMLDivElement>(null)
+  const [listSplit, setListSplit, storeListSplit] = useStoredSplit("my-code.commitFileList", 0.35, 0.08, 0.85)
   const scrolledFor = useRef<string | null>(null)
   useEffect(() => {
     const el = scroller.current
@@ -526,7 +550,7 @@ export function ChangesPanel({
       <GitPanelHeader
         tab={tab}
         onTab={onTab}
-        counts={{ review: reviewCount, changes: changes.files.length, stash: stash.stashes?.stashes.length }}
+        counts={{ changes: changes.files.length, stash: stash.stashes?.stashes.length }}
         repo={repo}
         onClose={onClose}
       >
@@ -578,84 +602,101 @@ export function ChangesPanel({
               />
               {ticked.length} of {changes.files.length} selected for commit
             </label>
-            <ul className="max-h-[35%] shrink-0 overflow-y-auto border-b p-1">
-              {changes.files.map((f) => (
-                <FileRow
-                  key={f.path}
-                  file={f}
-                  selected={f.path === path}
-                  ticked={!unticked.has(f.path)}
-                  partial={!unticked.has(f.path) && pickOf(f) !== null}
-                  touchedAt={touched[f.path]}
-                  locked={locked || discard.status === "working"}
-                  confirming={confirmDiscard === f.path}
-                  onSelect={() => setSelected(f.path)}
-                  onTick={() => tick(f.path)}
-                  onAskDiscard={() => {
-                    onDiscardClear()
-                    setConfirmDiscard(f.path)
-                  }}
-                  onDiscard={() => {
-                    setConfirmDiscard(null)
-                    onDiscard([f.path])
-                  }}
-                  onCancelDiscard={() => setConfirmDiscard(null)}
-                />
-              ))}
-              {changes.truncated && (
-                <li className="px-2 py-1 text-xs text-muted-foreground">
-                  Only the first files are listed.
-                </li>
-              )}
-            </ul>
-            {discard.status === "error" && (
-              <p
-                role="alert"
-                className="border-b px-3 py-1 text-xs whitespace-pre-wrap text-destructive"
+            <div ref={listArea} className="flex min-h-0 flex-1 flex-col">
+              <ul
+                aria-label="Files"
+                style={{ maxHeight: `${listSplit * 100}%` }}
+                className="shrink-0 overflow-y-auto p-1"
               >
-                Could not discard: {discard.error}
-              </p>
-            )}
-            <div className="flex items-center justify-between gap-2 border-b px-3 py-1 text-xs text-muted-foreground">
-              <span className="min-w-0 truncate font-mono" title={path}>
-                {path}
-              </span>
-              <span className="flex shrink-0 items-center gap-1.5">
-                {shown?.partial && (
-                  <span className="shrink-0">Large file: parts only</span>
+                {changes.files.map((f) => (
+                  <FileRow
+                    key={f.path}
+                    file={f}
+                    selected={f.path === path}
+                    ticked={!unticked.has(f.path)}
+                    partial={!unticked.has(f.path) && pickOf(f) !== null}
+                    touchedAt={touched[f.path]}
+                    locked={locked || discard.status === "working"}
+                    confirming={confirmDiscard === f.path}
+                    onSelect={() => setSelected(f.path)}
+                    onTick={() => tick(f.path)}
+                    onAskDiscard={() => {
+                      onDiscardClear()
+                      setConfirmDiscard(f.path)
+                    }}
+                    onDiscard={() => {
+                      setConfirmDiscard(null)
+                      onDiscard([f.path])
+                    }}
+                    onCancelDiscard={() => setConfirmDiscard(null)}
+                  />
+                ))}
+                {changes.truncated && (
+                  <li className="px-2 py-1 text-xs text-muted-foreground">
+                    Only the first files are listed.
+                  </li>
                 )}
-                {!shown?.partial && (whole || folds) && (
-                  <WholeFileToggle whole={whole} onChange={setWhole} />
-                )}
-                <SideBySideToggle split={split} onChange={setSplit} />
-                <ChangeNav scroller={scroller} />
-              </span>
-            </div>
-            <div
-              ref={scroller}
-              className="relative min-h-0 flex-1 overflow-auto"
-            >
-              {!shown ? (
-                <p className="p-3 text-muted-foreground">Loading…</p>
-              ) : shown.error ? (
-                <p role="alert" className="p-3 text-destructive">
-                  {shown.error}
+              </ul>
+              <SplitHandle
+                label="Resize the file list"
+                fraction={listSplit}
+                min={0.08}
+                max={0.85}
+                container={() => listArea.current}
+                onChange={setListSplit}
+                onDone={storeListSplit}
+              />
+              {discard.status === "error" && (
+                <p
+                  role="alert"
+                  className="border-b px-3 py-1 text-xs whitespace-pre-wrap text-destructive"
+                >
+                  Could not discard: {discard.error}
                 </p>
-              ) : shown.binary ? (
-                <p className="p-3 text-muted-foreground">Binary file.</p>
-              ) : lines.length === 0 ? (
-                <p className="p-3 text-muted-foreground">
-                  No lines to show (for example, an empty file).
-                </p>
-              ) : (
-                <DiffView
-                  lines={lines}
-                  path={path}
-                  context={whole ? null : DIFF_CONTEXT}
-                  split={split}
-                  blocks={blockPicker}
-                />
               )}
+              <div className="flex items-center justify-between gap-2 border-b px-3 py-1 text-xs text-muted-foreground">
+                <span className="min-w-0 truncate font-mono" title={path}>
+                  {path}
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5">
+                  {shown?.partial && (
+                    <span className="shrink-0">Large file: parts only</span>
+                  )}
+                  {!shown?.partial && (whole || folds) && (
+                    <WholeFileToggle whole={whole} onChange={setWhole} />
+                  )}
+                  {!split && <WrapToggle wrap={wrap} onChange={setWrap} />}
+                  <SideBySideToggle split={split} onChange={setSplit} />
+                  <ChangeNav scroller={scroller} />
+                </span>
+              </div>
+              <div
+                ref={scroller}
+                className="relative min-h-0 flex-1 overflow-auto"
+              >
+                {!shown ? (
+                  <p className="p-3 text-muted-foreground">Loading…</p>
+                ) : shown.error ? (
+                  <p role="alert" className="p-3 text-destructive">
+                    {shown.error}
+                  </p>
+                ) : shown.binary ? (
+                  <p className="p-3 text-muted-foreground">Binary file.</p>
+                ) : lines.length === 0 ? (
+                  <p className="p-3 text-muted-foreground">
+                    No lines to show (for example, an empty file).
+                  </p>
+                ) : (
+                  <DiffView
+                    lines={lines}
+                    path={path}
+                    context={whole ? null : DIFF_CONTEXT}
+                    split={split}
+                    wrap={wrap}
+                    blocks={blockPicker}
+                  />
+                )}
+              </div>
             </div>
             <form
               className="flex flex-col gap-2 border-t p-2"
@@ -702,6 +743,7 @@ export function ChangesPanel({
                   variant="ghost"
                   size="sm"
                   disabled={!canWrite}
+                  className="text-muted-foreground hover:text-foreground"
                   title="Ask the agent, in the chat, to write a message for the ticked files"
                   onClick={write}
                 >
@@ -711,9 +753,9 @@ export function ChangesPanel({
                       aria-hidden
                     />
                   ) : (
-                    <SparklesIcon aria-hidden />
+                    <WandSparklesIcon aria-hidden />
                   )}
-                  {writeState === "writing" ? "Writing…" : "Write message"}
+                  {writeState === "writing" ? "Generating…" : "Generate message"}
                 </Button>
                 <div className="flex items-center gap-1">
                   <Button
@@ -721,6 +763,7 @@ export function ChangesPanel({
                     variant="ghost"
                     size="sm"
                     disabled={!canStash}
+                    className="text-muted-foreground hover:text-foreground"
                     title={
                       parts.length > 0
                         ? "A stash takes whole files: tick all changes of the files to stash"

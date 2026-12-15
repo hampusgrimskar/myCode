@@ -113,8 +113,9 @@ export function RepoSelect({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        title="The repository these tabs work on"
-        className="flex h-7 min-w-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
+        title={current ? `${current.root}: the repository these tabs work on` : "The repository these tabs work on"}
+        // A fixed width (narrower in a narrow Git panel), so the tabs beside it stay in place when another repository is picked.
+        className="flex h-7 w-40 shrink-0 @max-[520px]:w-28 items-center justify-between gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         <span className="min-w-0 truncate">{current?.name ?? "Repository"}</span>
         <ChevronDownIcon aria-hidden className="size-3 shrink-0" />

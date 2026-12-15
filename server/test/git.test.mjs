@@ -295,6 +295,7 @@ describe("history", () => {
       ["a.txt", "M", 2, 1],
       ["b.txt", "A", 1, 0],
     ])
+    assert.equal(second.message, "Second\n\nbody")
     const diff = await gitCommitDiff(repo, log.commits[0].hash, "a.txt")
     assert.match(diff.text, /^@@/)
     assert.match(diff.text, /-two\n\+TWO\n\+three/)

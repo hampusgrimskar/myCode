@@ -46,7 +46,7 @@ function fenceLanguage(node: ExtraProps["node"]) {
 
 const CodeBlock = styled(
   "pre",
-  "overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs leading-relaxed [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-xs"
+  "overflow-x-auto rounded-lg bg-muted p-3 font-mono text-(length:--code-size) leading-relaxed [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-(length:--code-size)"
 )
 
 /** ```mermaid and ```html blocks are rendered (see rich-blocks.tsx); others stay code. */

@@ -872,15 +872,23 @@ async function rangeFiles(root: string, from: string, to: string): Promise<Chang
   return all
 }
 
-/** The files a commit changed (against its first parent), with line counts; a stash includes its new files. */
-export async function gitCommitFiles(cwd: string, hash: string): Promise<Changes> {
+/**
+ * The files a commit changed (against its first parent), with line counts; a stash includes its
+ * new files. `message` is the commit's full message (subject and body).
+ */
+export async function gitCommitFiles(cwd: string, hash: string): Promise<Changes & { message: string }> {
   const { root, from, to, untracked } = await commitRange(cwd, hash)
+  const log = await runRaw(root, ["log", "-1", "--format=%B", to])
   const all = [
     ...(await rangeFiles(root, from, to)),
     ...(untracked ? await rangeFiles(root, EMPTY_TREE, untracked) : []),
   ]
   all.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-  return { files: all.slice(0, MAX_FILES), truncated: all.length > MAX_FILES }
+  return {
+    files: all.slice(0, MAX_FILES),
+    truncated: all.length > MAX_FILES,
+    message: log.ok ? log.stdout.trim() : "",
+  }
 }
 
 /** The diff of one file in a commit, with the whole file as context (a few lines when very large). */

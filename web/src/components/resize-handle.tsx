@@ -1,3 +1,5 @@
+import { useState } from "react"
+
 interface ResizeHandleProps {
   label: string
   /** Current size in px, for assistive technology. */
@@ -122,4 +124,20 @@ export function SplitHandle({
       className="relative z-10 -my-1 h-2 shrink-0 cursor-row-resize touch-none outline-none before:absolute before:inset-x-0 before:top-1/2 before:h-px before:-translate-y-1/2 before:bg-border hover:before:h-1 hover:before:bg-ring/40 focus-visible:before:h-1 focus-visible:before:bg-ring/60 active:before:h-1 active:before:bg-ring/60"
     />
   )
+}
+
+/**
+ * A share of a height that the user sets with a `SplitHandle`, kept in localStorage under `key`.
+ * Returns the value, a setter for while it is dragged, and one that also stores it.
+ */
+export function useStoredSplit(key: string, initial: number, min: number, max: number) {
+  const [fraction, setFraction] = useState(() => {
+    const saved = Number(localStorage.getItem(key))
+    return saved >= min && saved <= max ? saved : initial
+  })
+  const store = (value: number) => {
+    setFraction(value)
+    localStorage.setItem(key, String(value))
+  }
+  return [fraction, setFraction, store] as const
 }

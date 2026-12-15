@@ -13,6 +13,7 @@ import type { ChoiceList, ConnectorInfo, ListRefresh } from "@/lib/agent"
 import type { AutoApproveRules } from "@/lib/auto-approve"
 import { useFavourites, type FavouriteKind } from "@/lib/favourite-models"
 import type { NotificationSetting } from "@/lib/notifications"
+import { CODE_SIZES, setSetting, useSetting } from "@/lib/settings"
 import { cn } from "@/lib/utils"
 
 const TABS = [
@@ -150,6 +151,7 @@ const THEMES = [
 
 function GeneralSettings({ notifications }: { notifications: NotificationSetting }) {
   const { theme, setTheme } = useTheme()
+  const codeSize = useSetting("codeSize") ?? 12
   const notificationNote = !notifications.supported
     ? "This browser cannot show notifications."
     : notifications.blocked
@@ -165,6 +167,17 @@ function GeneralSettings({ notifications }: { notifications: NotificationSetting
           placeholder="System"
           readOnly={false}
           onChange={(value) => setTheme(value as "system" | "light" | "dark")}
+          className="w-32 max-w-none shrink-0 justify-between"
+        />
+      </Row>
+      <Row name="Code font size" description="The size of code in diffs and in the code blocks of replies.">
+        <ChoiceSelect
+          label="Code font size"
+          choices={CODE_SIZES.map((size) => ({ id: String(size), name: size === 12 ? "12 px (default)" : `${size} px` }))}
+          value={String(codeSize)}
+          placeholder="12 px"
+          readOnly={false}
+          onChange={(value) => setSetting("codeSize", Number(value))}
           className="w-32 max-w-none shrink-0 justify-between"
         />
       </Row>
