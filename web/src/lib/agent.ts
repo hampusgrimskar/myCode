@@ -10,6 +10,8 @@ import { applyServerSettings, getSetting, setSetting, setSettingsSender, useSett
 export interface ConnectorInfo {
   id: string
   name: string
+  /** The id of the setting that picks one of its agent configs (Kiro "mode", Claude Code "agent"). */
+  agentOption?: string
 }
 
 /** One value of a setting (or a connector). */
@@ -399,18 +401,22 @@ type ServerMessage =
   /** connectorId: that connector could not start. */
   | { type: "error"; message: string; connectorId?: string; resetsAt?: string }
   | { type: "quota"; connectorId: string; pools: QuotaPool[] }
-  | { type: "models"; agents: Record<string, ModelList> }
-  | { type: "models_refreshed"; connectorId: string; error?: string }
+  | { type: "models"; agents: Record<string, ChoiceList> }
+  | { type: "agents"; agents: Record<string, ChoiceList> }
+  | { type: "lists_refreshed"; connectorId: string; error?: string }
 
-/** The models an agent offered when MyCode last asked it (server/src/model-cache.ts). */
-export interface ModelList {
-  models: Choice[]
+/**
+ * The values of one setting of an agent (its models, or its global agent configs) when MyCode last
+ * asked it (server/src/model-cache.ts).
+ */
+export interface ChoiceList {
+  choices: Choice[]
   /** ISO 8601 time. */
   updatedAt: string
 }
 
-/** Where asking an agent for its models stands (the settings' Refresh button). */
-export type ModelRefresh = { status: "working" } | { status: "error"; error: string }
+/** Where asking an agent for its models and agents stands (the settings' Refresh buttons). */
+export type ListRefresh = { status: "working" } | { status: "error"; error: string }
 
 export type ChatEntry = (
   | {
@@ -616,10 +622,11 @@ export function useAgent() {
   const [usage, setUsage] = useState<Usage | null>(null)
   /** The plan's limits of the agent that last reported them (they belong to the account). */
   const [quota, setQuota] = useState<{ connectorId: string; pools: QuotaPool[] } | null>(null)
-  /** Every agent's model list, as it last reported it (for the settings' Models tab). */
-  const [models, setModels] = useState<Record<string, ModelList>>({})
-  /** Refreshes of a model list that run or failed, by connector id. */
-  const [modelRefresh, setModelRefresh] = useState<Record<string, ModelRefresh>>({})
+  /** Every agent's model list and its global agent configs, as it last reported them (settings). */
+  const [models, setModels] = useState<Record<string, ChoiceList>>({})
+  const [agentLists, setAgentLists] = useState<Record<string, ChoiceList>>({})
+  /** Refreshes of those lists that run or failed, by connector id. */
+  const [listRefresh, setListRefresh] = useState<Record<string, ListRefresh>>({})
   const [queue, setQueue] = useState<QueuedMessage[]>([])
   /** Queued messages that were not sent, for the prompt box; `count` marks each new return. */
   const [returned, setReturned] = useState<{ items: QueuedMessage[]; count: number }>({ items: [], count: 0 })
@@ -1064,9 +1071,12 @@ export function useAgent() {
         case "models":
           setModels(message.agents)
           break
-        case "models_refreshed": {
+        case "agents":
+          setAgentLists(message.agents)
+          break
+        case "lists_refreshed": {
           const { connectorId, error } = message
-          setModelRefresh((prev) =>
+          setListRefresh((prev) =>
             error ? { ...prev, [connectorId]: { status: "error", error } } : withoutKey(prev, connectorId)
           )
           break
@@ -1115,7 +1125,7 @@ export function useAgent() {
       setCommit((prev) => (prev.status === "committing" ? { status: "idle", count: prev.count } : prev))
       setStashResult((prev) => (prev.status === "working" ? { status: "idle", count: prev.count } : prev))
       setBranchCreate((prev) => (prev.status === "creating" ? { status: "idle", count: prev.count } : prev))
-      setModelRefresh({})
+      setListRefresh({})
       retry = setTimeout(connect, delay)
       delay = Math.min(delay * 2, RETRY_MAX_MS)
     }
@@ -1303,10 +1313,13 @@ export function useAgent() {
     post({ type: "refresh_changes" })
   }, [])
 
-  /** Asks an agent for its models (it is started briefly); "models" and "models_refreshed" follow. */
-  const refreshModels = useCallback((connectorId: string) => {
-    if (post({ type: "refresh_models", connectorId })) {
-      setModelRefresh((prev) => ({ ...prev, [connectorId]: { status: "working" } }))
+  /**
+   * Asks an agent for its models and global agent configs (it is started briefly in the home
+   * folder); "models", "agents" and "lists_refreshed" follow.
+   */
+  const refreshLists = useCallback((connectorId: string) => {
+    if (post({ type: "refresh_lists", connectorId })) {
+      setListRefresh((prev) => ({ ...prev, [connectorId]: { status: "working" } }))
     }
   }, [])
 
@@ -1384,8 +1397,9 @@ export function useAgent() {
     requestCommitDiff,
     refreshChanges,
     models,
-    modelRefresh,
-    refreshModels,
+    agentLists,
+    listRefresh,
+    refreshLists,
     conversation,
     changesSeen,
     sessions,

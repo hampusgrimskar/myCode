@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import type { WebSocket } from "ws"
 import {
@@ -40,7 +41,7 @@ import {
   type CommitPart,
 } from "./git.js"
 import type { SessionStore } from "./session-store.js"
-import type { ModelCache } from "./model-cache.js"
+import type { ChoiceCache } from "./model-cache.js"
 import type { AppSettings, SettingsStore } from "./settings-store.js"
 
 /**
@@ -70,9 +71,10 @@ import type { AppSettings, SettingsStore } from "./settings-store.js"
  *   { type: "get_diff", path }                 the diff of a changed file (handled at once, also
  *                                              while a reply runs)
  *   { type: "refresh_changes" }                send "changes" again (at once)
- *   { type: "refresh_models", connectorId }    ask that agent for its models with a process of its
- *                                              own (at once, also while a reply runs); answered with
- *                                              "models" and "models_refreshed"
+ *   { type: "refresh_lists", connectorId }     ask that agent for its models and its global agent
+ *                                              configs with a process of its own, in the home folder
+ *                                              (at once, also while a reply runs); answered with
+ *                                              "models", "agents" and "lists_refreshed"
  *   { type: "set_settings", settings }         store these app settings in settings.json (the
  *                                              others stay); answered with "settings" (at once).
  *                                              Stored only: interactive replies and auto-approve
@@ -129,7 +131,9 @@ import type { AppSettings, SettingsStore } from "./settings-store.js"
  *                                              at once; only when its "subagent" has canCancel);
  *                                              the reply goes on
  * Server → UI:
- *   { type: "hello", connectors: [{ id, name }], cwd, settings }   settings: the app settings of
+ *   { type: "hello", connectors: [{ id, name, agentOption? }], cwd, settings }   agentOption: the id
+ *                                              of the setting that picks one of the agent's agent
+ *                                              configs; settings: the app settings of
  *                                              settings.json (settings-store.ts; a missing key is
  *                                              not stored yet)
  *   { type: "settings", settings }             all app settings, after any connection changed them
@@ -155,10 +159,13 @@ import type { AppSettings, SettingsStore } from "./settings-store.js"
  *                                              request and answer, title change and move
  *   { type: "commands", commands: [{ name, description, hint }] }   the agent's slash commands
  *                                              (sent in a prompt as "/name input")
- *   { type: "models", agents: { [connectorId]: { models: [{ id, name, description? }], updatedAt } } }
+ *   { type: "models", agents: { [connectorId]: { choices: [{ id, name, description? }], updatedAt } } }
  *                                              every agent's model list as it last reported it
  *                                              (models.json); after hello and when a list changes
- *   { type: "models_refreshed", connectorId, error? }   a refresh_models ended (error: why it failed)
+ *   { type: "agents", agents: { ... } }        the same for each agent's global agent configs (the
+ *                                              values of its agentOption; agents.json), from
+ *                                              refresh_lists only (a session may list project agents)
+ *   { type: "lists_refreshed", connectorId, error? }   a refresh_lists ended (error: why it failed)
  *   { type: "plan", entries: [{ content, status }] }   the agent's task list (the whole list)
  *   { type: "usage", percent, used, size, cost, model?, parts? }   how full the context window
  *                                              is (0–100), in tokens too if known (else null), the
@@ -278,7 +285,7 @@ export type ClientMessage =
   | { type: "push" }
   | { type: "get_diff"; path: string }
   | { type: "refresh_changes" }
-  | { type: "refresh_models"; connectorId: string }
+  | { type: "refresh_lists"; connectorId: string }
   | { type: "set_settings"; settings: AppSettings }
   | { type: "get_log"; all?: boolean }
   | { type: "get_stashes" }
@@ -301,8 +308,11 @@ export interface AgentSocketOptions {
   cwd: string
   /** The sessions started in MyCode (the sidebar). */
   sessionStore: SessionStore
-  /** Each agent's model list, for the settings. */
-  modelCache: ModelCache
+  /** Each agent's model list and its global agent configs, for the settings. */
+  modelCache: ChoiceCache
+  agentCache: ChoiceCache
+  /** Where agents are asked for their global agent configs (refresh_lists). Defaults to ~. */
+  homeDir?: string
   /** The app settings (settings.json). */
   settingsStore: SettingsStore
 }
@@ -391,8 +401,8 @@ export function folderNote(folder: string) {
 
 /** How often the changed files are looked up while a reply runs. */
 const CHANGES_POLL_MS = 1500
-/** How long an agent may take to start and report its models (refresh_models). */
-const MODELS_TIMEOUT_MS = 60_000
+/** How long an agent may take to start and report its lists (refresh_lists). */
+const LISTS_TIMEOUT_MS = 60_000
 /** A finished tool call is followed by a lookup after this pause (several often come at once). */
 const CHANGES_DEBOUNCE_MS = 300
 
@@ -464,7 +474,8 @@ const MAX_QUEUED = 10
  * another agent, session or folder.
  */
 export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions) {
-  const { connectors, sessionStore, modelCache, settingsStore } = options
+  const { connectors, sessionStore, modelCache, agentCache, settingsStore } = options
+  const homeDir = options.homeDir ?? os.homedir()
   let cwd = options.cwd
   /**
    * The live agent sessions. The one on screen is `view` (its AgentSession also in `session`);
@@ -601,9 +612,12 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   /** The latest plan limits of each agent (they belong to the account, not a session). */
   const quotas = new Map<string, Record<string, unknown>>()
 
-  /** Sends every agent's saved model list (the settings' Models tab). */
+  /** Sends every agent's saved model list and agent list (the settings' Models and Agents tabs). */
   async function sendModels() {
     send({ type: "models", agents: await modelCache.all() })
+  }
+  async function sendAgents() {
+    send({ type: "agents", agents: await agentCache.all() })
   }
 
   /** Saves the session's model list when it differs from the saved one, and reports it. */
@@ -625,14 +639,17 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     void cacheModels(active).catch((error) => console.error("Could not save the model list:", error))
   }
 
-  /** The connectors whose model list is being asked for (refresh_models). */
+  /** The connectors whose lists are being asked for (refresh_lists). */
   const refreshing = new Set<string>()
 
-  /** Asks an agent for its models with a short-lived process of its own (refresh_models). */
-  async function refreshModels(connectorId: unknown) {
+  /**
+   * Asks an agent for its models and its global agent configs with a short-lived process of its
+   * own, in the home folder: a project folder would add the project's own agents (refresh_lists).
+   */
+  async function refreshLists(connectorId: unknown) {
     const connector = connectors.find((c) => c.id === connectorId)
     if (!connector) {
-      send({ type: "models_refreshed", connectorId, error: `Unknown connector "${String(connectorId)}"` })
+      send({ type: "lists_refreshed", connectorId, error: `Unknown connector "${String(connectorId)}"` })
       return
     }
     if (refreshing.has(connector.id)) return
@@ -640,16 +657,19 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     let timer: NodeJS.Timeout | undefined
     try {
       const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${connector.name} did not answer in time`)), MODELS_TIMEOUT_MS)
+        timer = setTimeout(() => reject(new Error(`${connector.name} did not answer in time`)), LISTS_TIMEOUT_MS)
       })
-      const models = await Promise.race([AgentSession.listModels(connector, cwd), timeout])
+      const { models, agents } = await Promise.race([AgentSession.listChoices(connector, homeDir), timeout])
       if (models.length === 0) throw new Error(`${connector.name} reported no models`)
       await modelCache.set(connector.id, models, true)
+      // None: the agent has no agent configs (Claude Code without custom agents).
+      await agentCache.set(connector.id, agents, true)
       await sendModels()
-      send({ type: "models_refreshed", connectorId: connector.id })
+      await sendAgents()
+      send({ type: "lists_refreshed", connectorId: connector.id })
     } catch (error) {
       send({
-        type: "models_refreshed",
+        type: "lists_refreshed",
         connectorId: connector.id,
         error: error instanceof Error ? error.message : String(error),
       })
@@ -1334,6 +1354,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     void sendChanges()
     void sendSessions()
     void sendModels()
+    void sendAgents()
   })
   // Changed by another window (of this server): the same settings everywhere.
   const stopSettings = settingsStore.subscribe((settings) => send({ type: "settings", settings }))
@@ -1390,8 +1411,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       return
     }
     // Its own short-lived agent process: never waits for the session's agent.
-    if (message?.type === "refresh_models") {
-      void refreshModels(message.connectorId)
+    if (message?.type === "refresh_lists") {
+      void refreshLists(message.connectorId)
       return
     }
     if (message?.type === "remove_queued") {

@@ -3,23 +3,32 @@ import { useCallback } from "react"
 import { getSetting, setSetting, useSetting } from "@/lib/settings"
 
 /**
- * The models the user starred in the settings, by connector id (each agent has its own model ids).
- * An app setting (lib/settings.ts); the model picker shows these first and the rest behind
- * "Show more models…".
+ * The models or agent configs the user starred in the settings, by connector id (each agent has its
+ * own ids). App settings (lib/settings.ts); the pickers show these first and the rest behind
+ * "Show more…".
  */
-export type FavouriteModels = Record<string, string[]>
+export type Favourites = Record<string, string[]>
 
-const NONE: FavouriteModels = {}
+const NONE: Favourites = {}
 
-/** The starred models, and a way to star or unstar one. */
-export function useFavouriteModels() {
-  const favourites = useSetting("favouriteModels") ?? NONE
-  const toggle = useCallback((connectorId: string, modelId: string) => {
-    const all = getSetting("favouriteModels") ?? NONE
-    const ids = all[connectorId] ?? []
-    const nextIds = ids.includes(modelId) ? ids.filter((id) => id !== modelId) : [...ids, modelId]
-    const others = Object.fromEntries(Object.entries(all).filter(([id]) => id !== connectorId))
-    setSetting("favouriteModels", nextIds.length > 0 ? { ...others, [connectorId]: nextIds } : others)
-  }, [])
+/** Which list: starred models or starred agent configs. */
+export type FavouriteKind = "favouriteModels" | "favouriteAgents"
+
+/** The starred values of one kind, and a way to star or unstar one. */
+export function useFavourites(kind: FavouriteKind) {
+  const favourites = useSetting(kind) ?? NONE
+  const toggle = useCallback(
+    (connectorId: string, id: string) => {
+      const all = getSetting(kind) ?? NONE
+      const ids = all[connectorId] ?? []
+      const nextIds = ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id]
+      const others = Object.fromEntries(Object.entries(all).filter(([c]) => c !== connectorId))
+      setSetting(kind, nextIds.length > 0 ? { ...others, [connectorId]: nextIds } : others)
+    },
+    [kind]
+  )
   return { favourites, toggle }
 }
+
+export const useFavouriteModels = () => useFavourites("favouriteModels")
+export const useFavouriteAgents = () => useFavourites("favouriteAgents")

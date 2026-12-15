@@ -3,6 +3,7 @@ import { CheckIcon, CircleIcon, ListTodoIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { PlanStep, Usage } from "@/lib/agent"
 import { nearestLimit, resetText, type QuotaPool } from "@/lib/quota"
 import { cn } from "@/lib/utils"
@@ -78,24 +79,66 @@ export const tokens = (n: number) =>
 export const costText = (cost: NonNullable<Usage["cost"]>) =>
   cost.currency === "USD" ? `$${cost.amount.toFixed(2)}` : `${cost.amount.toFixed(2)} ${cost.currency}`
 
-/** "12%" in the prompt bar; amber from 80%. The details are in the settings dialog. */
-export function ContextUsage({ usage }: { usage: Usage | null }) {
+/**
+ * How full the context window is, as a small ring in the prompt bar that fills clockwise: blue up to
+ * 50%, yellow above, red above 80%. Hovering it shows the figure; clicking it opens the settings
+ * dialog, which has the details (`onOpen`).
+ */
+export function ContextUsage({ usage, onOpen }: { usage: Usage | null; onOpen: () => void }) {
   if (!usage) return null
-  const percent = Math.round(usage.percent)
-  const counts =
-    usage.used !== null && usage.size !== null
-      ? `${tokens(usage.used)} of ${tokens(usage.size)} tokens`
-      : `${percent}% used`
+  // One decimal (Kiro reports e.g. 3.63), none when it is a whole number.
+  const exact = `${Number(usage.percent.toFixed(1))}%`
+  const counts = usage.used !== null && usage.size !== null ? `${tokens(usage.used)} of ${tokens(usage.size)} tokens` : null
+  const label = `Context window: ${exact} used${counts ? `, ${counts}` : ""}. Open the settings for details.`
+  // A circle of radius 6 around the middle of a 16 px square: a grey track, and the used share
+  // drawn over it from the top.
+  const circumference = 2 * Math.PI * 6
+  const share = Math.min(100, Math.max(0, usage.percent))
+  const filled = (share / 100) * circumference
+  const color =
+    share > 80
+      ? "text-red-500 dark:text-red-400"
+      : share > 50
+        ? "text-yellow-500 dark:text-yellow-400"
+        : "text-blue-500 dark:text-blue-400"
   return (
-    <span
-      title={`Context window: ${counts}. Details under Settings.`}
-      className={cn(
-        "shrink-0 px-1 text-xs text-muted-foreground tabular-nums",
-        percent >= 80 && "text-amber-600 dark:text-amber-400"
-      )}
-    >
-      {percent}%
-    </span>
+    // The app's tooltip, not `title`: it shows at once (300 ms) and also on keyboard focus.
+    <Tooltip>
+      <TooltipTrigger
+        delay={300}
+        render={
+          // A ghost button like its neighbours (Button variant "ghost").
+          <button
+            type="button"
+            aria-label={label}
+            aria-haspopup="dialog"
+            onClick={onOpen}
+            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[calc(var(--radius)-3px)] outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 dark:hover:bg-muted/50"
+          />
+        }
+      >
+        <svg viewBox="0 0 16 16" className="size-4 -rotate-90" aria-hidden>
+          <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="2" className="text-muted-foreground/30" />
+          {filled > 0 && (
+            <circle
+              cx="8"
+              cy="8"
+              r="6"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeDasharray={`${filled} ${circumference}`}
+              className={color}
+            />
+          )}
+        </svg>
+      </TooltipTrigger>
+      <TooltipContent side="top">
+        <span className="block font-medium tabular-nums">{exact} of the context window used</span>
+        {counts && <span className="block tabular-nums opacity-70">{counts}</span>}
+        <span className="block opacity-70">Click for details</span>
+      </TooltipContent>
+    </Tooltip>
   )
 }
 

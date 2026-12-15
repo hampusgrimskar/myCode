@@ -79,9 +79,11 @@ describe("agent socket", () => {
       cwd,
       sessionsFile: path.join(state, "my-code-sessions.json"),
       modelsFile: path.join(state, "my-code-models.json"),
+      agentsFile: path.join(state, "my-code-agents.json"),
+      homeDir: state,
       settingsFile: path.join(state, "my-code-settings.json"),
       connectors: [
-        { id: "fake", name: "Fake", command: process.execPath, args: [fakeAgent] },
+        { id: "fake", name: "Fake", command: process.execPath, args: [fakeAgent], agentOption: "mode" },
         { id: "missing", name: "Missing", command: "definitely-not-installed-xyz", args: [] },
         { id: "plain", name: "Plain", command: process.execPath, args: [fakeAgent, "--plain"] },
         {
@@ -95,6 +97,7 @@ describe("agent socket", () => {
           name: "V3",
           command: process.execPath,
           args: [fakeAgent, "--v3", `--store=${path.join(state, "sessions.json")}`],
+          agentOption: "mode",
         },
         {
           id: "env",
@@ -129,11 +132,11 @@ describe("agent socket", () => {
     const hello = await c.until((m) => m.type === "hello")
     assert.equal(hello.cwd, cwd)
     assert.deepEqual(hello.connectors, [
-      { id: "fake", name: "Fake" },
+      { id: "fake", name: "Fake", agentOption: "mode" },
       { id: "missing", name: "Missing" },
       { id: "plain", name: "Plain" },
       { id: "slowstart", name: "Slow start" },
-      { id: "v3", name: "V3" },
+      { id: "v3", name: "V3", agentOption: "mode" },
       { id: "env", name: "Env" },
       { id: "fork-cursors", name: "Fork at cursors" },
       { id: "fork-kiro", name: "Fork at Kiro ids" },
@@ -1151,35 +1154,49 @@ describe("agent socket", () => {
     send(c, { type: "start", connectorId: "v3" })
     await c.until((m) => m.type === "session")
     const saved = await c.until((m) => m.type === "models" && m.agents.v3)
-    assert.deepEqual(saved.agents.v3.models.map((m) => m.id), ["big", "small"])
+    assert.deepEqual(saved.agents.v3.choices.map((m) => m.id), ["big", "small"])
     assert.match(saved.agents.v3.updatedAt, /^\d{4}-\d\d-\d\dT/)
 
     // Refreshed without a session: Kiro V2 style `models`, names and descriptions kept.
     c.messages.length = 0
-    send(c, { type: "refresh_models", connectorId: "fake" })
-    const done = await c.until((m) => m.type === "models_refreshed")
-    assert.deepEqual(done, { type: "models_refreshed", connectorId: "fake" })
+    send(c, { type: "refresh_lists", connectorId: "fake" })
+    const done = await c.until((m) => m.type === "lists_refreshed")
+    assert.deepEqual(done, { type: "lists_refreshed", connectorId: "fake" })
     const lists = c.messages.find((m) => m.type === "models")
-    assert.deepEqual(lists.agents.fake.models, [
+    assert.deepEqual(lists.agents.fake.choices, [
       { id: "big", name: "Big model" },
       { id: "small", name: "Small model", description: "Cheaper" },
     ])
-    // The lists survive the server: they are in models.json (other tests' agents too).
+    // Its agent configs too: Kiro V2 style modes (its agentOption is "mode").
+    const agents = c.messages.find((m) => m.type === "agents")
+    assert.deepEqual(agents.agents.fake.choices.map((a) => a.id), ["default", "fast", "deep"])
+    // The lists survive the server: they are in models.json and agents.json.
     const file = JSON.parse(readFileSync(path.join(state, "my-code-models.json"), "utf8"))
-    assert.deepEqual(file.agents.fake.models, lists.agents.fake.models)
-    assert.deepEqual(file.agents.v3.models.map((m) => m.id), ["big", "small"])
+    assert.deepEqual(file.agents.fake.choices, lists.agents.fake.choices)
+    assert.deepEqual(file.agents.v3.choices.map((m) => m.id), ["big", "small"])
+    const agentFile = JSON.parse(readFileSync(path.join(state, "my-code-agents.json"), "utf8"))
+    assert.deepEqual(agentFile.agents.fake.choices, agents.agents.fake.choices)
 
-    // The session the refresh started is deleted again where the agent can.
+    // The session the refresh started is deleted again where the agent can. V3 style: the agent
+    // configs are its "mode" config option.
     const stored = () => Object.keys(JSON.parse(readFileSync(path.join(state, "sessions.json"), "utf8")))
     const before = stored()
     c.messages.length = 0
-    send(c, { type: "refresh_models", connectorId: "v3" })
-    assert.equal((await c.until((m) => m.type === "models_refreshed")).error, undefined)
+    send(c, { type: "refresh_lists", connectorId: "v3" })
+    assert.equal((await c.until((m) => m.type === "lists_refreshed")).error, undefined)
     assert.deepEqual(stored().filter((id) => !before.includes(id)), [])
+    const v3Agents = await c.until((m) => m.type === "agents")
+    assert.deepEqual(v3Agents.agents.v3.choices.map((a) => a.id), ["default", "fast", "deep"])
+    // Without an agentOption, no agent configs.
+    c.messages.length = 0
+    send(c, { type: "refresh_lists", connectorId: "env" })
+    assert.equal((await c.until((m) => m.type === "lists_refreshed" && m.connectorId === "env")).error, undefined)
+    const none = c.messages.findLast((m) => m.type === "agents")
+    assert.deepEqual(none.agents.env.choices, [])
 
     // An agent that cannot start: the answer says why.
-    send(c, { type: "refresh_models", connectorId: "missing" })
-    const failed = await c.until((m) => m.type === "models_refreshed" && m.connectorId === "missing")
+    send(c, { type: "refresh_lists", connectorId: "missing" })
+    const failed = await c.until((m) => m.type === "lists_refreshed" && m.connectorId === "missing")
     assert.match(failed.error, /not installed/)
     c.socket.close()
   })

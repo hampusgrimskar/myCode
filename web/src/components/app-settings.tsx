@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { RefreshCwIcon, SettingsIcon, StarIcon } from "lucide-react"
 
 import { AgentIcon } from "@/components/agent-icon"
@@ -8,15 +8,16 @@ import { useTheme } from "@/components/theme-provider"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
-import type { ConnectorInfo, ModelList, ModelRefresh } from "@/lib/agent"
+import type { ChoiceList, ConnectorInfo, ListRefresh } from "@/lib/agent"
 import type { AutoApproveRules } from "@/lib/auto-approve"
-import { useFavouriteModels } from "@/lib/favourite-models"
+import { useFavourites, type FavouriteKind } from "@/lib/favourite-models"
 import type { NotificationSetting } from "@/lib/notifications"
 import { cn } from "@/lib/utils"
 
 const TABS = [
   { id: "general", name: "General" },
   { id: "models", name: "Models" },
+  { id: "agents", name: "Agents" },
   { id: "auto-approve", name: "Auto-approve" },
 ] as const
 
@@ -27,15 +28,17 @@ interface AppSettingsProps {
   notifications: NotificationSetting
   autoApprove: AutoApproveRules
   onAutoApproveChange: (rules: AutoApproveRules) => void
-  /** Each agent's model list, as it last reported it. */
-  models: Record<string, ModelList>
-  modelRefresh: Record<string, ModelRefresh>
-  onRefreshModels: (connectorId: string) => void
+  /** Each agent's model list and global agent configs, as it last reported them. */
+  models: Record<string, ChoiceList>
+  agents: Record<string, ChoiceList>
+  listRefresh: Record<string, ListRefresh>
+  /** Asks an agent for both lists again. */
+  onRefreshLists: (connectorId: string) => void
 }
 
 /**
  * The app's own settings, for all conversations and agents: theme and notifications, favourite
- * models, auto-approve. A cogwheel at the bottom of the sessions pane opens them.
+ * models and agents, auto-approve. A cogwheel at the bottom of the sessions pane opens them.
  */
 export function AppSettings(props: AppSettingsProps) {
   const [open, setOpen] = useState(false)
@@ -85,11 +88,22 @@ export function AppSettings(props: AppSettingsProps) {
           >
             {tab === "general" && <GeneralSettings notifications={props.notifications} />}
             {tab === "models" && (
-              <ModelSettings
+              <FavouriteSettings
+                kind="favouriteModels"
                 connectors={props.connectors}
-                models={props.models}
-                modelRefresh={props.modelRefresh}
-                onRefresh={props.onRefreshModels}
+                lists={props.models}
+                listRefresh={props.listRefresh}
+                onRefresh={props.onRefreshLists}
+              />
+            )}
+            {tab === "agents" && (
+              <FavouriteSettings
+                kind="favouriteAgents"
+                // Only agents that have agent configs.
+                connectors={props.connectors.filter((c) => c.agentOption)}
+                lists={props.agents}
+                listRefresh={props.listRefresh}
+                onRefresh={props.onRefreshLists}
               />
             )}
             {tab === "auto-approve" && (
@@ -164,39 +178,75 @@ function GeneralSettings({ notifications }: { notifications: NotificationSetting
   )
 }
 
-function ModelSettings({
+/** What the Models and Agents tabs say. */
+const FAVOURITE_TEXT = {
+  favouriteModels: {
+    noun: "models",
+    intro:
+      "Star the models you use. The model picker shows them first, and the others under “Show more models…”. Without stars it shows all of them.",
+    empty: (name: string) =>
+      `No models known yet. They are saved when a conversation with ${name} starts, or with Refresh.`,
+    none: (name: string) => `${name} reported no models.`,
+  },
+  favouriteAgents: {
+    noun: "agents",
+    intro:
+      "Star the agents you use. The agent picker shows them first, and the others under “Show more agents…”. Only global agents are listed here (Kiro's own and ~/.kiro/agents, Claude Code's ~/.claude/agents); a project's own agents are in the picker only.",
+    empty: (name: string) => `Asking ${name} for its agents…`,
+    none: (name: string) =>
+      name === "Claude Code"
+        ? "Claude Code reported no agents. It lists custom agents only, from ~/.claude/agents."
+        : `${name} reported no agents.`,
+  },
+} as const
+
+/**
+ * The Models or Agents tab: each agent's list with a star per row and a Refresh button. Agent lists
+ * come only from a refresh (in the home folder), so the tab asks for a missing one once by itself.
+ */
+function FavouriteSettings({
+  kind,
   connectors,
-  models,
-  modelRefresh,
+  lists,
+  listRefresh,
   onRefresh,
 }: {
+  kind: FavouriteKind
   connectors: ConnectorInfo[]
-  models: Record<string, ModelList>
-  modelRefresh: Record<string, ModelRefresh>
+  lists: Record<string, ChoiceList>
+  listRefresh: Record<string, ListRefresh>
   onRefresh: (connectorId: string) => void
 }) {
-  const { favourites, toggle } = useFavouriteModels()
+  const { favourites, toggle } = useFavourites(kind)
+  const text = FAVOURITE_TEXT[kind]
+  const asked = useRef(new Set<string>())
+  useEffect(() => {
+    if (kind !== "favouriteAgents") return
+    for (const connector of connectors) {
+      if (lists[connector.id] || listRefresh[connector.id] || asked.current.has(connector.id)) continue
+      asked.current.add(connector.id)
+      onRefresh(connector.id)
+    }
+  }, [kind, connectors, lists, listRefresh, onRefresh])
   return (
     <div className="flex flex-col gap-5">
-      <p className="text-muted-foreground">
-        Star the models you use. The model picker shows them first, and the others under “Show
-        more models…”. Without stars it shows all of them.
-      </p>
+      <p className="text-muted-foreground">{text.intro}</p>
       {connectors.map((connector) => {
-        const list = models[connector.id]
-        const refresh = modelRefresh[connector.id]
+        const list = lists[connector.id]
+        const refresh = listRefresh[connector.id]
         const starred = favourites[connector.id] ?? []
         const working = refresh?.status === "working"
+        const headingId = `${kind}-${connector.id}`
         return (
-          <section key={connector.id} aria-labelledby={`models-${connector.id}`} className="flex flex-col gap-2">
+          <section key={connector.id} aria-labelledby={headingId} className="flex flex-col gap-2">
             <div className="flex items-center gap-2">
               <AgentIcon connectorId={connector.id} className="size-4 shrink-0" />
-              <h3 id={`models-${connector.id}`} className="font-medium">
+              <h3 id={headingId} className="font-medium">
                 {connector.name}
               </h3>
               <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
                 {list
-                  ? `${list.models.length} models, ${starred.length} starred · as of ${new Date(list.updatedAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`
+                  ? `${list.choices.length} ${text.noun}, ${starred.length} starred · as of ${new Date(list.updatedAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`
                   : null}
               </span>
               <Button
@@ -204,7 +254,7 @@ function ModelSettings({
                 size="xs"
                 disabled={working}
                 onClick={() => onRefresh(connector.id)}
-                title={`Start ${connector.name} briefly to ask for its models`}
+                title={`Start ${connector.name} briefly to ask for its models and agents`}
               >
                 {working ? <Spinner /> : <RefreshCwIcon />}
                 Refresh
@@ -215,17 +265,17 @@ function ModelSettings({
                 {refresh.error}
               </p>
             )}
-            {list ? (
+            {list && list.choices.length > 0 ? (
               <ul className="flex flex-col">
-                {list.models.map((model) => {
-                  const on = starred.includes(model.id)
+                {list.choices.map((item) => {
+                  const on = starred.includes(item.id)
                   return (
-                    <li key={model.id}>
+                    <li key={item.id}>
                       <button
                         type="button"
                         aria-pressed={on}
-                        onClick={() => toggle(connector.id, model.id)}
-                        title={model.description}
+                        onClick={() => toggle(connector.id, item.id)}
+                        title={item.description}
                         className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-muted"
                       >
                         <StarIcon
@@ -235,9 +285,9 @@ function ModelSettings({
                             on ? "fill-amber-400 text-amber-400" : "text-muted-foreground"
                           )}
                         />
-                        <span className="min-w-0 truncate">{model.name}</span>
-                        {model.name !== model.id && (
-                          <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">{model.id}</span>
+                        <span className="min-w-0 truncate">{item.name}</span>
+                        {item.name !== item.id && (
+                          <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">{item.id}</span>
                         )}
                       </button>
                     </li>
@@ -246,8 +296,7 @@ function ModelSettings({
               </ul>
             ) : (
               <p className="text-xs text-muted-foreground">
-                No models known yet. They are saved when a conversation with {connector.name} starts,
-                or with Refresh.
+                {list ? text.none(connector.name) : refresh?.status === "error" ? null : text.empty(connector.name)}
               </p>
             )}
           </section>

@@ -11,7 +11,7 @@ import path from "node:path"
 import { WebSocketServer } from "ws"
 import { handleAgentSocket } from "./agent-socket.js"
 import { SessionStore } from "./session-store.js"
-import { ModelCache } from "./model-cache.js"
+import { ChoiceCache, DEFAULT_AGENTS_FILE, DEFAULT_MODELS_FILE } from "./model-cache.js"
 import { SettingsStore } from "./settings-store.js"
 import { handleTerminalSocket } from "./terminal.js"
 import { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
@@ -41,6 +41,10 @@ export interface ServerOptions {
   sessionsFile?: string
   /** Where each agent's model list is kept. Defaults to ~/.my-code/models.json. */
   modelsFile?: string
+  /** Where each agent's global agent configs are kept. Defaults to ~/.my-code/agents.json. */
+  agentsFile?: string
+  /** Where agents are asked for their global agent configs. Defaults to the home folder. */
+  homeDir?: string
   /** Where the app settings are kept. Defaults to ~/.my-code/settings.json. */
   settingsFile?: string
 }
@@ -213,10 +217,19 @@ export async function startServer(
   })
 
   const sessionStore = new SessionStore(options.sessionsFile)
-  const modelCache = new ModelCache(options.modelsFile)
+  const modelCache = new ChoiceCache(options.modelsFile ?? DEFAULT_MODELS_FILE)
+  const agentCache = new ChoiceCache(options.agentsFile ?? DEFAULT_AGENTS_FILE)
   const settingsStore = new SettingsStore(options.settingsFile)
   wss.on("connection", (socket) => {
-    handleAgentSocket(socket, { connectors, cwd, sessionStore, modelCache, settingsStore })
+    handleAgentSocket(socket, {
+      connectors,
+      cwd,
+      sessionStore,
+      modelCache,
+      agentCache,
+      settingsStore,
+      ...(options.homeDir ? { homeDir: options.homeDir } : {}),
+    })
   })
   termWss.on("connection", (socket) => {
     handleTerminalSocket(socket, { cwd })

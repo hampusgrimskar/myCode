@@ -34,6 +34,9 @@ interface SessionSettingsProps {
   /** Interactive replies (buttons, fields, the title): an app setting for all conversations, at the bottom. */
   choices: boolean
   onChoicesChange: (enabled: boolean) => void
+  /** Whether the dialog is open, when the prompt bar opens it too (the context ring); else its own. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 /**
@@ -50,8 +53,15 @@ export function SessionSettings({
   quota,
   choices,
   onChoicesChange,
+  open: openProp,
+  onOpenChange,
 }: SessionSettingsProps) {
-  const [open, setOpen] = useState(false)
+  const [ownOpen, setOwnOpen] = useState(false)
+  const open = openProp ?? ownOpen
+  const setOpen = (next: boolean) => {
+    setOwnOpen(next)
+    onOpenChange?.(next)
+  }
   const hasQuota = quota.some((pool) => pool.meters.length > 0)
 
   // The tooltip tells the current values without opening the dialog.
