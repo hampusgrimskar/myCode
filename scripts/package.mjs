@@ -30,6 +30,7 @@ writeFileSync(
   path.join(staged, "desktop/dist/main.js"),
   main.replace('"@my-code/server"', '"../../server/dist/index.js"')
 )
+cpSync(path.join(root, "desktop/dist/preload.cjs"), path.join(staged, "desktop/dist/preload.cjs"))
 
 const manifest = {
   name: "my-code",

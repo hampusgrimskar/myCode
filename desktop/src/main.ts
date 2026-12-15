@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import os from "node:os"
 import path from "node:path"
-import { app, BrowserWindow, Menu, shell } from "electron"
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron"
 import { loadOrCreateToken, startServer, type RunningServer } from "@my-code/server"
 
 // Set by `npm run dev:desktop` so the window uses Vite's dev server (hot reload).
@@ -69,6 +69,7 @@ async function createWindow(url: string) {
     title: "MyCode",
     icon: iconPath(),
     webPreferences: {
+      preload: path.resolve(import.meta.dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -112,6 +113,17 @@ app.whenReady().then(async () => {
   // Windows; the app has no use for it. macOS keeps it: it lives in the system menu bar and
   // carries Cmd+C/V/Q there. Copy and paste work without it elsewhere.
   if (process.platform !== "darwin") Menu.setApplicationMenu(null)
+
+  // The folder picker uses the system's own dialog in the desktop app.
+  ipcMain.handle("pick-directory", async (event, defaultPath: unknown) => {
+    const options: Electron.OpenDialogOptions = {
+      properties: ["openDirectory"],
+      ...(typeof defaultPath === "string" ? { defaultPath } : {}),
+    }
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  })
 
   // The backend runs inside the Electron main process.
   // Dev: fixed port 3001, which Vite proxies /api and /ws to.
