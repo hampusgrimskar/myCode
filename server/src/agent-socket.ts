@@ -7,6 +7,7 @@ import {
   StartCancelled,
   UserError,
   type Image,
+  type MessageId,
   type PermissionRequest,
 } from "./acp-session.js"
 import { autoApproveOption, NO_AUTO_APPROVE, parseAutoApprove } from "./auto-approve.js"
@@ -89,6 +90,10 @@ import type { SessionStore } from "./session-store.js"
  *                                              the answer is "discard_result", then "changes"
  *   { type: "open_session", connectorId, sessionId }   open a saved session from "sessions", in
  *                                              its folder ("cwd" first if that differs)
+ *   { type: "fork", point }                    copy the conversation on screen up to and including
+ *                                              the turn of a "fork_point" into a new session of its
+ *                                              agent (ACP session/fork), which is stored and opened
+ *                                              like open_session; not while it replies
  *   { type: "rename_session", connectorId, sessionId, title }   the user's own name for it
  *   { type: "delete_session", connectorId, sessionId }   remove it from the list and, if the agent
  *                                              can, from the agent's history; a reply it runs is
@@ -225,6 +230,9 @@ import type { SessionStore } from "./session-store.js"
  *                                              the agent waits until the UI answers
  *   { type: "permission_closed", id }          the request was withdrawn (e.g. session ended)
  *   { type: "turn_end", stopReason }           the reply is complete
+ *   { type: "fork_point", point }              the conversation can be forked here (see "fork"):
+ *                                              after a turn, live and in a replay; only when the
+ *                                              agent can fork (Kiro: once it named the turn's message)
  *   { type: "queue", items: [{ id, text, images }] }   the messages waiting to be sent
  *   { type: "queued_sent", text, images? }     a queued message is sent now; its reply follows
  *   { type: "queue_returned", items }          stopped or failed: the queued messages were not
@@ -244,6 +252,7 @@ export type ClientMessage =
   | { type: "set_cwd"; path: string }
   | { type: "new_session"; connectorId: string }
   | { type: "open_session"; connectorId: string; sessionId: string }
+  | { type: "fork"; point: number }
   | { type: "rename_session"; connectorId: string; sessionId: string; title: string }
   | { type: "delete_session"; connectorId: string; sessionId: string }
   | { type: "switch_branch"; branch: string }
@@ -398,6 +407,12 @@ function readImages(value: unknown): Image[] {
   return (value as Image[]).map(({ mimeType, data }) => ({ mimeType, data }))
 }
 
+/** Kiro's message ids stored with a session (sessions.json may have been edited by hand). */
+function readMessageIds(value: unknown): MessageId[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((m): m is MessageId => typeof m?.id === "string" && typeof m?.hash === "string")
+}
+
 /** The messages of a session that make up its conversation (kept to show it again). */
 const LOGGED = new Set([
   "user_text",
@@ -410,6 +425,7 @@ const LOGGED = new Set([
   "permission_request",
   "permission_closed",
   "turn_end",
+  "fork_point",
   "error",
 ])
 
@@ -730,6 +746,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     starting = { controller, connectorId: connector.id }
     const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, busy: false, queue: [], state: new Map() }
     view = slot
+    const stored = openId === undefined ? undefined : await sessionStore.get(connector.id, openId)
     try {
       session = await AgentSession.start(
         connector,
@@ -769,7 +786,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         },
         (request, signal) => askPermission(slot, connector.id, request, signal),
         openId,
-        controller.signal
+        controller.signal,
+        readMessageIds(stored?.messageIds)
       )
     } catch (error) {
       if (view === slot) view = undefined
@@ -782,10 +800,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     slot.session = session
     started = session
     // Moved (now or earlier): its context names another folder, so tell it with the next prompt.
-    if (openId !== undefined) {
-      const stored = await sessionStore.get(connector.id, openId)
-      if (stored && stored.createdIn !== cwd) slot.folderNote = cwd
-    }
+    if (stored && stored.createdIn !== cwd) slot.folderNote = cwd
     await session.whenEffortsKnown() // so the first "session" message has them
     sendSession(session)
     return session
@@ -892,6 +907,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         // The agent may have switched it during the turn.
         branch: await gitBranch(active.cwd),
         ...(preview ? { preview } : {}),
+        // Kiro named the turn's message: kept, to fork at it after the session is opened again.
+        ...(active.messageIds().length ? { messageIds: active.messageIds() } : {}),
       })
       // Done in the background: nothing keeps it alive any more.
       if (slot !== view) closeSlot(slot)
@@ -1103,6 +1120,32 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         view.state.set("usage", message)
         send(message)
       }
+    },
+
+    async fork({ point }) {
+      if (typeof point !== "number" || !Number.isInteger(point) || point < 0) {
+        throw new UserError("Expected { type: 'fork', point }")
+      }
+      const source = requireSession()
+      if (view?.busy) throw new UserError("Wait for the reply to finish before forking")
+      const connectorId = source.connector.id
+      const stored = await sessionStore.get(connectorId, source.id)
+      const sessionId = await source.fork(point)
+      // Listed like a session started in MyCode; its context names the folder of the original.
+      await sessionStore.add({
+        connectorId,
+        sessionId,
+        cwd: source.cwd,
+        createdIn: stored?.createdIn ?? source.cwd,
+        title: stored?.title ? `${stored.title} (fork)` : null,
+        updatedAt: new Date().toISOString(),
+        // Kiro keeps the messages' ids in the fork.
+        ...(source.messageIds(point).length ? { messageIds: source.messageIds(point) } : {}),
+      })
+      await sendSessions()
+      await handlers.open_session({ connectorId, sessionId })
+      // The same agent, model and other settings as the original.
+      if (session && session.id === sessionId) await restoreSelection(source, session)
     },
   }
 

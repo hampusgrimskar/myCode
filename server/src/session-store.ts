@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
-import type { Usage } from "./acp-session.js"
+import type { MessageId, Usage } from "./acp-session.js"
 
 /** Where the sessions started in MyCode are kept. */
 export const DEFAULT_SESSIONS_FILE = path.join(os.homedir(), ".my-code", "sessions.json")
@@ -30,6 +30,8 @@ export interface StoredSession {
   preview?: string
   /** The git branch of its folder when its last turn ended; null outside a repository. */
   branch?: string | null
+  /** Kiro's ids of its user messages, to fork it at one (see MessageId in acp-session.ts). */
+  messageIds?: MessageId[]
 }
 
 const key = (connectorId: string, sessionId: string) => `${connectorId}\u0000${sessionId}`
@@ -92,7 +94,7 @@ export class SessionStore {
     connectorId: string,
     sessionId: string,
     changes: Partial<
-      Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "usage" | "preview" | "branch">
+      Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "usage" | "preview" | "branch" | "messageIds">
     >
   ) {
     const sessions = await this.load()

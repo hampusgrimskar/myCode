@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process"
+import { createHash } from "node:crypto"
 import { Readable, Writable } from "node:stream"
-import * as acp from "@agentclientprotocol/sdk"
+// The unstable entry point: its schema knows `cursor_update` (session cursors, used to fork at a
+// turn), which the stable one rejects. Everything else is the same.
+import * as acp from "@agentclientprotocol/sdk/unstable"
 import type { Connector } from "./connectors.js"
 import { proposeChange, type Proposal } from "./proposal.js"
 import { mcpServerOf, summarizeToolCall, type ToolCallInfo } from "./tool-calls.js"
@@ -217,7 +220,164 @@ export type AgentEvent =
   | { type: "commands"; commands: Command[] }
   /** The agent changed the selection itself (e.g. a new agent brings its own model). */
   | { type: "config_changed"; config: SessionConfig }
+  /**
+   * The end of a turn the session can be forked at (`fork(point)`): sent after the turn, live and
+   * in a replayed history, so it sits right after the turn's reply in the conversation.
+   */
+  | { type: "fork_point"; point: number }
 
+/**
+ * Kiro's id of one user message, with a hash of the message's text. `session/fork` with the id
+ * keeps the conversation up to and including that message's turn. Kiro reports the ids only while
+ * a prompt runs, not in a replayed history, so MyCode stores them and finds them again by the hash.
+ */
+export interface MessageId {
+  id: string
+  hash: string
+}
+
+/** How the agent forks a session at a turn: at an ACP session cursor, or at Kiro's message id. */
+type ForkStyle = "cursors" | "kiro" | null
+
+/** How long `session/fork` may take (Kiro's V2 engine never answers it). */
+const FORK_TIMEOUT_MS = 30_000
+
+const textHash = (text: string) => createHash("sha256").update(text.trim()).digest("hex").slice(0, 16)
+
+/**
+ * The turns of the session's own conversation (a user message and what the agent did with it), to
+ * fork it at one: a fork point is a turn's index, and the fork keeps that turn and all before it.
+ * Turns start with a prompt, or with a user message of a replayed history.
+ */
+class TurnLog {
+  private readonly turns: Array<{ text: string; kiroId: string | null }> = []
+  /** The turn of each message ("m:" + id) and tool call ("t:" + id), which cursors are placed at. */
+  private readonly entities = new Map<string, number>()
+  /** The session cursors the agent announced: the turn each one ends, and whether fork takes it. */
+  private readonly cursors = new Map<string, { turn: number; fork: boolean }>()
+  /** The last update of the conversation was a user message (with this ACP message id). */
+  private afterUser = false
+  private userMessageId: string | null = null
+  /** The next of the stored Kiro ids to look for (they are in the order of the turns). */
+  private nextKnown = 0
+
+  constructor(private readonly known: MessageId[]) {}
+
+  /** The index of the latest turn; -1 before the first. */
+  get current() {
+    return this.turns.length - 1
+  }
+
+  /** A prompt is sent: its turn starts. */
+  prompt(text: string) {
+    this.turns.push({ text, kiroId: null })
+    this.afterUser = true
+    this.userMessageId = null
+  }
+
+  /**
+   * A chunk of a user message in a replay. Returns the turn that ends before it when it starts a
+   * new message, else null.
+   */
+  userChunk(text: string, messageId: string | null): number | null {
+    const sameMessage = this.afterUser && (messageId === null || messageId === this.userMessageId)
+    this.afterUser = true
+    if (sameMessage) {
+      if (this.current >= 0) this.turns[this.current].text += text
+      return null
+    }
+    const ended = this.current
+    this.turns.push({ text, kiroId: null })
+    this.userMessageId = messageId
+    if (messageId) this.entities.set(`m:${messageId}`, this.current)
+    return ended >= 0 ? ended : null
+  }
+
+  /** The agent's output (a message chunk, reasoning or a tool call), named by `entity` if it has an id. */
+  output(entity: string | null) {
+    this.afterUser = false
+    if (entity && this.current >= 0 && !this.entities.has(entity)) this.entities.set(entity, this.current)
+  }
+
+  /** Kiro named the message of the running prompt. */
+  kiroId(id: string) {
+    if (this.current >= 0) this.turns[this.current].kiroId = id
+  }
+
+  /** A `cursor_update`: placed at the end of the turn its anchor names. */
+  cursor(update: acp.CursorUpdate) {
+    const known = this.cursors.get(update.cursorId)
+    const turn = known?.turn ?? this.anchorTurn(update.anchor)
+    if (turn === null) return
+    // Patch semantics: an omitted `capabilities` keeps the earlier value, null clears it.
+    const fork = update.capabilities === undefined ? (known?.fork ?? false) : Boolean(update.capabilities?.fork)
+    this.cursors.set(update.cursorId, { turn, fork })
+  }
+
+  /** The turn that ends at a cursor with this anchor, if it is the end of one. */
+  private anchorTurn(anchor: acp.CursorAnchor | null | undefined): number | null {
+    if (!anchor) return null
+    const { messageId, toolCallId, position, type } = anchor as {
+      messageId?: unknown
+      toolCallId?: unknown
+      position?: unknown
+      type?: unknown
+    }
+    const id =
+      typeof messageId === "string" ? `m:${messageId}` : typeof toolCallId === "string" ? `t:${toolCallId}` : null
+    const turn = id === null ? undefined : this.entities.get(id)
+    if (turn === undefined) return null
+    // Before a user message: the end of the turn before it. After anything: the end of its turn
+    // (agents place cursors only between turns).
+    if (position === "before") return type === "user_message" && turn > 0 ? turn - 1 : null
+    return position === "after" ? turn : null
+  }
+
+  /**
+   * Whether the turn can be forked: with Kiro, only once its id is known (looked up among the
+   * stored ones for a replayed turn).
+   */
+  forkable(style: ForkStyle, turn: number) {
+    if (style === "kiro") return this.kiroIdOf(turn) !== null
+    return style === "cursors" && turn >= 0 && turn <= this.current
+  }
+
+  private kiroIdOf(turn: number): string | null {
+    const entry = this.turns[turn]
+    if (!entry) return null
+    if (entry.kiroId === null) {
+      const hash = textHash(entry.text)
+      const index = this.known.findIndex((k, i) => i >= this.nextKnown && k.hash === hash)
+      if (index !== -1) {
+        entry.kiroId = this.known[index].id
+        this.nextKnown = index + 1
+      }
+    }
+    return entry.kiroId
+  }
+
+  /** What `session/fork` needs, besides the session, to keep the turns up to `turn`. */
+  forkParams(style: ForkStyle, turn: number): { cursorId?: string; _meta?: Record<string, unknown> } {
+    if (style === "kiro") {
+      const id = this.kiroIdOf(turn)
+      if (id !== null) return { _meta: { kiro: { messageId: id } } }
+    } else if (style === "cursors") {
+      let cursorId: string | undefined
+      for (const [id, cursor] of this.cursors) if (cursor.turn === turn && cursor.fork) cursorId = id
+      if (cursorId !== undefined) return { cursorId }
+      // The latest turn: the whole session.
+      if (turn === this.current) return {}
+    }
+    throw new UserError("This turn cannot be forked")
+  }
+
+  /** The Kiro ids known of the turns up to `turn` (all by default), oldest first. */
+  messageIds(turn = this.current): MessageId[] {
+    return this.turns
+      .slice(0, turn + 1)
+      .flatMap((entry) => (entry.kiroId === null ? [] : [{ id: entry.kiroId, hash: textHash(entry.text) }]))
+  }
+}
 
 const CLIENT_INFO = { name: "my-code", version: "0.0.1" }
 
@@ -272,6 +432,8 @@ interface SessionModelState {
 interface KiroInfoMeta {
   kiro?: {
     kind?: string
+    /** With kind "user_message_id_assigned": the id of the message of the running prompt. */
+    userMessageId?: string
     usagePercentage?: number
     credits?: Array<{ usage: number }>
     contextUsage?: { usagePercentage?: number }
@@ -451,7 +613,11 @@ export class AgentSession {
     private readonly connection: acp.ClientConnection,
     private readonly kill: () => void,
     /** The subagents its agent started, by id. */
-    private readonly subagents: Map<string, SubagentInfo>
+    private readonly subagents: Map<string, SubagentInfo>,
+    private readonly onEvent: (event: AgentEvent) => void,
+    /** The conversation's turns, where it can be forked. */
+    private readonly turns: TurnLog,
+    private readonly forkStyle: ForkStyle
   ) {}
 
   /** The ACP session id. */
@@ -467,7 +633,8 @@ export class AgentSession {
   /**
    * Starts the agent in `cwd` with a new session, or with the saved session `openId`
    * (ACP `session/load`; the agent replays its history as events before this resolves).
-   * Aborting `signal` stops the agent and rejects with StartCancelled.
+   * Aborting `signal` stops the agent and rejects with StartCancelled. `messageIds`: Kiro's ids of
+   * the saved session's messages, as `messageIds` returned them before (see MessageId).
    */
   static async start(
     connector: Connector,
@@ -475,7 +642,8 @@ export class AgentSession {
     onEvent: (event: AgentEvent) => void,
     askPermission: AskPermission,
     openId?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    messageIds: MessageId[] = []
   ): Promise<AgentSession> {
     if (signal?.aborted) throw new StartCancelled()
     const child = spawn(connector.command, connector.args, {
@@ -523,6 +691,13 @@ export class AgentSession {
     const kiroUsage: Usage = { percent: 0, used: null, size: null, cost: null, parts: null }
     /** Kiro can compact the session (KIRO_COMPACT); known once `initialize` answered. */
     let kiroCompact = false
+    const turns = new TurnLog(messageIds)
+    /** How the agent forks a session (`session/fork`); known once `initialize` answered. */
+    let forkStyle: ForkStyle = null
+    /** Tells where the conversation can be forked: at the end of `turn`. */
+    const forkPoint = (turn: number) => {
+      if (turns.forkable(forkStyle, turn)) onEvent({ type: "fork_point", point: turn })
+    }
 
     const app = acp
       .client({ name: CLIENT_INFO.name })
@@ -533,6 +708,22 @@ export class AgentSession {
         const child = subagents.get(params.sessionId)
         if (!child && rootId !== undefined && params.sessionId !== rootId) return
         const tag = child ? { subagent: child.id } : {}
+        // The session's own conversation: its turns, and where it can be forked.
+        if (!child) {
+          if (update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk") {
+            turns.output(update.messageId ? `m:${update.messageId}` : null)
+          } else if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+            turns.output(`t:${update.toolCallId}`)
+          } else if (update.sessionUpdate === "cursor_update") {
+            turns.cursor(update)
+            return
+          } else if (update.sessionUpdate === "user_message_chunk" && !session?.prompting) {
+            // A user message of a replay starts a turn: the turn before it can be forked here.
+            const text = update.content.type === "text" ? update.content.text : ""
+            const ended = turns.userChunk(text, update.messageId ?? null)
+            if (ended !== null) forkPoint(ended)
+          }
+        }
         if (update.sessionUpdate === "subagent_update") {
           let info = subagents.get(update.sessionId)
           if (!info) {
@@ -632,6 +823,11 @@ export class AgentSession {
           // Kiro has no usage_update: it puts the same into the session's info.
           const kiro = (update._meta as KiroInfoMeta | null | undefined)?.kiro
           if (child || !kiro) return
+          if (kiro.kind === "user_message_id_assigned") {
+            // The id session/fork takes for this turn (Kiro sends it only live).
+            if (typeof kiro.userMessageId === "string" && session?.prompting) turns.kiroId(kiro.userMessageId)
+            return
+          }
           if (kiro.breakdown) {
             kiroUsage.parts = kiroParts(kiro.breakdown)
             if (typeof kiro.contextUsage?.usagePercentage === "number") {
@@ -767,7 +963,8 @@ export class AgentSession {
         connection.agent.request(acp.methods.agent.initialize, {
           protocolVersion: acp.PROTOCOL_VERSION,
           // Subagents come as child sessions of their own (Claude Code), not mixed into this one.
-          clientCapabilities: { subagents: {} },
+          // Session cursors mark where the conversation can be forked (Claude Code).
+          clientCapabilities: { subagents: {}, session: { cursors: {} } },
           clientInfo: CLIENT_INFO,
         }),
         exited,
@@ -775,6 +972,10 @@ export class AgentSession {
       if (openId !== undefined && !init.agentCapabilities?.loadSession) {
         throw new UserError(`${connector.name} cannot open saved sessions`)
       }
+      // Kiro marks that its fork takes a message id; other agents take a session cursor.
+      const fork = init.agentCapabilities?.sessionCapabilities?.fork
+      const kiroFork = (fork?._meta as { kiro?: { messageId?: unknown } } | null | undefined)?.kiro?.messageId
+      forkStyle = !fork ? null : kiroFork === true ? "kiro" : "cursors"
       const extensions = (
         init.agentCapabilities?._meta as { kiro?: { extensionMethods?: unknown } } | null | undefined
       )?.kiro?.extensionMethods
@@ -797,7 +998,7 @@ export class AgentSession {
               ])),
             }
 
-      session = new AgentSession(connector, cwd, connection, kill, subagents)
+      session = new AgentSession(connector, cwd, connection, kill, subagents, onEvent, turns, forkStyle)
       session.sessionId = response.sessionId
       rootId = response.sessionId
       session.canLoad = Boolean(init.agentCapabilities?.loadSession)
@@ -830,6 +1031,8 @@ export class AgentSession {
         session.applyReasoning(earlyReasoning)
       }
       if (signal?.aborted) throw new StartCancelled()
+      // The end of a replayed history is the end of its last turn.
+      if (openId !== undefined && turns.current >= 0) forkPoint(turns.current)
       return session
     } catch (error) {
       kill()
@@ -999,11 +1202,15 @@ export class AgentSession {
       ...images.map((image) => ({ type: "image" as const, ...image })),
     ]
     this.prompting = true
+    this.turns.prompt(text)
     try {
       const response = await this.connection.agent.request(acp.methods.agent.session.prompt, {
         sessionId: this.sessionId,
         prompt,
       })
+      if (this.turns.forkable(this.forkStyle, this.turns.current)) {
+        this.onEvent({ type: "fork_point", point: this.turns.current })
+      }
       return response.stopReason
     } catch (error) {
       const { code, message, data } = (error ?? {}) as { code?: number; message?: string; data?: unknown }
@@ -1018,6 +1225,51 @@ export class AgentSession {
     } finally {
       this.prompting = false
     }
+  }
+
+  /**
+   * Copies the conversation up to and including the turn `point` (of a fork_point event) into a
+   * new session of the agent (ACP `session/fork`), which the agent saves; returns its id. This
+   * session stays as it is.
+   */
+  async fork(point: number): Promise<string> {
+    if (this.prompting) throw new UserError("Wait for the reply to finish before forking")
+    const where = this.turns.forkParams(this.forkStyle, point)
+    let timer: NodeJS.Timeout | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new UserError(`${this.connector.name} did not answer the fork`)),
+        FORK_TIMEOUT_MS
+      )
+    })
+    try {
+      const response = await Promise.race([
+        this.connection.agent.request(acp.methods.agent.session.fork, {
+          sessionId: this.sessionId,
+          cwd: this.cwd,
+          mcpServers: [],
+          ...where,
+        }),
+        timeout,
+      ])
+      return response.sessionId
+    } catch (error) {
+      // The agent refused (e.g. Kiro: an unknown message): this session is fine.
+      const { code, message, data } = (error ?? {}) as { code?: unknown; message?: string; data?: unknown }
+      if (typeof code === "number") {
+        const details = (data as { details?: unknown } | null | undefined)?.details
+        const reason = typeof details === "string" ? details : message
+        throw new UserError(`${this.connector.name} could not fork the session${reason ? `: ${reason}` : ""}`)
+      }
+      throw error
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /** Kiro's ids of the messages up to the turn `point` (all by default), to store with the session. */
+  messageIds(point?: number): MessageId[] {
+    return this.turns.messageIds(point)
   }
 
   /**

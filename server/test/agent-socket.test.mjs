@@ -101,6 +101,18 @@ describe("agent socket", () => {
           args: [fakeAgent],
           env: { FAKE_AGENT_ENV: "from connector" },
         },
+        {
+          id: "fork-cursors",
+          name: "Fork at cursors",
+          command: process.execPath,
+          args: [fakeAgent, "--v3", "--fork=cursors", `--store=${path.join(state, "sessions.json")}`],
+        },
+        {
+          id: "fork-kiro",
+          name: "Fork at Kiro ids",
+          command: process.execPath,
+          args: [fakeAgent, "--v3", "--fork=kiro", `--store=${path.join(state, "sessions.json")}`],
+        },
       ],
     })
   })
@@ -121,6 +133,8 @@ describe("agent socket", () => {
       { id: "slowstart", name: "Slow start" },
       { id: "v3", name: "V3" },
       { id: "env", name: "Env" },
+      { id: "fork-cursors", name: "Fork at cursors" },
+      { id: "fork-kiro", name: "Fork at Kiro ids" },
     ])
     c.socket.close()
   })
@@ -1002,6 +1016,130 @@ describe("agent socket", () => {
     assert.equal(c.messages.filter((m) => m.type === "error").length, 0)
     c.socket.close()
     await rm(folder, { recursive: true, force: true })
+  })
+
+  /** The conversation's messages in order, as "user <text>", "agent", "fork <point>". */
+  const turnsOf = (messages) =>
+    messages.flatMap((m) =>
+      m.type === "user_text"
+        ? [`user ${m.text}`]
+        : m.type === "agent_text" && m.text !== "echo: "
+          ? ["agent"]
+          : m.type === "fork_point"
+            ? [`fork ${m.point}`]
+            : []
+    )
+
+  /** Sends three prompts to a new session of the connector, in a folder of its own. */
+  async function threeTurns(connectorId) {
+    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-fork-")))
+    const c = await open(server)
+    await c.until((m) => m.type === "hello")
+    send(c, { type: "set_cwd", path: folder })
+    await c.until((m) => m.type === "cwd")
+    for (const word of ["one", "two", "three"]) {
+      const ends = c.messages.filter((m) => m.type === "turn_end").length
+      c.prompt(word, connectorId)
+      await c.until(() => c.messages.filter((m) => m.type === "turn_end").length === ends + 1)
+    }
+    return { c, folder, sessionId: c.lastSession.sessionId }
+  }
+
+  /** Forks the conversation on screen at `point`; resolves with the replayed fork. */
+  async function fork(c, point, sourceId) {
+    c.messages.length = 0
+    send(c, { type: "fork", point })
+    const conversation = await c.until((m) => m.type === "conversation")
+    assert.notEqual(conversation.sessionId, sourceId)
+    await c.until((m) => m.type === "session" && m.sessionId === conversation.sessionId)
+    return { sessionId: conversation.sessionId, turns: turnsOf(c.messages) }
+  }
+
+  test("fork at a session cursor (like Claude Code): live and after the session is opened again", async () => {
+    const { c, folder, sessionId } = await threeTurns("fork-cursors")
+    // A fork point after each turn, live.
+    assert.deepEqual(c.messages.filter((m) => m.type === "fork_point").map((m) => m.point), [0, 1, 2])
+    send(c, { type: "rename_session", connectorId: "fork-cursors", sessionId, title: "Numbers" })
+    await c.until((m) => m.type === "sessions" && m.sessions.some((s) => s.title === "Numbers"))
+
+    // At the cursor after the first reply: the fork holds the first turn only, and is listed.
+    const first = await fork(c, 0, sessionId)
+    assert.deepEqual(first.turns, ["user one", "agent", "fork 0"])
+    const list = await c.until((m) => m.type === "sessions" && m.sessions.some((s) => s.id === first.sessionId))
+    const listed = list.sessions.find((s) => s.id === first.sessionId)
+    assert.equal(listed.title, "Numbers (fork)")
+    assert.equal(listed.cwd, folder)
+    // It goes on from there.
+    c.messages.length = 0
+    c.prompt("four", "fork-cursors")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`echo: four \\(session ${first.sessionId}`))
+
+    // The original, opened again: its replay has a fork point after each turn (cursors before the
+    // next message, and one at the end).
+    c.messages.length = 0
+    send(c, { type: "open_session", connectorId: "fork-cursors", sessionId })
+    await c.until((m) => m.type === "session" && m.sessionId === sessionId)
+    assert.deepEqual(turnsOf(c.messages), [
+      "user one", "agent", "fork 0", "user two", "agent", "fork 1", "user three", "agent", "fork 2",
+    ])
+    const second = await fork(c, 1, sessionId)
+    assert.deepEqual(second.turns, ["user one", "agent", "fork 0", "user two", "agent", "fork 1"])
+    assert.equal(c.messages.filter((m) => m.type === "error").length, 0)
+    c.socket.close()
+    await rm(folder, { recursive: true, force: true })
+  })
+
+  test("fork at Kiro's message ids: stored, and found again in a replay", async () => {
+    const { c, folder, sessionId } = await threeTurns("fork-kiro")
+    assert.deepEqual(c.messages.filter((m) => m.type === "fork_point").map((m) => m.point), [0, 1, 2])
+    // Kiro names the messages only live: MyCode keeps the ids.
+    const storedIds = async (id) => {
+      for (let i = 0; ; i++) {
+        const file = JSON.parse(readFileSync(path.join(state, "my-code-sessions.json"), "utf8"))
+        const ids = file.sessions.find((s) => s.sessionId === id)?.messageIds
+        if (ids || i === 50) return ids
+        await new Promise((r) => setTimeout(r, 20))
+      }
+    }
+    assert.equal((await storedIds(sessionId)).length, 3)
+
+    // Opened again: the replay names no ids, the stored ones are found by the messages' text.
+    send(c, { type: "new_session", connectorId: "fork-kiro" })
+    await c.until((m) => m.type === "session" && m.sessionId !== sessionId)
+    c.messages.length = 0
+    send(c, { type: "open_session", connectorId: "fork-kiro", sessionId })
+    await c.until((m) => m.type === "session" && m.sessionId === sessionId)
+    assert.deepEqual(turnsOf(c.messages), [
+      "user one", "agent", "fork 0", "user two", "agent", "fork 1", "user three", "agent", "fork 2",
+    ])
+    const forked = await fork(c, 1, sessionId)
+    assert.deepEqual(forked.turns, ["user one", "agent", "fork 0", "user two", "agent", "fork 1"])
+    // The fork keeps the ids of its messages, so it can be forked again.
+    assert.deepEqual(await storedIds(forked.sessionId), (await storedIds(sessionId)).slice(0, 2))
+    const again = await fork(c, 0, forked.sessionId)
+    assert.deepEqual(again.turns, ["user one", "agent", "fork 0"])
+
+    // A point with no turn: refused, the session stays.
+    c.messages.length = 0
+    send(c, { type: "fork", point: 7 })
+    await c.until((m) => m.type === "error" && /cannot be forked/.test(m.message))
+    c.prompt("still here", "fork-kiro")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`session ${again.sessionId}`))
+    c.socket.close()
+    await rm(folder, { recursive: true, force: true })
+  })
+
+  test("no fork while the reply runs", async () => {
+    const c = await open(server)
+    c.prompt("slow", "fork-cursors")
+    await c.until((m) => m.type === "agent_text")
+    send(c, { type: "fork", point: 0 })
+    await c.until((m) => m.type === "error" && /Wait for the reply/.test(m.message))
+    send(c, { type: "cancel" })
+    await c.until((m) => m.type === "turn_end")
+    c.socket.close()
   })
 
   test("sessions can be renamed and deleted, also from the agent's history", async () => {

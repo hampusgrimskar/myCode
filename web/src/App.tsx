@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ArrowDownIcon, FileDiffIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
@@ -9,6 +9,7 @@ import { ChangesPanel } from "@/components/changes-panel"
 import { FolderContext } from "@/components/image-thumb"
 import { AutoApproveContext } from "@/lib/auto-approve"
 import { DirectoryPicker } from "@/components/directory-picker"
+import { ForkButton } from "@/components/fork-button"
 import { Logo } from "@/components/logo"
 import { NotificationPrompt } from "@/components/notification-controls"
 import { PlanButton, QuotaWarning } from "@/components/plan-panel"
@@ -73,6 +74,8 @@ export function App() {
   const waitingForAnswer = isWaitingForAnswer(entries) || subagentList.some(subagentWaiting)
   // A new, empty conversation: its agent and folder are chosen in the middle of the page.
   const isNew = connected && entries.length === 0 && !running && !agent.opening
+  // Forking opens another session: not while this one replies or a session starts.
+  const canFork = connected && !running && !pending
   // While an agent starts (pending) the folder, the sessions and git stay usable: the server
   // calls the start off when something else is chosen. Only a running reply locks them.
   const folderPicker = (variant: "ghost" | "outline") => (
@@ -501,28 +504,36 @@ export function App() {
               {/* Tool calls in a row show as one collapsed row (lib/tool-groups.ts). */}
               {shownItems.map((item) => {
                 if (item.type === "tools") {
+                  const point = entries[item.indices.at(-1)!].forkPoint
                   return (
-                    <ToolGroup
-                      key={`tools-${item.indices[0]}`}
-                      entries={item.indices.map((i) => entries[i] as GroupEntry)}
-                      onAnswerPermission={agent.answerPermission}
-                    />
+                    <Fragment key={`tools-${item.indices[0]}`}>
+                      <ToolGroup
+                        entries={item.indices.map((i) => entries[i] as GroupEntry)}
+                        onAnswerPermission={agent.answerPermission}
+                      />
+                      {point !== undefined && <ForkButton point={point} disabled={!canFork} onFork={agent.fork} />}
+                    </Fragment>
                   )
                 }
                 const { index } = item
                 const entry = entries[index]
                 return (
-                  <ChatEntry
-                    key={index}
-                    anchor
-                    entry={entry}
-                    active={running && index === entries.length - 1}
-                    onAnswerPermission={agent.answerPermission}
-                    links={links}
-                    onChoose={index === choosable ? choose : undefined}
-                    onQuickReply={index === choosable ? quickReply : undefined}
-                    chosen={entry.role === "agent" ? chosenAfter(entries, index) : undefined}
-                  />
+                  <Fragment key={index}>
+                    <ChatEntry
+                      anchor
+                      entry={entry}
+                      active={running && index === entries.length - 1}
+                      onAnswerPermission={agent.answerPermission}
+                      links={links}
+                      onChoose={index === choosable ? choose : undefined}
+                      onQuickReply={index === choosable ? quickReply : undefined}
+                      chosen={entry.role === "agent" ? chosenAfter(entries, index) : undefined}
+                    />
+                    {/* The end of a turn: the conversation can be forked here. */}
+                    {entry.forkPoint !== undefined && (
+                      <ForkButton point={entry.forkPoint} disabled={!canFork} onFork={agent.fork} />
+                    )}
+                  </Fragment>
                 )
               })}
               {/* No "Thinking…" while the agent waits for an answer, thinks visibly or is already writing. */}

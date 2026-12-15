@@ -21,10 +21,16 @@
 // replies "after cancel". "subagent-background": like Claude Code moving a subagent to the
 // background on its own, the launch's "Async agent launched…" answer comes as the child's message
 // first (claude-agent-acp 0.117), the real result later.
+// --fork=cursors (with --v3): forks sessions like Claude Code's adapter, at session cursors it
+// announces to a client that declares `session.cursors` (one after each reply, and in a replay one
+// before each user message after the first and one at the end); messages carry ids.
+// --fork=kiro (with --v3): forks like Kiro V3, at the id each prompt's message gets live
+// (`user_message_id_assigned`), never named in a replay; the fork keeps the ids.
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Readable, Writable } from "node:stream"
-import * as acp from "@agentclientprotocol/sdk"
+// The unstable entry point: it knows session/fork and cursor_update.
+import * as acp from "@agentclientprotocol/sdk/unstable"
 
 const plain = process.argv.includes("--plain")
 // --slow-start=<ms>: answers initialize only after this long (like Kiro, which takes seconds).
@@ -48,6 +54,9 @@ const QUOTA = [
   },
 ]
 const v3 = process.argv.includes("--v3")
+const forkStyle = process.argv.find((a) => a.startsWith("--fork="))?.slice("--fork=".length) ?? null
+let cursorsDeclared = false // the client declared clientCapabilities.session.cursors
+let nextMessage = 1
 const STORE =
   process.argv.find((a) => a.startsWith("--store="))?.slice("--store=".length) ??
   path.join(process.cwd(), ".fake-agent-sessions.json")
@@ -99,11 +108,21 @@ function sendMetadata(client, sessionId) {
   setTimeout(() => void client.notify("_kiro.dev/metadata", metadata(sessionId)), 20)
 }
 
+/** Announces a session cursor that session/fork takes (--fork=cursors). */
+function cursor(client, sessionId, cursorId, anchor) {
+  return client.notify(acp.methods.client.session.update, {
+    sessionId,
+    update: { sessionUpdate: "cursor_update", cursorId, capabilities: { fork: {} }, anchor },
+  })
+}
+
 const app = acp
   .agent({ name: "fake-agent" })
   .onRequest(acp.methods.agent.initialize, async ({ params }) => {
     if (slowStart) await sleep(slowStart)
     subagentsDeclared = Boolean(params.clientCapabilities?.subagents)
+    cursorsDeclared = Boolean(params.clientCapabilities?.session?.cursors)
+    const fork = forkStyle === "kiro" ? { fork: { _meta: { kiro: { messageId: true } } } } : forkStyle ? { fork: {} } : {}
     return {
       protocolVersion: acp.PROTOCOL_VERSION,
       agentCapabilities: {
@@ -111,7 +130,7 @@ const app = acp
         ...(v3
           ? {
               loadSession: true,
-              sessionCapabilities: { list: {}, delete: {} },
+              sessionCapabilities: { list: {}, delete: {}, ...fork },
               // Like Kiro V3: its own compact method.
               _meta: { kiro: { extensionMethods: ["_kiro/session/compact"] } },
               // Like Claude Code: the plan's limits (quota/status).
@@ -179,16 +198,49 @@ const app = acp
     const update = (u) => client.notify(acp.methods.client.session.update, { sessionId: saved.id, update: u })
     await update({ sessionUpdate: "tool_call", toolCallId: `boot-${saved.id}`, title: "Fetching your cloud config", kind: "other", status: "in_progress", _meta: { kiro: { toolId: "fetch_cloud_config" } } })
     await update({ sessionUpdate: "tool_call_update", toolCallId: `boot-${saved.id}`, status: "completed" })
-    for (const { role, text } of saved.history) {
+    for (const [index, { role, text, id }] of saved.history.entries()) {
+      // Like Claude Code's adapter: the messages' ids (not Kiro's: it names none in a replay).
+      const messageId = forkStyle === "cursors" && id ? { messageId: id } : {}
       await client.notify(acp.methods.client.session.update, {
         sessionId: saved.id,
         update: {
           sessionUpdate: role === "user" ? "user_message_chunk" : "agent_message_chunk",
           content: { type: "text", text },
+          ...messageId,
         },
       })
+      // Its cursors: after each user message but the first, the one before it.
+      if (forkStyle === "cursors" && cursorsDeclared && role === "user" && index > 0) {
+        await cursor(client, saved.id, `before:${id}`, { type: "user_message", messageId: id, position: "before" })
+      }
+    }
+    const last = saved.history.at(-1)
+    if (forkStyle === "cursors" && cursorsDeclared && last?.role === "agent") {
+      await cursor(client, saved.id, `end:${last.id}`, { type: "agent_message", messageId: last.id, position: "after" })
     }
     return { configOptions: configOptions() }
+  })
+  .onRequest(acp.methods.agent.session.fork, async ({ params }) => {
+    const saved = loadStore()[params.sessionId]
+    if (!saved) throw new Error(`Session ${params.sessionId} not found`)
+    const history = saved.history
+    let end = history.length // the history up to (not including) this index is copied
+    if (forkStyle === "kiro") {
+      const messageId = params._meta?.kiro?.messageId
+      const at = history.findIndex((m) => m.role === "user" && m.id === messageId)
+      // Like Kiro: an unknown id is an error, not a fork of the whole session.
+      if (at === -1) throw new acp.RequestError(-32603, "Internal error", { details: `Message "${messageId}" not found` })
+      end = history[at + 1]?.role === "agent" ? at + 2 : at + 1
+    } else if (params.cursorId != null) {
+      const [kind, id] = params.cursorId.split(":")
+      const at = history.findIndex((m) => m.id === id)
+      if (at === -1 || (kind !== "before" && kind !== "end")) throw acp.RequestError.invalidParams({ cursorId: params.cursorId })
+      end = kind === "before" ? at : at + 1
+    }
+    const sessionId = `v3-${process.pid}-${nextSession++}`
+    const now = new Date().toISOString()
+    saveSession({ id: sessionId, cwd: params.cwd, title: "New Session", updatedAt: now, history: history.slice(0, end) })
+    return { sessionId, configOptions: configOptions() }
   })
   .onRequest(acp.methods.agent.session.setMode, async ({ params, client }) => {
     agent = params.modeId
@@ -562,6 +614,15 @@ const app = acp
     const details = `session ${params.sessionId}, cwd ${process.cwd()}, agent ${agent}, model ${model}, effort ${EFFORTS[model].length ? effort : "none"}`
     const reply = ["echo: ", `${text} (${details})`]
     const saved = v3 && loadStore()[params.sessionId]
+    const userId = `u${process.pid}-${nextMessage++}`
+    const replyId = `a${process.pid}-${nextMessage++}`
+    if (forkStyle === "kiro") {
+      // Like Kiro: the message's id, live only.
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: "session_info_update", _meta: { kiro: { kind: "user_message_id_assigned", userMessageId: userId } } },
+      })
+    }
     if (saved && saved.title === "New Session") {
       saved.title = text
       await client.notify(acp.methods.client.session.update, {
@@ -572,13 +633,21 @@ const app = acp
     for (const chunk of reply) {
       await client.notify(acp.methods.client.session.update, {
         sessionId: params.sessionId,
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } },
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: chunk },
+          ...(forkStyle === "cursors" ? { messageId: replyId } : {}),
+        },
       })
     }
     if (saved) {
-      saved.history.push({ role: "user", text }, { role: "agent", text: reply.join("") })
+      saved.history.push({ role: "user", text, id: userId }, { role: "agent", text: reply.join(""), id: replyId })
       saved.updatedAt = new Date().toISOString()
       saveSession(saved)
+    }
+    // Like Claude Code's adapter: the end of the turn is a cursor, before the answer.
+    if (forkStyle === "cursors" && cursorsDeclared) {
+      await cursor(client, params.sessionId, `end:${replyId}`, { type: "agent_message", messageId: replyId, position: "after" })
     }
     return { stopReason: "end_turn" }
   })
