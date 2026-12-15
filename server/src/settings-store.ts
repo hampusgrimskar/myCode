@@ -1,0 +1,91 @@
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+
+import { parseAutoApprove, type AutoApprove } from "./auto-approve.js"
+
+/** Where the app settings are kept. */
+export const DEFAULT_SETTINGS_FILE = path.join(os.homedir(), ".my-code", "settings.json")
+
+/**
+ * The app's own settings, for all conversations and agents (the settings dialog). The UI keeps
+ * them; the server only stores them, so the browser and the app share them, whatever their port.
+ * A setting that is not stored yet is missing.
+ */
+export interface AppSettings {
+  theme?: "system" | "light" | "dark"
+  notifications?: "on" | "off"
+  autoApprove?: AutoApprove
+  /** Starred models by connector id. */
+  favouriteModels?: Record<string, string[]>
+  interactiveReplies?: boolean
+  /** The agent chosen last, for the next conversation. */
+  lastConnector?: string
+}
+
+const THEMES = new Set(["system", "light", "dark"])
+
+/** The known settings of `value` that have the right shape; the rest is dropped. */
+export function readSettings(value: unknown): AppSettings {
+  const v = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<string, unknown>
+  const settings: AppSettings = {}
+  if (typeof v.theme === "string" && THEMES.has(v.theme)) settings.theme = v.theme as AppSettings["theme"]
+  if (v.notifications === "on" || v.notifications === "off") settings.notifications = v.notifications
+  const rules = v.autoApprove === undefined ? null : parseAutoApprove(v.autoApprove)
+  if (rules) settings.autoApprove = rules
+  if (v.favouriteModels && typeof v.favouriteModels === "object" && !Array.isArray(v.favouriteModels)) {
+    const favourites: Record<string, string[]> = {}
+    for (const [id, models] of Object.entries(v.favouriteModels)) {
+      const ids = Array.isArray(models) ? models.filter((m): m is string => typeof m === "string") : []
+      if (ids.length > 0) favourites[id] = ids
+    }
+    settings.favouriteModels = favourites
+  }
+  if (typeof v.interactiveReplies === "boolean") settings.interactiveReplies = v.interactiveReplies
+  if (typeof v.lastConnector === "string" && v.lastConnector) settings.lastConnector = v.lastConnector
+  return settings
+}
+
+/**
+ * The app settings in one JSON file. The file is read again for every change, so two servers
+ * (the installed app and a dev server) do not undo each other's changes. Writes are atomic and in
+ * order; the file is readable only by the user.
+ */
+export class SettingsStore {
+  private writing: Promise<unknown> = Promise.resolve()
+  private readonly listeners = new Set<(settings: AppSettings) => void>()
+
+  constructor(private readonly file: string = DEFAULT_SETTINGS_FILE) {}
+
+  /** The stored settings; none when the file is missing or unreadable. */
+  async get(): Promise<AppSettings> {
+    try {
+      return readSettings(JSON.parse(await readFile(this.file, "utf8")))
+    } catch {
+      return {}
+    }
+  }
+
+  /** Stores the settings in `changes` (the others stay); returns all of them. */
+  async update(changes: AppSettings): Promise<AppSettings> {
+    const write = async () => {
+      const settings = { ...(await this.get()), ...readSettings(changes) }
+      await mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 })
+      const temp = `${this.file}.${process.pid}.tmp`
+      await writeFile(temp, JSON.stringify(settings, null, 2) + "\n", { mode: 0o600 })
+      await rename(temp, this.file)
+      return settings
+    }
+    const done = this.writing.then(write, write)
+    this.writing = done.catch(() => {})
+    const settings = await done
+    for (const listener of this.listeners) listener(settings)
+    return settings
+  }
+
+  /** Calls `listener` after every change; returns a function that stops it. */
+  subscribe(listener: (settings: AppSettings) => void) {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+}

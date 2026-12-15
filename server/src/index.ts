@@ -11,6 +11,8 @@ import path from "node:path"
 import { WebSocketServer } from "ws"
 import { handleAgentSocket } from "./agent-socket.js"
 import { SessionStore } from "./session-store.js"
+import { ModelCache } from "./model-cache.js"
+import { SettingsStore } from "./settings-store.js"
 import { handleTerminalSocket } from "./terminal.js"
 import { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
 import { DirectoryError, listDirectories, listFiles } from "./dirs.js"
@@ -37,6 +39,10 @@ export interface ServerOptions {
   cwd?: string
   /** Where the sessions started in MyCode are kept. Defaults to ~/.my-code/sessions.json. */
   sessionsFile?: string
+  /** Where each agent's model list is kept. Defaults to ~/.my-code/models.json. */
+  modelsFile?: string
+  /** Where the app settings are kept. Defaults to ~/.my-code/settings.json. */
+  settingsFile?: string
 }
 
 export interface RunningServer {
@@ -207,8 +213,10 @@ export async function startServer(
   })
 
   const sessionStore = new SessionStore(options.sessionsFile)
+  const modelCache = new ModelCache(options.modelsFile)
+  const settingsStore = new SettingsStore(options.settingsFile)
   wss.on("connection", (socket) => {
-    handleAgentSocket(socket, { connectors, cwd, sessionStore })
+    handleAgentSocket(socket, { connectors, cwd, sessionStore, modelCache, settingsStore })
   })
   termWss.on("connection", (socket) => {
     handleTerminalSocket(socket, { cwd })

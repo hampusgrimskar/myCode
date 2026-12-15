@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { token, wsUrl } from "@/lib/api"
-import { AUTO_ANSWER, loadAutoApprove, saveAutoApprove, type AutoApproveRules } from "@/lib/auto-approve"
+import { AUTO_ANSWER, NO_RULES, type AutoApproveRules } from "@/lib/auto-approve"
 import { commitMessageNotice } from "@/lib/commit-message"
 import { resetText, type QuotaPool } from "@/lib/quota"
+import { applyServerSettings, getSetting, setSetting, setSettingsSender, useSetting } from "@/lib/settings"
 
 // Mirrors the /ws messages in server/src/agent-socket.ts.
 export interface ConnectorInfo {
@@ -354,7 +355,9 @@ export interface DiscardInfo {
 }
 
 type ServerMessage =
-  | { type: "hello"; connectors: ConnectorInfo[]; cwd: string }
+  | { type: "hello"; connectors: ConnectorInfo[]; cwd: string; settings?: unknown }
+  /** The app settings, after a window changed them (lib/settings.ts). */
+  | { type: "settings"; settings: unknown }
   | ({ type: "session" } & SessionInfo)
   | { type: "sessions"; sessions: SavedSession[] }
   | { type: "conversation"; sessionId: string | null }
@@ -396,6 +399,18 @@ type ServerMessage =
   /** connectorId: that connector could not start. */
   | { type: "error"; message: string; connectorId?: string; resetsAt?: string }
   | { type: "quota"; connectorId: string; pools: QuotaPool[] }
+  | { type: "models"; agents: Record<string, ModelList> }
+  | { type: "models_refreshed"; connectorId: string; error?: string }
+
+/** The models an agent offered when MyCode last asked it (server/src/model-cache.ts). */
+export interface ModelList {
+  models: Choice[]
+  /** ISO 8601 time. */
+  updatedAt: string
+}
+
+/** Where asking an agent for its models stands (the settings' Refresh button). */
+export type ModelRefresh = { status: "working" } | { status: "error"; error: string }
 
 export type ChatEntry = (
   | {
@@ -445,11 +460,9 @@ const CHOICE_ANSWER = "<my-code-context>The user picked this answer with a butto
 /** The same for a value typed in the field of an input block (lib/reply-blocks.ts). */
 const INPUT_ANSWER = "<my-code-context>The user typed this answer in the field you asked for.</my-code-context>\n\n"
 
-/** The connector chosen last, for the next conversation. */
-const CONNECTOR_KEY = "my-code.connector"
-
-/** "off" when the user turned interactive replies off (lib/reply-blocks.ts); on by default. */
-const CHOICES_KEY = "my-code.choices"
+/** Interactive replies are on until the user turns them off (lib/reply-blocks.ts). */
+const choicesOn = () => getSetting("interactiveReplies") ?? true
+const autoApproveRules = () => getSetting("autoApprove") ?? NO_RULES
 
 function withoutKey<T>(record: Record<string, T>, key: string) {
   if (!(key in record)) return record
@@ -584,12 +597,11 @@ export function useAgent() {
   const [startErrors, setStartErrors] = useState<Record<string, string>>({})
   /** The agent's working directory, as reported by the server. */
   const [cwd, setCwdState] = useState<string | null>(null)
-  // Whether prompts tell the agent about the blocks that show as buttons, fields and a title (server: choicesNote).
-  const [choices, setChoicesState] = useState(() => localStorage.getItem(CHOICES_KEY) !== "off")
-  const choicesRef = useRef(choices)
-  // The user's rules for approving permission requests without asking (the server applies them).
-  const [autoApprove, setAutoApproveState] = useState(loadAutoApprove)
-  const autoApproveRef = useRef(autoApprove)
+  // Whether prompts tell the agent about the blocks that show as buttons, fields and a title
+  // (server: choicesNote), and the user's rules for approving permission requests without asking
+  // (the server applies them). Both are app settings (lib/settings.ts).
+  const choices = useSetting("interactiveReplies") ?? true
+  const autoApprove = useSetting("autoApprove") ?? NO_RULES
   /** Git branch of the working directory (short hash when detached); null outside a repo. */
   const [gitBranch, setGitBranch] = useState<string | null>(null)
   /** Local branches of the repository, to switch to. */
@@ -604,6 +616,10 @@ export function useAgent() {
   const [usage, setUsage] = useState<Usage | null>(null)
   /** The plan's limits of the agent that last reported them (they belong to the account). */
   const [quota, setQuota] = useState<{ connectorId: string; pools: QuotaPool[] } | null>(null)
+  /** Every agent's model list, as it last reported it (for the settings' Models tab). */
+  const [models, setModels] = useState<Record<string, ModelList>>({})
+  /** Refreshes of a model list that run or failed, by connector id. */
+  const [modelRefresh, setModelRefresh] = useState<Record<string, ModelRefresh>>({})
   const [queue, setQueue] = useState<QueuedMessage[]>([])
   /** Queued messages that were not sent, for the prompt box; `count` marks each new return. */
   const [returned, setReturned] = useState<{ items: QueuedMessage[]; count: number }>({ items: [], count: 0 })
@@ -653,7 +669,7 @@ export function useAgent() {
     hasSessionRef.current = false
     setConnectorId(id)
     setSession(null)
-    localStorage.setItem(CONNECTOR_KEY, id)
+    setSetting("lastConnector", id)
     setStartErrors((prev) => withoutKey(prev, id))
   }
 
@@ -695,8 +711,10 @@ export function useAgent() {
       const message = JSON.parse(event.data) as ServerMessage
       switch (message.type) {
         case "hello": {
-          post({ type: "set_choices", enabled: choicesRef.current })
-          post({ type: "set_auto_approve", ...autoApproveRef.current })
+          // The settings of settings.json first: the agent to start with is one of them.
+          applyServerSettings(message.settings, true)
+          post({ type: "set_choices", enabled: choicesOn() })
+          post({ type: "set_auto_approve", ...autoApproveRules() })
           setConnectors(message.connectors)
           setCwdState(message.cwd)
           folder = message.cwd
@@ -718,7 +736,7 @@ export function useAgent() {
             knownSubagents.clear()
             if (before.cwd && before.cwd !== message.cwd) post({ type: "set_cwd", path: before.cwd })
           }
-          const last = before ? connectorIdRef.current : localStorage.getItem(CONNECTOR_KEY)
+          const last = before ? connectorIdRef.current : getSetting("lastConnector")
           const first = message.connectors.find((c) => c.id === last) ?? message.connectors[0]
           if (first) selectConnector(first.id)
           break
@@ -1033,6 +1051,26 @@ export function useAgent() {
         case "quota":
           setQuota({ connectorId: message.connectorId, pools: message.pools })
           break
+        case "settings": {
+          // Changed in another window, or the echo of a change here.
+          const before = { choices: choicesOn(), rules: JSON.stringify(autoApproveRules()) }
+          applyServerSettings(message.settings)
+          if (choicesOn() !== before.choices) post({ type: "set_choices", enabled: choicesOn() })
+          if (JSON.stringify(autoApproveRules()) !== before.rules) {
+            post({ type: "set_auto_approve", ...autoApproveRules() })
+          }
+          break
+        }
+        case "models":
+          setModels(message.agents)
+          break
+        case "models_refreshed": {
+          const { connectorId, error } = message
+          setModelRefresh((prev) =>
+            error ? { ...prev, [connectorId]: { status: "error", error } } : withoutKey(prev, connectorId)
+          )
+          break
+        }
         case "error": {
           const { connectorId } = message
           const text = message.resetsAt
@@ -1077,6 +1115,7 @@ export function useAgent() {
       setCommit((prev) => (prev.status === "committing" ? { status: "idle", count: prev.count } : prev))
       setStashResult((prev) => (prev.status === "working" ? { status: "idle", count: prev.count } : prev))
       setBranchCreate((prev) => (prev.status === "creating" ? { status: "idle", count: prev.count } : prev))
+      setModelRefresh({})
       retry = setTimeout(connect, delay)
       delay = Math.min(delay * 2, RETRY_MAX_MS)
     }
@@ -1093,8 +1132,11 @@ export function useAgent() {
       socket.onmessage = onMessage
     }
     connect()
+    // App settings changed on this page are stored by the server (lib/settings.ts).
+    setSettingsSender((settings) => post({ type: "set_settings", settings }))
     return () => {
       disposed = true
+      setSettingsSender(null)
       clearTimeout(retry)
       socket.close()
     }
@@ -1103,16 +1145,12 @@ export function useAgent() {
   const connector = connectors.find((c) => c.id === connectorId)
 
   const setChoices = useCallback((enabled: boolean) => {
-    choicesRef.current = enabled
-    setChoicesState(enabled)
-    localStorage.setItem(CHOICES_KEY, enabled ? "on" : "off")
+    setSetting("interactiveReplies", enabled)
     post({ type: "set_choices", enabled })
   }, [])
 
   const setAutoApprove = useCallback((rules: AutoApproveRules) => {
-    autoApproveRef.current = rules
-    setAutoApproveState(rules)
-    saveAutoApprove(rules)
+    setSetting("autoApprove", rules)
     post({ type: "set_auto_approve", ...rules })
   }, [])
 
@@ -1265,6 +1303,13 @@ export function useAgent() {
     post({ type: "refresh_changes" })
   }, [])
 
+  /** Asks an agent for its models (it is started briefly); "models" and "models_refreshed" follow. */
+  const refreshModels = useCallback((connectorId: string) => {
+    if (post({ type: "refresh_models", connectorId })) {
+      setModelRefresh((prev) => ({ ...prev, [connectorId]: { status: "working" } }))
+    }
+  }, [])
+
   /** git switch in the working directory; the server answers with "git" (or "error"). */
   const switchBranch = useCallback((branch: string) => {
     post({ type: "switch_branch", branch })
@@ -1338,6 +1383,9 @@ export function useAgent() {
     requestCommit,
     requestCommitDiff,
     refreshChanges,
+    models,
+    modelRefresh,
+    refreshModels,
     conversation,
     changesSeen,
     sessions,

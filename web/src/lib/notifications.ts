@@ -1,23 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import type { SavedSession } from "@/lib/agent"
-
-const CHOICE_KEY = "my-code:notifications"
+import { setSetting, useSetting } from "@/lib/settings"
 
 /**
- * Whether to notify: the user's choice in MyCode ("on" / "off", none yet) and the browser's
- * permission. The browser is asked only when the user turns them on (it wants a click for it).
+ * Whether to notify: the user's choice in MyCode ("on" / "off", none yet; an app setting, see
+ * lib/settings.ts) and the browser's permission. The browser is asked only when the user turns
+ * them on (it wants a click for it).
  */
 export function useNotificationSetting() {
   const supported = typeof Notification !== "undefined"
-  const [choice, setChoice] = useState(() => localStorage.getItem(CHOICE_KEY))
+  const choice = useSetting("notifications") ?? null
   const [permission, setPermission] = useState<NotificationPermission>(
     supported ? Notification.permission : "denied"
   )
-  const choose = useCallback((value: "on" | "off") => {
-    localStorage.setItem(CHOICE_KEY, value)
-    setChoice(value)
-  }, [])
+  const choose = useCallback((value: "on" | "off") => setSetting("notifications", value), [])
   const enable = useCallback(async () => {
     choose("on")
     if (supported && Notification.permission === "default") {

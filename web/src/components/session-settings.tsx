@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { SettingsIcon } from "lucide-react"
+import { Settings2Icon } from "lucide-react"
 
 import { ChoiceSelect } from "@/components/choice-select"
 import {
@@ -66,10 +66,9 @@ export function SessionSettings({
         aria-haspopup="dialog"
         title={summary ? `Settings: ${summary}` : "Settings"}
         onClick={() => setOpen(true)}
-        className="group"
       >
-        {/* Turns a bit on hover, back when the pointer leaves (not with reduced motion). */}
-        <SettingsIcon className="transition-transform duration-500 ease-out group-hover:rotate-90 motion-reduce:transition-none" />
+        {/* Sliders: this conversation's settings (the app's own are behind the sidebar's cogwheel). */}
+        <Settings2Icon />
       </InputGroupButton>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">

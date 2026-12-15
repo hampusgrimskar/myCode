@@ -1,33 +1,9 @@
-import { BellIcon, BellOffIcon } from "lucide-react"
+import { BellIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import type { NotificationSetting } from "@/lib/notifications"
 
-/** Turns notifications on or off; next to the theme switch. */
-export function NotificationSwitch({ setting }: { setting: NotificationSetting }) {
-  if (!setting.supported) return null
-  const label = setting.enabled
-    ? "Turn notifications off"
-    : setting.blocked
-      ? "Notifications are blocked in the browser's site settings"
-      : "Turn notifications on"
-  return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      className="hover:bg-sidebar-accent"
-      aria-label={label}
-      title={label}
-      aria-pressed={setting.enabled}
-      aria-disabled={setting.blocked && !setting.enabled}
-      onClick={() => (setting.enabled ? setting.disable() : !setting.blocked && void setting.enable())}
-    >
-      {setting.enabled ? <BellIcon /> : <BellOffIcon />}
-    </Button>
-  )
-}
-
-/** Asks once, above the prompt, whether to notify; the bell in the sidebar changes it later. */
+/** Asks once, above the prompt, whether to notify; the app settings change it later. */
 export function NotificationPrompt({ setting }: { setting: NotificationSetting }) {
   return (
     <div
