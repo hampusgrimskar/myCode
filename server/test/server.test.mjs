@@ -109,8 +109,8 @@ describe("auth", () => {
     const message = await connect(wsUrl(TOKEN), "http://localhost:5173")
     assert.equal(message.type, "hello")
     assert.deepEqual(message.connectors, [
-      { id: "kiro", name: "Kiro CLI" },
-      { id: "claude", name: "Claude Code" },
+      { id: "kiro", name: "Kiro CLI", agentOption: "mode" },
+      { id: "claude", name: "Claude Code", agentOption: "agent" },
     ])
   })
 

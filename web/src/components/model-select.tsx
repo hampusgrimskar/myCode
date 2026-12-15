@@ -25,9 +25,10 @@ interface ModelSelectProps {
   onChange: (optionId: string, value: string) => void
 }
 
-// The look of the other pickers' trigger (SelectTrigger, size "sm").
+// A ghost button, like the prompt bar's icon buttons (Button variant "ghost", size "sm"): no border;
+// a background on hover and while the menu is open.
 const TRIGGER =
-  "flex h-7 w-fit max-w-72 items-center gap-1.5 rounded-[min(var(--radius-md),10px)] border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-disabled:opacity-50 dark:bg-input/30 dark:hover:bg-input/50 [&_svg]:pointer-events-none [&_svg]:shrink-0"
+  "flex h-7 w-fit max-w-72 items-center gap-1.5 rounded-[min(var(--radius-md),12px)] bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap transition-colors outline-none select-none hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-disabled:opacity-50 dark:hover:bg-muted/50 [&_svg]:pointer-events-none [&_svg]:shrink-0"
 
 const nameOf = (option: ConfigOption | null) =>
   option?.choices.find((c) => c.id === option.currentId)?.name ?? null

@@ -18,6 +18,8 @@ export interface AppSettings {
   autoApprove?: AutoApprove
   /** Starred models by connector id. */
   favouriteModels?: Record<string, string[]>
+  /** Starred agent configs by connector id. */
+  favouriteAgents?: Record<string, string[]>
   interactiveReplies?: boolean
   /** The agent chosen last, for the next conversation. */
   lastConnector?: string
@@ -33,13 +35,15 @@ export function readSettings(value: unknown): AppSettings {
   if (v.notifications === "on" || v.notifications === "off") settings.notifications = v.notifications
   const rules = v.autoApprove === undefined ? null : parseAutoApprove(v.autoApprove)
   if (rules) settings.autoApprove = rules
-  if (v.favouriteModels && typeof v.favouriteModels === "object" && !Array.isArray(v.favouriteModels)) {
+  for (const key of ["favouriteModels", "favouriteAgents"] as const) {
+    const value = v[key]
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue
     const favourites: Record<string, string[]> = {}
-    for (const [id, models] of Object.entries(v.favouriteModels)) {
-      const ids = Array.isArray(models) ? models.filter((m): m is string => typeof m === "string") : []
-      if (ids.length > 0) favourites[id] = ids
+    for (const [id, ids] of Object.entries(value)) {
+      const kept = Array.isArray(ids) ? ids.filter((m): m is string => typeof m === "string") : []
+      if (kept.length > 0) favourites[id] = kept
     }
-    settings.favouriteModels = favourites
+    settings[key] = favourites
   }
   if (typeof v.interactiveReplies === "boolean") settings.interactiveReplies = v.interactiveReplies
   if (typeof v.lastConnector === "string" && v.lastConnector) settings.lastConnector = v.lastConnector

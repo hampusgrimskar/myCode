@@ -13,7 +13,7 @@ import { DirectoryPicker } from "@/components/directory-picker"
 import { ForkButton } from "@/components/fork-button"
 import { Logo } from "@/components/logo"
 import { NotificationPrompt } from "@/components/notification-controls"
-import { PlanButton, QuotaWarning } from "@/components/plan-panel"
+import { ContextUsage, PlanButton, QuotaWarning } from "@/components/plan-panel"
 import { SessionTitle } from "@/components/session-title"
 import { nearestLimit } from "@/lib/quota"
 import { PromptInput } from "@/components/prompt-input"
@@ -77,6 +77,8 @@ export function App() {
   const isNew = connected && entries.length === 0 && !running && !agent.opening
   // Forking opens another session: not while this one replies or a session starts.
   const canFork = connected && !running && !pending
+  /** The prompt bar's settings dialog (Settings2): its button and the context ring open it. */
+  const [settingsOpen, setSettingsOpen] = useState(false)
   // While an agent starts (pending) the folder, the sessions and git stay usable: the server
   // calls the start off when something else is chosen. Only a running reply locks them.
   const folderPicker = (variant: "ghost" | "outline") => (
@@ -429,8 +431,9 @@ export function App() {
                   autoApprove={agent.autoApprove}
                   onAutoApproveChange={agent.setAutoApprove}
                   models={agent.models}
-                  modelRefresh={agent.modelRefresh}
-                  onRefreshModels={agent.refreshModels}
+                  agents={agent.agentLists}
+                  listRefresh={agent.listRefresh}
+                  onRefreshLists={agent.refreshLists}
                 />
               }
               onRename={agent.renameSession}
@@ -583,7 +586,7 @@ export function App() {
               {notifications.undecided && entries.length > 0 && (
                 <NotificationPrompt setting={notifications} />
               )}
-              {(agent.gitBranch || agent.plan.length > 0 || nearestLimit(agent.quota)) && (
+              {(agent.gitBranch || agent.plan.length > 0 || nearestLimit(agent.quota) || agent.usage) && (
                 // Wraps on narrow windows: the right-hand group moves to a line of its own.
                 <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 pb-1">
                   {agent.gitBranch && (
@@ -614,10 +617,11 @@ export function App() {
                     </Button>
                   )}
                   <PlanButton plan={agent.plan} running={running} />
-                  {/* The account's plan limit when one is close (fetch / pull / push are in the
-                      git panel). */}
+                  {/* How much room is left: the account's plan limit when one is close, and the
+                      context window (fetch / pull / push are in the git panel). */}
                   <div className="ml-auto flex min-w-0 items-center gap-1">
                     <QuotaWarning pools={agent.quota} />
+                    <ContextUsage usage={agent.usage} onOpen={() => setSettingsOpen(true)} />
                   </div>
                 </div>
               )}
@@ -627,6 +631,8 @@ export function App() {
                 quota={agent.quota}
                 choices={agent.choices}
                 onChoicesChange={agent.setChoices}
+                settingsOpen={settingsOpen}
+                onSettingsOpenChange={setSettingsOpen}
                 onCompact={canCompact ? () => agent.send("/compact") : undefined}
                 queue={agent.queue}
                 onRemoveQueued={agent.removeQueued}
@@ -636,6 +642,7 @@ export function App() {
                 pickers={{
                   connectorName: agent.connector?.name ?? null,
                   connectorId: agent.connector?.id ?? null,
+                  agentOptionId: agent.connector?.agentOption,
                   options: session?.options ?? null,
                   onOptionChange: agent.setOption,
                   locked: !connected || running || pending,

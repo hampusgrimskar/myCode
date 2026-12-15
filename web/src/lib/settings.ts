@@ -15,6 +15,8 @@ export interface AppSettings {
   autoApprove?: AutoApproveRules
   /** Starred models by connector id. */
   favouriteModels?: Record<string, string[]>
+  /** Starred agent configs by connector id. */
+  favouriteAgents?: Record<string, string[]>
   interactiveReplies?: boolean
   /** The agent chosen last, for the next conversation. */
   lastConnector?: string
@@ -41,6 +43,11 @@ const CACHE: { [K in Key]-?: { storageKey: string; read: (text: string) => AppSe
   },
   favouriteModels: {
     storageKey: "my-code.favourite-models",
+    read: (text) => readFavourites(parseJson(text)),
+    write: (value) => JSON.stringify(value),
+  },
+  favouriteAgents: {
+    storageKey: "my-code.favourite-agents",
     read: (text) => readFavourites(parseJson(text)),
     write: (value) => JSON.stringify(value),
   },
@@ -80,7 +87,7 @@ function readFavourites(value: unknown): Record<string, string[]> | undefined {
 function readValue<K extends Key>(key: K, value: unknown): AppSettings[K] {
   if (value === undefined || value === null) return undefined
   if (key === "autoApprove") return readAutoApprove(value) as AppSettings[K]
-  if (key === "favouriteModels") return readFavourites(value) as AppSettings[K]
+  if (key === "favouriteModels" || key === "favouriteAgents") return readFavourites(value) as AppSettings[K]
   if (key === "interactiveReplies") return (typeof value === "boolean" ? value : undefined) as AppSettings[K]
   return typeof value === "string" ? (CACHE[key].read(value) as AppSettings[K]) : undefined
 }

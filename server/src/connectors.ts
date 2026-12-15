@@ -14,6 +14,11 @@ export interface Connector {
   args: string[]
   /** Extra environment variables for the process (added to the server's own). */
   env?: Record<string, string>
+  /**
+   * The id of the config option that picks one of its agent configs, if it has them (Kiro: its
+   * "mode"; Claude Code: "agent", with custom agents only; its "mode" is the permission mode).
+   */
+  agentOption?: string
 }
 
 // Claude Code has no ACP mode of its own: the official adapter (a dependency of this package)
@@ -30,12 +35,13 @@ const claudeAgentAcp = path.join(
 export const DEFAULT_CONNECTORS: Connector[] = [
   // The V3 engine explicitly: plain `acp` may start the V2 engine, which cannot fork a session
   // (no `sessionCapabilities.fork`) and never answers `session/fork`.
-  { id: "kiro", name: "Kiro CLI", command: "kiro-cli", args: ["acp", "--agent-engine=v3"] },
+  { id: "kiro", name: "Kiro CLI", command: "kiro-cli", args: ["acp", "--agent-engine=v3"], agentOption: "mode" },
   {
     id: "claude",
     name: "Claude Code",
     command: process.execPath,
     args: [claudeAgentAcp],
+    agentOption: "agent",
     env: {
       ELECTRON_RUN_AS_NODE: "1",
       // Recent Claude models leave their reasoning out of the stream unless asked; with this the
@@ -50,6 +56,6 @@ export const DEFAULT_CONNECTORS: Connector[] = [
 ]
 
 /** What the UI is allowed to see about a connector (not the command line). */
-export function publicConnector({ id, name }: Connector) {
-  return { id, name }
+export function publicConnector({ id, name, agentOption }: Connector) {
+  return agentOption ? { id, name, agentOption } : { id, name }
 }

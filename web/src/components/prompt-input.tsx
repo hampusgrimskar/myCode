@@ -2,8 +2,8 @@ import { useRef, useState, type FormEvent, type KeyboardEvent } from "react"
 import { ArrowUpIcon, ImagePlusIcon, SquareIcon, XIcon } from "lucide-react"
 
 import { SuggestionMenu, type Suggestion } from "@/components/command-menu"
+import { AgentSelect } from "@/components/agent-select"
 import { ModelSelect } from "@/components/model-select"
-import { ContextUsage } from "@/components/plan-panel"
 import type { QuotaPool } from "@/lib/quota"
 import { SessionSettings } from "@/components/session-settings"
 import {
@@ -26,8 +26,10 @@ import { IMAGE_TYPES, matchFiles, MAX_IMAGE_BYTES, MAX_IMAGES, readImage, useFil
 export interface Pickers {
   /** The conversation's agent (chosen in the empty conversation); null if there is none. */
   connectorName: string | null
-  /** Its connector id, for its favourite models. */
+  /** Its connector id, for its favourite models and agents. */
   connectorId: string | null
+  /** The id of its setting that picks an agent config, if it has one (Kiro "mode"). */
+  agentOptionId?: string
   /** The session's settings, one picker each, in the agent's order; null while it starts. */
   options: ConfigOption[] | null
   onOptionChange: (optionId: string, value: string) => void
@@ -39,7 +41,7 @@ interface PromptInputProps {
   pickers: Pickers
   /** The agent's slash commands. */
   commands: Command[]
-  /** How full the context window is: a percentage by the pickers, details under the cogwheel. */
+  /** How full the context window is: the details are under Settings2 (the ring is above the box). */
   usage: Usage | null
   /** Sends /compact (offered with the details); undefined when it cannot run. */
   onCompact?: () => void
@@ -48,6 +50,9 @@ interface PromptInputProps {
   /** Interactive replies: buttons, fields, the title (an app setting, under the cogwheel). */
   choices: boolean
   onChoicesChange: (enabled: boolean) => void
+  /** Whether the Settings2 dialog is open: its button and the context ring above the box open it. */
+  settingsOpen: boolean
+  onSettingsOpenChange: (open: boolean) => void
   /** Messages waiting for the reply to end. */
   queue: QueuedMessage[]
   onRemoveQueued: (id: string) => void
@@ -76,6 +81,8 @@ export function PromptInput({
   quota,
   choices,
   onChoicesChange,
+  settingsOpen,
+  onSettingsOpenChange,
   queue,
   onRemoveQueued,
   returned,
@@ -200,6 +207,8 @@ export function PromptInput({
   const { options, locked, connectorName } = pickers
   const modelOption = options?.find((o) => o.category === "model") ?? null
   const effortOption = options?.find((o) => o.category === "thought_level") ?? null
+  // The agent config has its own picker; Claude Code sends its Agent setting with custom agents only.
+  const agentOption = (pickers.agentOptionId && options?.find((o) => o.id === pickers.agentOptionId)) || null
 
   return (
     <form onSubmit={submit} className="relative">
@@ -325,8 +334,15 @@ export function PromptInput({
               />
             </>
           )}
-          <ContextUsage usage={usage} />
-          {/* Model and effort in one picker; the agent's other settings behind the cogwheel. */}
+          {/* The agent config, then model and effort in one picker; the rest behind Settings2. */}
+          {agentOption && (
+            <AgentSelect
+              connectorId={pickers.connectorId}
+              option={agentOption}
+              readOnly={locked}
+              onChange={(value) => pickers.onOptionChange(agentOption.id, value)}
+            />
+          )}
           {(modelOption || effortOption) && (
             <ModelSelect
               connectorId={pickers.connectorId}
@@ -338,7 +354,7 @@ export function PromptInput({
           )}
           <SessionSettings
             title={`${connectorName ?? "Agent"} settings`}
-            options={options?.filter((o) => !isMainOption(o)) ?? []}
+            options={options?.filter((o) => !isMainOption(o) && o !== agentOption) ?? []}
             locked={locked}
             onOptionChange={pickers.onOptionChange}
             usage={usage}
@@ -346,6 +362,8 @@ export function PromptInput({
             quota={quota}
             choices={choices}
             onChoicesChange={onChoicesChange}
+            open={settingsOpen}
+            onOpenChange={onSettingsOpenChange}
           />
           {/* aria-disabled, not disabled: InputGroup dims itself when any child is disabled. */}
           {running && (

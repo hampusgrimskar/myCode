@@ -1087,10 +1087,11 @@ export class AgentSession {
   }
 
   /**
-   * The models the agent offers, asked with a process of its own: it starts a session to read
-   * them and deletes that session again where the agent can (Kiro saves every session).
+   * The models the agent offers and its agent configs (the values of `connector.agentOption`), asked
+   * with a process of its own in `cwd`: it starts a session to read them and deletes that session
+   * again where the agent can (Kiro saves every session).
    */
-  static async listModels(connector: Connector, cwd: string): Promise<Choice[]> {
+  static async listChoices(connector: Connector, cwd: string): Promise<{ models: Choice[]; agents: Choice[] }> {
     const child = spawn(connector.command, connector.args, {
       cwd,
       env: connector.env ? { ...process.env, ...connector.env } : process.env,
@@ -1132,18 +1133,25 @@ export class AgentSession {
         connection.agent.request(acp.methods.agent.session.new, { cwd, mcpServers: [] }),
         failed,
       ])
-      // Standard config options (Kiro V3, Claude Code), else Kiro V2's unstable `models`.
-      const option = toConfigOptions(response.configOptions ?? []).find((o) => o.category === "model")
+      // Standard config options (Kiro V3, Claude Code), else Kiro V2's unstable `models` and modes.
+      const options = toConfigOptions(response.configOptions ?? [])
+      const option = options.find((o) => o.category === "model")
       const legacy = (response as { models?: SessionModelState | null }).models
       const models =
         option?.choices ?? legacy?.availableModels.map((m) => choice(m.modelId, m.name, m.description)) ?? []
+      const agentOption = options.find((o) => o.id === connector.agentOption)
+      const agents =
+        agentOption?.choices ??
+        (connector.agentOption === LEGACY.agent && !response.configOptions?.length
+          ? (response.modes?.availableModes.map((m) => choice(m.id, m.name, m.description)) ?? [])
+          : [])
       if (init.agentCapabilities?.sessionCapabilities?.delete) {
         await Promise.race([
           connection.agent.request(acp.methods.agent.session.delete, { sessionId: response.sessionId }),
           failed,
         ]).catch(() => {}) // a leftover empty session is no reason to fail
       }
-      return models
+      return { models, agents }
     } finally {
       connection.close()
       child.kill()
