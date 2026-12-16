@@ -322,7 +322,23 @@ const app = acp
   })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
     cancelled = false
-    const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("")
+    const sent = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("")
+    // MyCode's notes on behaviour and the Files panel come with every prompt; the commands below are read without it.
+    const text = sent.replace(/<my-code-context>(?:How to work and reply|MyCode, the app)[\s\S]*?<\/my-code-context>\n\n/g, "")
+    if (text === "files-note") {
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: [sent.includes("Write every reply following these rules") && "behaviour", sent.includes("has a Files panel") && "files"].filter(Boolean).join(" ") || "no notes" } },
+      })
+      return { stopReason: "end_turn" }
+    }
+    if (text.startsWith("/files-note")) {
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: sent.startsWith("/") ? "no notes" : "notes" } },
+      })
+      return { stopReason: "end_turn" }
+    }
     const say = (chunk) =>
       client.notify(acp.methods.client.session.update, {
         sessionId: params.sessionId,
@@ -551,6 +567,20 @@ const app = acp
       if (!look) writeFileSync(writeTo ?? path.join(dir, "shell.txt"), "x\n")
       await update({ sessionUpdate: "tool_call_update", toolCallId: "sh1", status: "completed", rawInput })
       await say("done")
+      return { stopReason: "end_turn" }
+    }
+
+    // "shell-run {command, write, fail, reply}": a shell command that writes `write` (relative to the
+    // working directory), which `command` may not name; `fail`: it exits with an error; `reply`: what is said.
+    if (text.startsWith("shell-run ")) {
+      const { command, write, fail, reply } = JSON.parse(text.slice("shell-run ".length))
+      const update = (u) =>
+        client.notify(acp.methods.client.session.update, { sessionId: params.sessionId, update: u })
+      const rawInput = { command }
+      await update({ sessionUpdate: "tool_call", toolCallId: "sr1", title: "Bash", kind: "execute", status: "in_progress", rawInput })
+      if (write) writeFileSync(path.resolve(process.cwd(), write), "x\n")
+      await update({ sessionUpdate: "tool_call_update", toolCallId: "sr1", status: fail ? "failed" : "completed", rawInput })
+      await say(reply ?? "done")
       return { stopReason: "end_turn" }
     }
 
