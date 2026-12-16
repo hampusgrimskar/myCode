@@ -25,5 +25,9 @@
   "devDependencies": {
     "concurrently": "10.1.0",
     "playwright": "1.65.2"
+  },
+  "allowScripts": {
+    "node-pty@1.1.0": true,
+    "esbuild@0.28.2": true
   }
 }

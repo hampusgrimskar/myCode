@@ -11,6 +11,7 @@ const BUILDER = "electron-builder@26.18.0"
 const root = path.resolve(import.meta.dirname, "..")
 const staged = path.join(root, "out/app")
 const read = (file) => JSON.parse(readFileSync(path.join(root, file), "utf8"))
+const rootManifest = read("package.json")
 const server = read("server/package.json")
 const desktop = read("desktop/package.json")
 const run = (command, args, cwd) => execFileSync(command, args, { cwd, stdio: "inherit" })
@@ -44,6 +45,9 @@ const manifest = {
   // Lets Linux desktops tie the window to the launcher entry.
   desktopName: "my-code.desktop",
   dependencies: server.dependencies,
+  // npm blocks dependencies' install scripts unless approved. node-pty needs its own on Linux,
+  // where it has no prebuilt binary and must be compiled, so pass on the root's approvals.
+  allowScripts: rootManifest.allowScripts,
   build: {
     appId: "dev.mycode.app",
     electronVersion: desktop.devDependencies.electron,
