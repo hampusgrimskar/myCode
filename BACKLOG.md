@@ -31,7 +31,7 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk/unstable`) starts the chosen connector (`connectors.ts`: `kiro-cli acp --agent-engine=v3`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 199 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 208 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -44,7 +44,9 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 1. **Two servers share `~/.my-code/sessions.json`** (found 2026-12-13): each keeps its own copy in memory and rewrites the whole file, so a session started in the dev server disappeared from the sidebar when the installed app saved. Fix: re-read and merge before writing (or write per-session entries).
 2. **`npm run typecheck -w web` checks nothing** (found 2026-12-14): `web/tsconfig.json` has `files: []` with references, so `tsc --noEmit` there does not check the app; use `tsc -b` or `-p tsconfig.app.json`.
 3. **Choices, follow-ups** (not decided): Claude Code's own AskUserQuestion through ACP form elicitation in the same card; a text fallback for Kiro's plan-agent format (`[1]: … a. b. c.`).
-4. **Maybe** (offered, not decided): a muted per-reply line ("+18k tokens · $0.04") under each
+4. **Flaky test** (found 2026-12-16, fails about 1 in 4 on master): "fork at Kiro's message ids"
+   polls until any message ids are stored, then asserts 3 (`2 !== 3`); poll for all three.
+   **Maybe** (offered, not decided): a muted per-reply line ("+18k tokens · $0.04") under each
    finished reply; Kiro's `/recap` and `/context` (methods exist, see Decisions); Kiro plan credits
    through a short-lived V2 process (`/usage`), left out for now.
 
@@ -212,12 +214,17 @@ Ordered by priority. Pick from the top unless the user says otherwise.
   a repo are not listed in the Files panel (user changed their mind after trying a Diff in Git link).
 - **Above the prompt** (user): the branch only for the folder's own repo; "+x −y" in green and
   red without an icon; a files icon with a count for files written outside git.
-- **No folder snapshots for files outside git**: a scan of e.g. ~/Documents per turn is too slow
-  and large; the working set comes from tool calls and shell command paths instead. An agent's own
-  list of files (a reply block) was discussed and left out: it is the agent's claim, not observed.
+- **How files outside git are found** (user, 2026-12-16; replaces leaving out an agent's own list):
+  tool calls and shell command paths; `fs.watch` on the session's folder and the folders under it
+  while a reply runs (at most 500, no hidden ones or node_modules; a save by the user meanwhile is
+  listed too); and, for everything else, a ```files block the agent is asked for in a note on every
+  prompt (`reply-files.ts`). Listed paths are only where to look: modified during the reply =
+  written, existing = read, missing = dropped. Checked with real Claude Code; not with Kiro.
+  Still no folder snapshots (too slow for e.g. ~/Documents). strace was discussed and not chosen.
 Record decisions here so they are not re-discussed. Include the reason.
 
-- **Third-party credit lives in the source comment only** (2026-12-14, user): the pstack writing rules carry their credit and full MIT text in a `/*!` comment above `WRITING_RULES`; no `THIRD_PARTY_NOTICES.md`. MIT only needs the notice with the copied text, and tsc keeps the comment in `server/dist`, so the packaged app has it too.
+- **Prompt notes are Markdown files in `server/prompts/`** (user, 2026-12-16): `behaviour.md` (writing rules, shell descriptions, mermaid / html blocks) and `files-note.md` go with every prompt except slash commands, `interactive-replies.md` only while Interactive replies is on.
+- **Third-party credit lives in the source comment only** (2026-12-14, user): the pstack writing rules carry their credit and full MIT text in the leading comment of `server/prompts/behaviour.md`; no `THIRD_PARTY_NOTICES.md`. MIT only needs the notice with the copied text, and tsc keeps the comment in `server/dist`, so the packaged app has it too.
 - **No application menu on Linux/Windows** (2026-12-12): the user found Electron's default bar ugly; macOS keeps the default menu because Cmd+C/V/Q depend on it.
 - **Conversation timeline: own component, not ReUI's** (2026-12-12): the user tried ReUI's Timeline (hollow circles, roadmap dots) and preferred the hand-made thin line with small circles placed by position as more subtle. ReUI's fits a list with text (e.g. a later Outline tab).
 - **Vite, not Next.js**: the desktop app loads static files; no server rendering needed.

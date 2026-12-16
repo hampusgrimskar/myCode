@@ -1725,6 +1725,63 @@ describe("agent socket", () => {
     for (const dir of [folder, elsewhere]) await rm(dir, { recursive: true, force: true })
   })
 
+  const listing = (file) => "Done.\n\n```files\n" + file + "\n```"
+  for (const [name, run, flag] of [
+    ["written in the folder by a relative path", () => ({ file: "notes.md", command: "echo x > notes.md" }), "written"],
+    ["written in the folder by a script that does not name it", () => ({ file: "report.csv", command: "python3 report.py" }), "written"],
+    ["written in a subfolder by a script", () => ({ file: "out/report.csv", command: "make report" }), "written"],
+    ["written by a command that then failed", (dir, far) => ({ file: path.join(far, "partial.md"), command: `echo x > ${path.join(far, "partial.md")}; false`, fail: true }), "written"],
+    ["written elsewhere by a script and listed by the agent", (dir, far) => ({ file: path.join(far, "dummy"), command: "python3 create.py", reply: listing(path.join(far, "dummy")) }), "written"],
+    ["that is older and listed by the agent", (dir, far) => ({ file: path.join(far, "old.md"), old: true, command: "true", reply: listing(path.join(far, "old.md")) }), "read"],
+    ["written elsewhere and not listed", (dir, far) => ({ file: path.join(far, "unlisted"), command: "python3 create.py" }), null],
+    ["listed by the agent that does not exist", (dir, far) => ({ file: path.join(far, "ghost"), missing: true, command: "true", reply: listing(path.join(far, "ghost")) }), null],
+  ]) {
+    test(`files: a file ${name} is ${flag ? `listed as ${flag}` : "not listed"}`, async () => {
+      const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-ws-")))
+      const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-far-")))
+      await mkdir(path.join(folder, "out"))
+      const { file, old, missing, ...spec } = run(folder, far)
+      const target = path.resolve(folder, file)
+      if (old) {
+        await writeFile(target, "old\n")
+        await utimes(target, new Date(2020, 0, 1), new Date(2020, 0, 1))
+      }
+      const c = await open(server)
+      try {
+        await c.until((m) => m.type === "changes")
+        send(c, { type: "set_cwd", path: folder })
+        await c.until((m) => m.type === "cwd" && m.path === folder)
+        send(c, { type: "start", connectorId: "fake" })
+        await c.until((m) => m.type === "session")
+        c.messages.length = 0
+        c.prompt(`shell-run ${JSON.stringify({ ...spec, ...(old || missing ? {} : { write: file }) })}`)
+        await c.until((m) => m.type === "turn_end")
+        const find = () => c.messages.flatMap((m) => (m.type === "files" ? m.files : [])).find((f) => f.path === target)
+        for (let i = 0; i < (flag ? 40 : 12) && !find(); i++) await new Promise((r) => setTimeout(r, 50))
+        if (flag) assert.equal(find()?.[flag], true)
+        else assert.equal(find(), undefined)
+      } finally {
+        c.socket.close()
+        for (const dir of [folder, far]) await rm(dir, { recursive: true, force: true })
+      }
+    })
+  }
+
+  test("files: with interactive replies off, prompts carry the behaviour and files notes; slash commands neither", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "fake" })
+    await c.until((m) => m.type === "session")
+    c.messages.length = 0
+    c.prompt("files-note")
+    await c.until((m) => m.type === "turn_end")
+    assert.equal(textOf(c.messages), "behaviour files")
+    c.messages.length = 0
+    c.prompt("/files-note")
+    await c.until((m) => m.type === "turn_end")
+    assert.equal(textOf(c.messages), "no notes")
+    c.socket.close()
+  })
+
   test("repos: a shell command that changes files in a repository elsewhere adds it", async () => {
     const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-plain-")))
     const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-shell-")))

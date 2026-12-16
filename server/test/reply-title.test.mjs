@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { choicesNote } from "../dist/agent-socket.js"
+import { behaviourNote, choicesNote } from "../dist/agent-socket.js"
 import { titleFromReply } from "../dist/reply-title.js"
 
 const block = (body, fence = "```") => `${fence}title\n${body}\n${fence}`
@@ -34,21 +34,21 @@ describe("titleFromReply", () => {
 })
 
 describe("choicesNote", () => {
-  test("asks for a description of shell commands, after the blocks", () => {
-    const note = choicesNote()
-    assert.match(note, /```\n5\. Not a block: always fill in the `description` input of your shell tool/)
+  test("behaviourNote asks for a description of shell commands", () => {
+    assert.match(behaviourNote, /\n- Always fill in the `description` input of your shell tool/)
+    assert.doesNotMatch(choicesNote(), /`description` input of your shell tool/)
   })
 
-  test("tells the agent that mermaid and html blocks are drawn", () => {
-    const note = choicesNote()
-    assert.match(note, /itself\.\n6\. A ```mermaid or ```html block in your reply is drawn for the user\./)
+  test("behaviourNote tells the agent that mermaid and html blocks are drawn", () => {
+    assert.match(behaviourNote, /\n- A ```mermaid or ```html block in your reply is drawn for the user\./)
+    assert.doesNotMatch(choicesNote(), /mermaid/)
   })
 
-  test("ends with the writing rules, one per line", () => {
-    const note = choicesNote()
-    assert.match(note, /inline\.\n7\. Write every reply following these rules:\n- No trailing "-ing" phrases/)
-    assert.match(note, /\n- No em dashes, en dashes/)
-    assert.ok(note.endsWith("Spell out arrows and abbreviations.</my-code-context>\n\n"))
+  test("leaves the writing rules to behaviourNote", () => {
+    assert.doesNotMatch(choicesNote(), /Write every reply following these rules/)
+    assert.match(behaviourNote, /\nWrite every reply following these rules:\n- No trailing "-ing" phrases/)
+    assert.match(behaviourNote, /\n- No em dashes, en dashes/)
+    assert.ok(behaviourNote.endsWith("Spell out arrows and abbreviations.</my-code-context>\n\n"))
   })
 
   test("names the current title and says it may be updated", () => {

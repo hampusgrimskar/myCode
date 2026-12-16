@@ -4,6 +4,7 @@
 //   ```input    a value the agent needs: one text field (components/input-card.tsx)
 //   ```replies  short likely answers, as buttons that send that text (components/quick-replies.tsx)
 //   ```title    the conversation's name; hidden here, the server stores it (server/src/reply-title.ts)
+//   ```files    paths for the Files panel; hidden here, the server checks them (server/src/reply-files.ts)
 
 export interface ChoiceOption {
   label: string
@@ -28,7 +29,7 @@ export interface InputRequest {
   multiline?: boolean
 }
 
-const NAMES = ["choices", "input", "replies", "title"] as const
+const NAMES = ["choices", "input", "replies", "title", "files"] as const
 export type BlockName = (typeof NAMES)[number]
 
 export interface ParsedReply {
@@ -148,6 +149,7 @@ export function parseReply(markdown: string): ParsedReply {
   let replies: string[] = []
   let text = markdown.replace(BLOCK, (block, _fence: string, name: BlockName, body: string) => {
     if (name === "title") return titleLine(body) ? "" : block
+    if (name === "files") return body.trim() ? "" : block
     let value: unknown
     try {
       value = JSON.parse(body)

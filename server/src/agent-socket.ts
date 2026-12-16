@@ -16,6 +16,8 @@ import { autoApproveOption, NO_AUTO_APPROVE, parseAutoApprove } from "./auto-app
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
 import { layoutGraph } from "./graph.js"
+import { FILES_NOTE, filesFromReply } from "./reply-files.js"
+import { watchWrites, type WriteWatch } from "./write-watch.js"
 import { titleFromReply } from "./reply-title.js"
 import { previewFromReply } from "./reply-preview.js"
 import {
@@ -412,7 +414,7 @@ export function commitNote(commits: MadeCommit[]) {
  * agent can tell when it no longer fits); it also asks for the `description` of shell commands
  * (`summarizeToolCall`, tool-calls.ts). Sent each time, not once, so it stays in view in long
  * sessions and after the agent compacts its history. Hidden in replayed history like folderNote.
- * The text, with the writing rules in item 7, is in server/prompts/context-note.md.
+ * The text is in server/prompts/interactive-replies.md.
  */
 export function choicesNote(currentTitle?: string | null) {
   // One line; not the hidden notes some old titles start with.
@@ -422,22 +424,25 @@ export function choicesNote(currentTitle?: string | null) {
   // Without a title the line that names it is left out. A function, so "$" in a title is not
   // read as a replacement pattern.
   const note = current
-    ? CONTEXT_NOTE.replace("{{title}}", () => current)
-    : CONTEXT_NOTE.replace(/^.*\{\{title\}\}.*\n/m, "")
+    ? INTERACTIVE_NOTE.replace("{{title}}", () => current)
+    : INTERACTIVE_NOTE.replace(/^.*\{\{title\}\}.*\n/m, "")
   return note + "\n\n"
 }
 
 /**
- * The note's text, read once. The leading comment (what the file is, the license of the writing
- * rules) is not sent. The file is outside src/, so tsc does not copy it; it sits one level above
- * both src/ (tsx in development) and dist/ (the build), and scripts/package.mjs copies it.
+ * The text of a note in server/prompts/. The leading comment (what the file is, a license) is not
+ * sent. The folder is outside src/, so tsc does not copy it; it sits one level above both src/
+ * (tsx in development) and dist/ (the build), and scripts/package.mjs copies it.
  */
-const CONTEXT_NOTE = readFileSync(
-  path.resolve(import.meta.dirname, "../prompts/context-note.md"),
-  "utf8",
-)
-  .replace(/^<!--[\s\S]*?-->\s*/, "")
-  .trimEnd()
+const readNote = (name: string) =>
+  readFileSync(path.resolve(import.meta.dirname, "../prompts", name), "utf8")
+    .replace(/^<!--[\s\S]*?-->\s*/, "")
+    .trimEnd()
+
+const INTERACTIVE_NOTE = readNote("interactive-replies.md")
+
+/** How the agent should behave (the writing rules), with every prompt; server/prompts/behaviour.md. */
+export const behaviourNote = readNote("behaviour.md") + "\n\n"
 
 export function folderNote(folder: string) {
   return (
@@ -482,6 +487,8 @@ interface Slot {
   missing: Set<string>
   /** When the running (or last) reply started (ms), to tell which files a shell command changed. */
   turnStarted: number
+  /** Sees the files written in its folder while a reply runs (scripts name none). */
+  watch?: WriteWatch
 }
 
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
@@ -719,6 +726,47 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         if (!root || slot.repos.includes(root)) continue
         if (((await gitRepoSummary(root))?.files ?? 0) > 0) add(root)
       }
+    }
+    if (!reposAdded && !filesChanged) return
+    await storeWork(slot)
+    if (slot !== view) return
+    if (reposAdded) void sendRepos()
+    if (filesChanged) void sendFiles()
+  }
+
+  /**
+   * Adds files that may have been written or matter to the user to the slot's working set: the
+   * ones seen written in its folder, or (`listed`) the ones the agent named in a ```files block.
+   * The file system decides: written means modified during this reply, a listed file that exists
+   * unmodified counts as read, and a path with no file is dropped.
+   */
+  async function noteFiles(slot: Slot, paths: string[], listed = false) {
+    let reposAdded = false
+    let filesChanged = false
+    for (const file of paths) {
+      const info = await stat(file).catch(() => null)
+      if (!info?.isFile()) continue
+      const written = info.mtimeMs >= slot.turnStarted - 1000
+      if (!written && !listed) continue
+      const root = await gitRepoOf(file)
+      if (root) {
+        // The Git panel's. A repository elsewhere joins when the agent changed a file in it.
+        if (listed && written && !slot.repos.includes(root) && ((await gitRepoSummary(root))?.files ?? 0) > 0) {
+          slot.repos.push(root)
+          reposAdded = true
+        }
+        continue
+      }
+      const known = slot.files.get(file)
+      if (!known && slot.files.size >= MAX_WORK_FILES) continue
+      const next: WorkFile = { ...(known ?? { path: file }) }
+      if (written) {
+        next.written = true
+        if (!known?.written && info.birthtimeMs > 0 && info.birthtimeMs >= slot.turnStarted - 1000) next.created = true
+      } else next.read = true
+      if (JSON.stringify(next) === JSON.stringify(known)) continue
+      slot.files.set(file, next)
+      filesChanged = true
     }
     if (!reposAdded && !filesChanged) return
     await storeWork(slot)
@@ -1288,7 +1336,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             // Before it runs: the files it may write that do not exist yet (it then creates them).
             if (!done) void noteMissing(slot, event.call)
             // Files in another repository add it to the conversation's.
-            if (event.call.status === "completed") void noteRepos(slot, event.call)
+            // A command that failed may have written files before it did.
+            if (event.call.status === "completed" || (done && event.call.command)) void noteRepos(slot, event.call)
+            if (done && slot.watch) void noteFiles(slot, slot.watch.take())
           } else emit(slot, event)
         },
         (request, signal) => askPermission(slot, connector.id, request, signal),
@@ -1349,6 +1399,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   async function reply(slot: Slot, active: AgentSession, first: { text: string; images: Image[] }) {
     /** The opening of the latest reply with prose, for the session list. */
     let preview: string | null = null
+    const watch = watchWrites(active.cwd)
+    slot.watch = watch
     try {
       let next: { text: string; images: Image[] } | undefined = first
       while (next) {
@@ -1369,6 +1421,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             (choices ? choicesNote(stored?.title) : "") +
               (note ? folderNote(note) : "") +
               (commits.length > 0 ? commitNote(commits) : "") +
+              // Not before a slash command, which must start the prompt.
+              (next.text.startsWith("/") ? "" : behaviourNote + FILES_NOTE) +
               next.text,
             next.images
           )
@@ -1381,6 +1435,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             .join("")
           const title = titleFromReply(reply)
           if (title) await storeTitle(active.connector.id, active.id, title)
+          await noteFiles(slot, filesFromReply(reply, active.cwd), true)
           preview = previewFromReply(reply) ?? preview
         }
         emit(slot, { type: "turn_end", stopReason })
@@ -1407,6 +1462,14 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       // prompt (e.g. a usage limit) leaves it as it was.
       if (!(error instanceof UserError)) closeSlot(slot)
     } finally {
+      // Events of the last writes may still be on their way. Not awaited: nothing may come
+      // between the last look at the queue and `busy` going false.
+      setTimeout(() => {
+        void noteFiles(slot, watch.take()).finally(() => {
+          watch.close()
+          if (slot.watch === watch) slot.watch = undefined
+        })
+      }, 100)
       slot.busy = false
       updatePolling()
       await sessionStore.update(active.connector.id, active.id, {
