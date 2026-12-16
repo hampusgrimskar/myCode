@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 
 import { highlight, type HighlightedToken } from "@/lib/highlight"
 
-/** What was last highlighted: the code, its language and the tokens of each line. */
+/** What was last highlighted: the code it covers, its language and the tokens of each line. */
 export interface Highlighted {
   code: string
   language: string
@@ -21,19 +21,23 @@ export function useHighlight(
   const [result, setResult] = useState<Highlighted | null>(null)
   useEffect(() => {
     if (!language) return
-    let current = true
+    const abort = new AbortController()
     const timer = setTimeout(() => {
-      highlight(code, language).then(
-        (lines) => {
-          if (current && lines) setResult({ code, language, lines })
+      // The worker colours the code in parts; each part shows as soon as it is done, with the
+      // code it covers as `code`, so the rest of a large file stays plain until its turn.
+      highlight(
+        code,
+        language,
+        (lines, upTo) => {
+          setResult({ code: code.slice(0, upTo), language, lines: [...lines] })
         },
-        () => {
-          // A grammar that fails to load leaves the code plain.
-        }
-      )
+        abort.signal
+      ).catch(() => {
+        // A grammar that fails to load leaves the code plain.
+      })
     }, delay)
     return () => {
-      current = false
+      abort.abort()
       clearTimeout(timer)
     }
   }, [code, language, delay])

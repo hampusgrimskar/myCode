@@ -1,8 +1,10 @@
-// Syntax highlighting of code blocks with Shiki. Shiki and each language grammar are loaded the
-// first time they are needed (a separate download each), so replies without code cost nothing.
-// Only the languages listed here are highlighted (about fifty common ones): the full set of
-// Shiki's grammars is 10 MB.
-import type { HighlighterCore, LanguageRegistration } from "shiki/core"
+// Syntax highlighting of code blocks with Shiki. It runs in a worker (highlight.worker.ts), which
+// loads Shiki and each language grammar the first time they are needed (a separate download
+// each), so replies without code cost nothing and large files do not block the page.
+// Only the languages listed in highlight-languages.ts are highlighted (about fifty common ones):
+// the full set of Shiki's grammars is 10 MB.
+import { LANGUAGES } from "./highlight-languages"
+import type { WorkerReply, WorkerRequest } from "./highlight-protocol"
 
 /** One piece of a line: its text and the CSS variables that colour it (light and dark). */
 export interface HighlightedToken {
@@ -10,66 +12,10 @@ export interface HighlightedToken {
   style: Record<string, string> | undefined
 }
 
-/** Longer code is shown as it is: highlighting it would freeze the page. */
-const MAX_CHARS = 60_000
+/** Longer code is shown as it is: a file this large is no source file, and its tokens use memory. */
+const MAX_CHARS = 1_000_000
 
-const THEMES = { light: "github-light", dark: "github-dark" } as const
-
-type Grammar = () => Promise<{ default: LanguageRegistration[] }>
-
-const GRAMMARS: Record<string, Grammar> = {
-  bash: () => import("shiki/langs/bash.mjs"),
-  bat: () => import("shiki/langs/bat.mjs"),
-  c: () => import("shiki/langs/c.mjs"),
-  cmake: () => import("shiki/langs/cmake.mjs"),
-  cpp: () => import("shiki/langs/cpp.mjs"),
-  csharp: () => import("shiki/langs/csharp.mjs"),
-  css: () => import("shiki/langs/css.mjs"),
-  dart: () => import("shiki/langs/dart.mjs"),
-  diff: () => import("shiki/langs/diff.mjs"),
-  dockerfile: () => import("shiki/langs/dockerfile.mjs"),
-  elixir: () => import("shiki/langs/elixir.mjs"),
-  fish: () => import("shiki/langs/fish.mjs"),
-  go: () => import("shiki/langs/go.mjs"),
-  graphql: () => import("shiki/langs/graphql.mjs"),
-  groovy: () => import("shiki/langs/groovy.mjs"),
-  haskell: () => import("shiki/langs/haskell.mjs"),
-  hcl: () => import("shiki/langs/hcl.mjs"),
-  html: () => import("shiki/langs/html.mjs"),
-  ini: () => import("shiki/langs/ini.mjs"),
-  java: () => import("shiki/langs/java.mjs"),
-  javascript: () => import("shiki/langs/javascript.mjs"),
-  json: () => import("shiki/langs/json.mjs"),
-  jsonc: () => import("shiki/langs/jsonc.mjs"),
-  jsx: () => import("shiki/langs/jsx.mjs"),
-  kotlin: () => import("shiki/langs/kotlin.mjs"),
-  lua: () => import("shiki/langs/lua.mjs"),
-  make: () => import("shiki/langs/make.mjs"),
-  markdown: () => import("shiki/langs/markdown.mjs"),
-  nix: () => import("shiki/langs/nix.mjs"),
-  perl: () => import("shiki/langs/perl.mjs"),
-  php: () => import("shiki/langs/php.mjs"),
-  powershell: () => import("shiki/langs/powershell.mjs"),
-  properties: () => import("shiki/langs/properties.mjs"),
-  proto: () => import("shiki/langs/proto.mjs"),
-  python: () => import("shiki/langs/python.mjs"),
-  r: () => import("shiki/langs/r.mjs"),
-  ruby: () => import("shiki/langs/ruby.mjs"),
-  rust: () => import("shiki/langs/rust.mjs"),
-  scala: () => import("shiki/langs/scala.mjs"),
-  scss: () => import("shiki/langs/scss.mjs"),
-  shellscript: () => import("shiki/langs/shellscript.mjs"),
-  sql: () => import("shiki/langs/sql.mjs"),
-  svelte: () => import("shiki/langs/svelte.mjs"),
-  swift: () => import("shiki/langs/swift.mjs"),
-  toml: () => import("shiki/langs/toml.mjs"),
-  tsx: () => import("shiki/langs/tsx.mjs"),
-  typescript: () => import("shiki/langs/typescript.mjs"),
-  vue: () => import("shiki/langs/vue.mjs"),
-  xml: () => import("shiki/langs/xml.mjs"),
-  yaml: () => import("shiki/langs/yaml.mjs"),
-  zig: () => import("shiki/langs/zig.mjs"),
-}
+const KNOWN_LANGUAGES: ReadonlySet<string> = new Set(LANGUAGES)
 
 /** Names people write after the three backticks, and the grammar they mean. */
 const ALIASES: Record<string, string> = {
@@ -124,34 +70,11 @@ const ALIASES: Record<string, string> = {
   toml: "toml",
 }
 
-let highlighter: Promise<HighlighterCore> | null = null
-const loaded = new Map<string, Promise<void>>()
-
-function load() {
-  highlighter ??= (async () => {
-    const [{ createHighlighterCore }, { createJavaScriptRegexEngine }] =
-      await Promise.all([
-        import("shiki/core"),
-        import("shiki/engine/javascript"),
-      ])
-    return createHighlighterCore({
-      themes: [
-        import("shiki/themes/github-light.mjs"),
-        import("shiki/themes/github-dark.mjs"),
-      ],
-      langs: [],
-      // The JavaScript engine needs no WebAssembly file and starts faster.
-      engine: createJavaScriptRegexEngine(),
-    })
-  })()
-  return highlighter
-}
-
 /** The grammar behind a name written after the backticks, or null if it is not one we have. */
 export function grammarName(language: string): string | null {
   const name = language.toLowerCase()
   const grammar = ALIASES[name] ?? name
-  return Object.hasOwn(GRAMMARS, grammar) ? grammar : null
+  return KNOWN_LANGUAGES.has(grammar) ? grammar : null
 }
 
 /** File names that say their language without an extension. */
@@ -213,33 +136,79 @@ export function languageForPath(file: string): string | null {
   return grammarName(EXTENSIONS[extension] ?? extension)
 }
 
+let worker: Worker | null = null
+let nextId = 0
+/** Requests waiting for the worker, by id. */
+const pending = new Map<
+  number,
+  {
+    onLines: (lines: HighlightedToken[][], upTo: number) => void
+    resolve: (lines: HighlightedToken[][]) => void
+    reject: (error: Error) => void
+    lines: HighlightedToken[][]
+  }
+>()
+
+function getWorker() {
+  if (worker) return worker
+  worker = new Worker(new URL("./highlight.worker.ts", import.meta.url), {
+    type: "module",
+  })
+  worker.onmessage = (event: MessageEvent<WorkerReply>) => {
+    const reply = event.data
+    const request = pending.get(reply.id)
+    if (!request) return
+    if (reply.type === "error") {
+      pending.delete(reply.id)
+      request.reject(new Error(reply.message))
+      return
+    }
+    request.lines.push(...reply.lines)
+    request.onLines(request.lines, reply.upTo)
+    if (reply.done) {
+      pending.delete(reply.id)
+      request.resolve(request.lines)
+    }
+  }
+  worker.onerror = () => {
+    // The worker could not start or died: fail what waits for it and start a new one next time.
+    worker?.terminate()
+    worker = null
+    for (const request of pending.values()) request.reject(new Error("worker failed"))
+    pending.clear()
+  }
+  return worker
+}
+
 /**
- * The tokens of `code` per line, coloured for both themes (the page picks one with CSS), or null
- * if the language is unknown or the code too long to be worth it.
+ * Colours `code` in a worker, 1,000 lines at a time. `onLines` gets the lines coloured so far
+ * and how much of the code they cover each time a part is done; the result is all lines, or null
+ * if the language is unknown or the code too long to be worth it. `signal` stops the work.
  */
-export async function highlight(
+export function highlight(
   code: string,
-  language: string
+  language: string,
+  onLines: (lines: HighlightedToken[][], upTo: number) => void,
+  signal?: AbortSignal
 ): Promise<HighlightedToken[][] | null> {
   const name = grammarName(language)
-  if (!name || code.length > MAX_CHARS) return null
-  const shiki = await load()
-  if (!loaded.has(name)) {
-    loaded.set(
-      name,
-      GRAMMARS[name]().then((grammar) => shiki.loadLanguage(grammar.default))
-    )
+  if (!name || code.length > MAX_CHARS || signal?.aborted) {
+    return Promise.resolve(null)
   }
-  await loaded.get(name)
-  const { tokens } = shiki.codeToTokens(code, {
-    lang: name,
-    themes: THEMES,
-    defaultColor: false,
+  const id = nextId++
+  return new Promise((resolve, reject) => {
+    const thread = getWorker()
+    signal?.addEventListener("abort", () => {
+      if (!pending.delete(id)) return
+      thread.postMessage({ type: "cancel", id } satisfies WorkerRequest)
+      resolve(null)
+    })
+    pending.set(id, { onLines, resolve, reject, lines: [] })
+    thread.postMessage({
+      type: "highlight",
+      id,
+      code,
+      language: name,
+    } satisfies WorkerRequest)
   })
-  return tokens.map((line) =>
-    line.map((token) => ({
-      content: token.content,
-      style: token.htmlStyle as Record<string, string> | undefined,
-    }))
-  )
 }
