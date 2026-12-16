@@ -41,23 +41,31 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Two servers share `~/.my-code/sessions.json`** (found 2026-12-13): each keeps its own copy in memory and rewrites the whole file, so a session started in the dev server disappeared from the sidebar when the installed app saved. Fix: re-read and merge before writing (or write per-session entries).
-2. **`npm run typecheck -w web` checks nothing** (found 2026-12-14): `web/tsconfig.json` has `files: []` with references, so `tsc --noEmit` there does not check the app; use `tsc -b` or `-p tsconfig.app.json`.
-3. **Choices, follow-ups** (not decided): Claude Code's own AskUserQuestion through ACP form elicitation in the same card; a text fallback for Kiro's plan-agent format (`[1]: … a. b. c.`).
-4. **Flaky test** (found 2026-12-16, fails about 1 in 4 on master): "fork at Kiro's message ids"
+1. **Agent-set views** (user, 2026-12-16): the agent switches the UI to fit the work, with a
+   ```view block like the ```title one (e.g. `{"type": "spec", "path": "docs/auth-spec.md"}`),
+   described in a note in `server/prompts/`. Ideas: `spec` (chat left, rendered doc right, comments
+   on sections), `review` (files, diff, findings on the lines), `slides` (.pptx thumbnails and
+   preview), `chat` (today's UI). Proposed: the user's choice wins over the agent's; the current
+   view is told to the agent every turn; the agent gives type + data, never layout; views we can
+   infer (opening a .pptx) need no block. Start with `spec`, to see whether agents switch at the
+   right time; `slides` last.
+2. **Two servers share `~/.my-code/sessions.json`** (found 2026-12-13): each keeps its own copy in memory and rewrites the whole file, so a session started in the dev server disappeared from the sidebar when the installed app saved. Fix: re-read and merge before writing (or write per-session entries).
+3. **`npm run typecheck -w web` checks nothing** (found 2026-12-14): `web/tsconfig.json` has `files: []` with references, so `tsc --noEmit` there does not check the app; use `tsc -b` or `-p tsconfig.app.json`.
+4. **Choices, follow-ups** (not decided): Claude Code's own AskUserQuestion through ACP form elicitation in the same card; a text fallback for Kiro's plan-agent format (`[1]: … a. b. c.`).
+5. **Flaky test** (found 2026-12-16, fails about 1 in 4 on master): "fork at Kiro's message ids"
    polls until any message ids are stored, then asserts 3 (`2 !== 3`); poll for all three.
    **Maybe** (offered, not decided): a muted per-reply line ("+18k tokens · $0.04") under each
    finished reply; Kiro's `/recap` and `/context` (methods exist, see Decisions); Kiro plan credits
    through a short-lived V2 process (`/usage`), left out for now.
 
-5. **Git redesign, follow-ups** (from the review redesign, 2026-12-15): (a) session and turn
+6. **Git redesign, follow-ups** (from the review redesign, 2026-12-15): (a) session and turn
    baselines (a `git stash create` snapshot per repo at session and turn start) for "This
    session" / "Last turn" views in Review; (b) line comments on diffs, sent to the agent as one
    prompt; (c) hosts from the remote URL: GitHub / GitLab PR or MR links and creation, Gerrit
    `refs/for` push and Change-Id; (d) repos the agent only commits in (clean afterwards) are not
    found; paths built in scripts or variables are not seen; (e) the branch picker shows only for the folder's own repo: let Commit / History switch
    branches of the repo they show.
-6. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
+7. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
    History tab, new branch. Next, in this order (user asked for stash, rebase, a history graph and
    remote branches on top of the original list): (c) ~~pull / push~~ (done; the ↓ count needs fetch, step d) with ahead/behind counts
    (pull = `--ff-only`, push sets the upstream the first time, never force), (d) ~~remote branches~~ (done): fetch, remote branches in the branch list (switching creates the local tracking
@@ -71,41 +79,41 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    when the user discarded files it changed (like panel commits); deselect a commit in History
    (Esc / click it again) to get the full list back. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-7. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
+8. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
    that outlive the turn; check Kiro on the Mac (does it send ACP subagents, or need its own
    handling); report upstream that claude-agent-acp passes the background-launch acknowledgment on
    as the subagent's message. Maybe: running subagents under their session in the sidebar.
    Separate idea (user asked, not decided): delegate work to a new session, in its own worktree.
-8. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+9. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-9. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+10. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-10. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-11. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-12. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+11. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+12. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+13. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
     500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-13. **Electron install step.** The Electron binary did not download during `npm install` on the
+14. **Electron install step.** The Electron binary did not download during `npm install` on the
     first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
     On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
     `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
     for `node_modules/electron/dist/electron`. Both need sudo.
-14. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+15. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-15. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-16. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+16. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+17. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-17. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+18. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-18. **Long session list**: hide (or mark) sessions whose folder no longer exists (opening them
+19. **Long session list**: hide (or mark) sessions whose folder no longer exists (opening them
     is an error). Folding folders and a Recent group are done.
-19. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+20. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
-20. **Later**: offer agents from the ACP Registry
+21. **Later**: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
-21. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
+22. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
 
 ## Done
 
