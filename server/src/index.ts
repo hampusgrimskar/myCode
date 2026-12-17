@@ -20,7 +20,7 @@ import { sendImage } from "./images.js"
 import { DEFAULT_HISTORY_ROOTS, searchContent, type HistoryRoots } from "./search.js"
 
 export { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
-export { DATA_DIR, moveOldDataDir } from "./data-dir.js"
+export { DATA_DIR, copyOldDataDir } from "./data-dir.js"
 export { DEFAULT_TOKEN_FILE, generateToken, loadOrCreateToken } from "./token.js"
 
 export interface ServerOptions {

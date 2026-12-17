@@ -1,4 +1,4 @@
-import { existsSync, renameSync } from "node:fs"
+import { cpSync, existsSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
@@ -9,12 +9,13 @@ export const DATA_DIR = path.join(os.homedir(), ".tango")
 const OLD_DATA_DIR = path.join(os.homedir(), ".my-code")
 
 /**
- * Moves the files of the app's old name (~/.my-code) to ~/.tango, once: only when the old folder
- * exists and the new one does not. Call it before anything reads or creates a file there.
- * Returns true if it moved the folder.
+ * Copies the files of the app's old name (~/.my-code) to ~/.tango, once: only when the old folder
+ * exists and the new one does not. A copy, not a move: an installed MyCode may still run and use
+ * the old folder. Call it before anything reads or creates a file in ~/.tango.
+ * Returns true if it copied the folder.
  */
-export function moveOldDataDir(from = OLD_DATA_DIR, to = DATA_DIR): boolean {
+export function copyOldDataDir(from = OLD_DATA_DIR, to = DATA_DIR): boolean {
   if (existsSync(to) || !existsSync(from)) return false
-  renameSync(from, to)
+  cpSync(from, to, { recursive: true, preserveTimestamps: true })
   return true
 }

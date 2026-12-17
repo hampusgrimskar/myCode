@@ -424,7 +424,7 @@ export function App() {
             <PanelLeftIcon />
           </Button>
           <h1 className="shrink-0">
-            <Logo className="h-6 w-auto" />
+            <Logo className="h-7 w-auto" />
           </h1>
         </div>
         {/* The session's name, in line with the conversation column below (see titleBox). */}

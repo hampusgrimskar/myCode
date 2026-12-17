@@ -27,7 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { Spinner } from "@/components/ui/spinner"
+import { TangoSpinner } from "@/components/tango-spinner"
 import type { ConnectorInfo, SavedSession } from "@/lib/agent"
 import { cn } from "@/lib/utils"
 
@@ -287,7 +287,7 @@ export function SessionSidebar({
                               <span className="sr-only">{agentName},</span>
                               {session.state === "running" ? (
                                 <span className="flex shrink-0 items-center gap-1">
-                                  <Spinner className="size-3 motion-reduce:animate-none" aria-hidden />
+                                  <TangoSpinner aria-hidden />
                                   Working…
                                 </span>
                               ) : session.state === "waiting" ? (

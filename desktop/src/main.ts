@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, renameSync, statSync } from "node:fs"
+import { cpSync, existsSync, statSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron"
-import { loadOrCreateToken, moveOldDataDir, startServer, type RunningServer } from "@tango/server"
+import { loadOrCreateToken, copyOldDataDir, startServer, type RunningServer } from "@tango/server"
 
 // Set by `npm run dev:desktop` so the window uses Vite's dev server (hot reload).
 const devServerUrl = process.env.VITE_DEV_SERVER_URL
@@ -19,11 +19,13 @@ if (remoteDebuggingPort) {
 }
 
 // Electron keeps the page's storage (panel widths, the token) in a folder named after the app.
-// Before the rename to Tango that folder had the old name: move it, once, before Electron opens it.
+// Before the rename to Tango that folder had the old name: copy its localStorage over, once,
+// before Electron opens the new folder. Only that: an installed MyCode may still run, and its
+// profile has lock files that would make this app think it is already running.
 const oldUserData = path.join(app.getPath("appData"), app.isPackaged ? "MyCode" : "@my-code/desktop")
-if (existsSync(oldUserData) && !existsSync(app.getPath("userData"))) {
-  mkdirSync(path.dirname(app.getPath("userData")), { recursive: true })
-  renameSync(oldUserData, app.getPath("userData"))
+const oldLocalStorage = path.join(oldUserData, "Local Storage")
+if (existsSync(oldLocalStorage) && !existsSync(app.getPath("userData"))) {
+  cpSync(oldLocalStorage, path.join(app.getPath("userData"), "Local Storage"), { recursive: true })
 }
 
 let server: RunningServer | undefined
@@ -151,7 +153,7 @@ app.whenReady().then(async () => {
   // Dev: fixed port 3001, which Vite proxies /api and /ws to.
   // Otherwise: also serving the built web UI (see startAppServer for the port).
   if (app.isPackaged) useShellPath()
-  moveOldDataDir()
+  copyOldDataDir()
   const token = await loadOrCreateToken()
   server = devServerUrl ? await startServer({ port: 3001, token }) : await startAppServer(token)
 

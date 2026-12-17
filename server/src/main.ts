@@ -1,13 +1,13 @@
 import { existsSync } from "node:fs"
 import path from "node:path"
-import { loadOrCreateToken, moveOldDataDir, startServer } from "./index.js"
+import { loadOrCreateToken, copyOldDataDir, startServer } from "./index.js"
 
 // Serve the built web UI if it exists (browser mode: `npm start` from the repo root).
 const webDist = path.resolve(import.meta.dirname, "../../web/dist")
 const staticDir = existsSync(webDist) ? webDist : undefined
 
 const port = Number(process.env.PORT ?? 3001)
-if (moveOldDataDir()) console.log("Moved ~/.my-code to ~/.tango")
+if (copyOldDataDir()) console.log("Copied ~/.my-code to ~/.tango")
 const token = await loadOrCreateToken()
 const server = await startServer({ port, staticDir, token })
 

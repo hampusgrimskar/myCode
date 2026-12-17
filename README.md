@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/kit-aurora/icons/github/readme-header-dark.png">
+  <img alt="Tango" src="brand/kit-aurora/icons/github/readme-header-light.png" width="640">
+</picture>
+
 # Tango
 UI for coding agents
 
@@ -44,6 +49,13 @@ both. Claude Code is included; Kiro CLI has to be installed, and is found throug
   refuse to start because of the sandbox restriction; prefer the `.deb`.
 - **macOS:** open the `.dmg` and drag Tango to Applications. It is not notarized, so the first
   start has to be allowed in System Settings → Privacy & Security.
+
+Tango was called MyCode before. Its first start copies `~/.my-code` (sessions, settings, token)
+to `~/.tango` when `~/.tango` does not exist yet; the old folder stays. The new app installs next to
+the old one, so remove MyCode yourself: `sudo apt remove my-code` on Linux, or drag MyCode from
+Applications to the Trash on macOS.
+
+The logos, icons and colors come from the Aurora brand kit in `brand/kit-aurora/` (see its README).
 
 ## Access token
 

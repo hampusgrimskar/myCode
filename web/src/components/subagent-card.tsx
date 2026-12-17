@@ -3,7 +3,7 @@ import { BotIcon, CheckIcon, ChevronRightIcon, CircleCheckIcon, CircleSlashIcon,
 
 import { Markdown } from "@/components/markdown"
 import { ToolCallEntry } from "@/components/tool-call-entry"
-import { Spinner } from "@/components/ui/spinner"
+import { TangoSpinner } from "@/components/tango-spinner"
 import { isSubagentActive, subagentWaiting, type Subagent } from "@/lib/agent"
 import { cn } from "@/lib/utils"
 
@@ -59,7 +59,7 @@ export function SubagentStatus({ subagent }: { subagent: Subagent }) {
   if (active) {
     return (
       <span className="flex items-center gap-1">
-        <Spinner className="size-3.5 motion-reduce:animate-none" aria-hidden />
+        <TangoSpinner aria-hidden />
         {facts("Running", took)}
       </span>
     )
@@ -94,7 +94,7 @@ export function SubagentStatusIcon({ subagent }: { subagent: Subagent }) {
     return <span className="m-1 size-2 shrink-0 rounded-full bg-amber-500" aria-label="Needs approval" />
   }
   if (isSubagentActive(subagent)) {
-    return <Spinner className="size-3.5 text-muted-foreground motion-reduce:animate-none" aria-label="Running" />
+    return <TangoSpinner role="img" aria-label="Running" />
   }
   if (subagent.state !== "idle") return <span className="size-3.5 shrink-0" aria-hidden />
   if (subagent.stopReason === "cancelled") {
