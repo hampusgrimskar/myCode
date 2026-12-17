@@ -35,23 +35,7 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-**Rebrand to Tango with the Aurora kit** (user, 2026-12-17), branch `feat/rebrand-tango`.
-The app is renamed MyCode to Tango everywhere (UI, packages, env vars, prompts, data folder) and
-gets the kit in `brand/kit-aurora/` (logo, favicon, app icons, spinner, theme colors, README).
-
-- Done so far: names renamed in code, prompts, docs, packages (`@tango/*`), env vars (`TANGO_*`),
-  `<tango-context>` / `<tango-request>` tags (old tags still stripped in history and search),
-  `tangoDesktop`. `~/.my-code` is copied to `~/.tango` on server / desktop start
-  (`server/src/data-dir.ts`, tested); localStorage keys `my-code.*` are copied to `tango.*`
-  (`web/src/lib/rename-storage.ts`); Electron's old `Local Storage` folder is copied. Logo
-  (`components/logo.tsx`, wordmark ink / white by theme), favicon + manifest + touch icon in
-  `web/public`, app icons in `desktop/assets` (`icon.png`, `.icns`, `.ico`), `TangoSpinner` for
-  agent work (thinking line, sidebar "Working…", subagents), theme tokens (violet primary, ink dark
-  background), README header and upgrade notes. Verified: build, typecheck, lint, tests 210 of 211
-  (the fork test fails on master too), screenshots of the empty conversation in light and dark.
-  Linux icon fix: the .deb installed only hicolor/1024x1024 (GNOME showed a gear); now 16-512 px
-  from `desktop/assets/linux/` (checked with `dpkg -c`). Not seen yet: the spinner running.
-- Next step: push the branch and open a PR (ask the user first).
+_Nothing in progress._
 
 ## Next up
 
@@ -138,6 +122,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Done
 
+- 2026-12-17: Rebrand MyCode to Tango with the Aurora kit (user; [#99](https://github.com/hampusgrimskar/myCode/pull/99)). Names in UI, prompts, docs, packages `@tango/*`, `TANGO_*` env vars, `<tango-context>` tag (old tag still hidden in history and search). `~/.my-code` is copied to `~/.tango` on first start (`server/src/data-dir.ts`), localStorage keys and Electron's `Local Storage` copied too. Kit logo (`components/logo.tsx`), favicon and manifest, desktop icons (png, icns, ico, Linux 16-512 px in `desktop/assets/linux/`), `TangoSpinner` for agent work, violet and ink theme tokens, README header. Verified: build, typecheck, lint, 210 of 211 tests (the fork test fails on master too), light and dark screenshots, user installed the .deb and sees the icon. Not seen: the spinner running.
 - 2026-12-16: Files written by scripts show in the Files panel (user): a watcher for the session's folder and a ```files block from the agent for the rest; prompt notes split into `behaviour.md`, `files-note.md` and `interactive-replies.md`. 208 tests (one known flaky); tracking checked with real Claude Code, not with Kiro. PR #95.
 - 2026-12-16: Syntax highlighting runs in a Web Worker (user: a 97 KB Java file in a commit was not coloured because of the 60,000 character limit). `lib/highlight.worker.ts` loads Shiki and the grammars and tokenizes 1,000 lines at a time, each chunk continuing from the previous one's grammar state, and posts each chunk back; `highlight()` in `lib/highlight.ts` talks to it (`highlight-protocol.ts`, language names in `highlight-languages.ts`) and takes an `AbortSignal`; `use-highlight.ts` shows partial results (`code` = the part covered), so the rest of a large file is plain until its chunk arrives. Limit raised to 1,000,000 characters; lines over 20,000 characters stay plain. Typecheck and eslint clean, build emits the worker; measured in the dev app: the 97,477 character file took 81 ms in 3 chunks. Not checked: the Electron window, the packaged app, a diff edited while a large file is being coloured (the tail past line 1,000 is plain until the new chunks arrive), CRLF files (still not coloured: `tokensFor` compares text with `\r` removed).
 - 2026-12-15: Removed the Review tab (user: reviewing in Commit is easier). The Git panel opens on Commit; `review-panel.tsx`, `reviewDiffs` and `requestReviewDiff` are gone (the server still answers `get_diff` with a `repo`, unused). `change-origin.ts` stays for the Files panel. The repo picker (`RepoSelect`, shown with 2+ repos) moved to the left of the tabs, 10rem wide with a divider, so the tabs keep their place across repos; its tooltip shows the full path. 199 server tests; typecheck, lint, build clean. Not checked in the running app. "Write message" is now "Generate message" (wand-sparkles icon); it and Stash are muted grey like the model picker. The Git panel tabs are icons with their counts and a tooltip (commit, clock, box); below a 520px panel width (container query on the header) the picker is 7rem. History: a click on a commit replaces the graph with the commit (its row with a close button, the full message from `commit_files.message` (`git log -1 --format=%B`), the full hash, then files and diffs on the rest of the height); close returns to the graph at its scroll position. The draggable list/commit split (`my-code.historySplit`) is removed. The file list above a diff has a drag bar (`SplitHandle`, arrow keys too) in Commit (`my-code.commitFileList`, default 35%) and in History / Stash (`CommitView`, `my-code.commitViewFileList`, default 25%); it sets the list's maximum height, so a short list stays short. One-column diffs in Commit, History and Stash wrap long lines by default; a wrap toggle (`WrapToggle`, `my-code.diffWrap`) next to the side-by-side one turns it off (hidden in side by side, which always wraps). Narrower diff gutter (all diffs, edit preview too): the line number column fits the file's largest number plus 12px (`ch` units), the sign column 12px, the block checkbox column 20px (user tried 8 / 10 / 16px: too tight). Settings, General: "Code font size" 8–14 px (`codeSize` in settings.json, `my-code.code-size` locally, default 12) sets `--code-size` on the page; diffs (all, edit preview too) and code blocks in replies use it, the diff line height scales with it. PR #92.
