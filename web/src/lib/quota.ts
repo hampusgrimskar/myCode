@@ -16,7 +16,7 @@ export interface QuotaPool {
   meters: QuotaMeter[]
 }
 
-/** From this share of a limit on, the prompt bar warns. */
+/** From this share of a limit on, the status bar shows it in amber with its reset time. */
 export const QUOTA_WARNING = 80
 
 /** "in 20 min", "at 16:30", "tomorrow at 09:00", "Tue 23:00", "Jan 5". */
@@ -36,12 +36,11 @@ export function resetText(iso: string, now = new Date()) {
   return at.toLocaleDateString([], { month: "short", day: "numeric" })
 }
 
-/** The limit closest to being used up, if one is at QUOTA_WARNING or more. */
-export function nearestLimit(pools: QuotaPool[]) {
+/** The limit closest to being used up (the status bar shows it), if any. */
+export function highestLimit(pools: QuotaPool[]) {
   const meters = pools.flatMap((pool) => pool.meters)
-  const top = meters.reduce<QuotaMeter | null>(
+  return meters.reduce<QuotaMeter | null>(
     (best, meter) => ((meter.usedPercent ?? 0) > (best?.usedPercent ?? -1) ? meter : best),
     null
   )
-  return top && ((top.usedPercent ?? 0) >= QUOTA_WARNING || top.status === "exceeded") ? top : null
 }

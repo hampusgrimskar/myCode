@@ -14,9 +14,11 @@ import { DirectoryPicker } from "@/components/directory-picker"
 import { ForkButton } from "@/components/fork-button"
 import { Logo } from "@/components/logo"
 import { NotificationPrompt } from "@/components/notification-controls"
-import { ContextUsage, PlanButton, QuotaWarning } from "@/components/plan-panel"
+import { PlanButton } from "@/components/plan-panel"
+import { ContextStatus, QuotaStatus, StatusBar } from "@/components/status-bar"
+import { AgentIcon } from "@/components/agent-icon"
+import { highestLimit } from "@/lib/quota"
 import { SessionTitle } from "@/components/session-title"
-import { nearestLimit } from "@/lib/quota"
 import { PromptInput } from "@/components/prompt-input"
 import { RepoChip, RepoSelect } from "@/components/repo-chip"
 import { FilesChip, FilesPanel } from "@/components/files-panel"
@@ -443,11 +445,20 @@ export function App() {
     [autoApprove, autoApproveConnectorId, setAutoApprove]
   )
 
+  // The agent's icon in the status bar, in front of its plan limit or context use.
+  const agentMark = agent.connector && (highestLimit(agent.quota) || agent.usage) && (
+    <span title={agent.connector.name} className="flex shrink-0 items-center">
+      <AgentIcon connectorId={agent.connector.id} className="size-3.5" />
+      <span className="sr-only">{agent.connector.name}</span>
+    </span>
+  )
+
   return (
     // Relative image paths in replies are resolved against the conversation's folder.
     <AutoApproveContext value={autoApproveContext}>
     <FolderContext value={cwd}>
-    <div className="relative isolate flex h-svh flex-col gap-4 py-6 pr-20 pl-6 text-sm">
+    <div className="flex h-svh flex-col text-sm">
+    <div className="relative isolate flex min-h-0 flex-1 flex-col gap-4 pt-6 pb-4 pr-20 pl-6">
       {/* The shade behind the sessions panel, the full height of the window (the logo and the
           panel button sit on it). It is as wide as the panel plus the page padding on both sides
           and slides out with it. */}
@@ -700,39 +711,10 @@ export function App() {
               {notifications.undecided && entries.length > 0 && (
                 <NotificationPrompt setting={notifications} />
               )}
-              {(agent.gitBranch || agent.plan.length > 0 || nearestLimit(agent.quota) || agent.usage) && (
-                // Wraps on narrow windows: the right-hand group moves to a line of its own.
-                <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 pb-1">
-                  {/* The folder's own repository only: elsewhere a branch would belong to another folder. */}
-                  {agent.gitBranch && agent.folderRepo !== null && agent.selectedRepo === agent.folderRepo && (
-                    <BranchPicker
-                      branch={agent.gitBranch}
-                      branches={agent.gitBranches}
-                      remoteBranches={agent.gitRemoteBranches}
-                      disabled={!connected || running}
-                      onSwitch={agent.switchBranch}
-                      create={agent.branchCreate}
-                      onCreate={agent.createBranch}
-                      onCreateEdit={agent.clearBranchCreate}
-                    />
-                  )}
-                  {hasRepo && (
-                    <RepoChip
-                      repos={agent.repos}
-                      open={activePanel === "git"}
-                      onToggle={() => togglePanel("git")}
-                    />
-                  )}
-                  {filesWritten > 0 && (
-                    <FilesChip files={agent.workFiles} open={activePanel === "files"} onToggle={() => togglePanel("files")} />
-                  )}
+              {/* What the current reply is doing; the workspace and the limits are in the status bar. */}
+              {agent.plan.length > 0 && (
+                <div className="flex min-w-0 items-center pb-1">
                   <PlanButton plan={agent.plan} running={running} />
-                  {/* How much room is left: the account's plan limit when one is close, and the
-                      context window (fetch / pull / push are in the git panel). */}
-                  <div className="ml-auto flex min-w-0 items-center gap-1">
-                    <QuotaWarning pools={agent.quota} />
-                    <ContextUsage usage={agent.usage} onOpen={() => setSettingsOpen(true)} />
-                  </div>
                 </div>
               )}
               <PromptInput
@@ -943,6 +925,42 @@ export function App() {
           setAppSettingsOpen(true)
         }}
       />
+    </div>
+    <StatusBar
+      left={
+        <>
+          {/* The folder's own repository only: elsewhere a branch would belong to another folder. */}
+          {agent.gitBranch && agent.folderRepo !== null && agent.selectedRepo === agent.folderRepo && (
+            <BranchPicker
+              branch={agent.gitBranch}
+              branches={agent.gitBranches}
+              remoteBranches={agent.gitRemoteBranches}
+              disabled={!connected || running}
+              onSwitch={agent.switchBranch}
+              create={agent.branchCreate}
+              onCreate={agent.createBranch}
+              onCreateEdit={agent.clearBranchCreate}
+            />
+          )}
+          {hasRepo && (
+            <RepoChip repos={agent.repos} open={activePanel === "git"} onToggle={() => togglePanel("git")} />
+          )}
+          {filesWritten > 0 && (
+            <FilesChip files={agent.workFiles} open={activePanel === "files"} onToggle={() => togglePanel("files")} />
+          )}
+        </>
+      }
+      right={
+        <>
+          {/* This conversation's context window, then the account's plan limit at the edge. The
+              agent's icon goes with the limit, or with the context when there is no limit (Kiro). */}
+          {!highestLimit(agent.quota) && agentMark}
+          <ContextStatus usage={agent.usage} onOpen={() => setSettingsOpen(true)} />
+          {highestLimit(agent.quota) && agentMark}
+          <QuotaStatus pools={agent.quota} />
+        </>
+      }
+    />
     </div>
     </FolderContext>
     </AutoApproveContext>
