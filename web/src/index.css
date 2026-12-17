@@ -4,6 +4,9 @@
 @import "@fontsource-variable/geist";
 
 @custom-variant dark (&:is(.dark *));
+/* The Rounded themes: the tabs and what they show are one rounded island, with small gaps to the
+   sessions, the right bar and the window's edges (components/theme-provider.tsx). */
+@custom-variant islands (&:is(.islands *));
 
 @theme inline {
     --font-heading: var(--font-sans);

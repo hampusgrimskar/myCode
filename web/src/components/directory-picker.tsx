@@ -48,7 +48,8 @@ interface DirectoryPickerProps {
   disabled: boolean
   onChange: (path: string) => void
   /** "outline" where it stands on its own (the new-conversation screen); ghost in the header. */
-  variant?: "ghost" | "outline"
+  /** "status": a small text button for the status bar that shows the folder's name only. */
+  variant?: "ghost" | "outline" | "status"
   className?: string
 }
 
@@ -116,19 +117,36 @@ export function DirectoryPicker({
 
   return (
     <>
-      <Button
-        variant={variant}
-        size="sm"
-        className={cn("max-w-full min-w-0 justify-start font-mono font-normal", className)}
-        disabled={disabled || !cwd}
-        onClick={openDialog}
-        title={cwd ?? undefined}
-        aria-label={`Working directory: ${cwd ?? "unknown"}. Change`}
-      >
-        <FolderIcon />
-        <span className="min-w-0 flex-1 truncate text-left">{cwd ?? "…"}</span>
-        <ChevronDownIcon className="text-muted-foreground" />
-      </Button>
+      {variant === "status" ? (
+        <button
+          type="button"
+          className={cn(
+            "inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-md px-1 font-mono text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+            className
+          )}
+          disabled={disabled || !cwd}
+          onClick={openDialog}
+          title={cwd ?? undefined}
+          aria-label={`Working directory: ${cwd ?? "unknown"}. Change`}
+        >
+          <FolderIcon className="size-3.5 shrink-0" aria-hidden />
+          <span className="truncate">{cwd ? cwd.split(/[\\/]/).filter(Boolean).pop() || cwd : "…"}</span>
+        </button>
+      ) : (
+        <Button
+          variant={variant}
+          size="sm"
+          className={cn("max-w-full min-w-0 justify-start font-mono font-normal", className)}
+          disabled={disabled || !cwd}
+          onClick={openDialog}
+          title={cwd ?? undefined}
+          aria-label={`Working directory: ${cwd ?? "unknown"}. Change`}
+        >
+          <FolderIcon />
+          <span className="min-w-0 flex-1 truncate text-left">{cwd ?? "…"}</span>
+          <ChevronDownIcon className="text-muted-foreground" />
+        </Button>
+      )}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg">

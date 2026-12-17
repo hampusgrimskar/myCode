@@ -3,7 +3,7 @@
 The single source of truth for where this project stands. Read it at the start of every
 session and update it before you finish (see "Working with the backlog" in AGENTS.md).
 
-Last updated: 2026-12-17
+Last updated: 2026-12-18
 
 ## Project goal
 
@@ -41,7 +41,8 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Agent-set views** (user, 2026-12-16): the agent switches the UI to fit the work, with a
+1. **Tabs, step 2 and diffs as tabs** (user, 2026-12-17): drag a tab to a side to show two tabs side by side (any two, with or without the chat; a bar per pane); diffs and files as tabs of their own. The diff view is bound to the Changes panel's file list and `agent.diff` holds one diff at a time, so a diff tab needs diffs kept per file (server `get_diff` replies are keyed by path already).
+2. **Agent-set views** (user, 2026-12-16): the agent switches the UI to fit the work, with a
    ```view block like the ```title one (e.g. `{"type": "spec", "path": "docs/auth-spec.md"}`),
    described in a note in `server/prompts/`. Ideas: `spec` (chat left, rendered doc right, comments
    on sections), `review` (files, diff, findings on the lines), `slides` (.pptx thumbnails and
@@ -49,23 +50,23 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    view is told to the agent every turn; the agent gives type + data, never layout; views we can
    infer (opening a .pptx) need no block. Start with `spec`, to see whether agents switch at the
    right time; `slides` last.
-2. **Two servers share `~/.tango/sessions.json`** (found 2026-12-13): each keeps its own copy in memory and rewrites the whole file, so a session started in the dev server disappeared from the sidebar when the installed app saved. Fix: re-read and merge before writing (or write per-session entries).
-3. **`npm run typecheck -w web` checks nothing** (found 2026-12-14): `web/tsconfig.json` has `files: []` with references, so `tsc --noEmit` there does not check the app; use `tsc -b` or `-p tsconfig.app.json`.
-4. **Choices, follow-ups** (not decided): Claude Code's own AskUserQuestion through ACP form elicitation in the same card; a text fallback for Kiro's plan-agent format (`[1]: … a. b. c.`).
-5. **Flaky test** (found 2026-12-16, fails about 1 in 4 on master): "fork at Kiro's message ids"
+3. **Two servers share `~/.tango/sessions.json`** (found 2026-12-13): each keeps its own copy in memory and rewrites the whole file, so a session started in the dev server disappeared from the sidebar when the installed app saved. Fix: re-read and merge before writing (or write per-session entries).
+4. **`npm run typecheck -w web` checks nothing** (found 2026-12-14): `web/tsconfig.json` has `files: []` with references, so `tsc --noEmit` there does not check the app; use `tsc -b` or `-p tsconfig.app.json`.
+5. **Choices, follow-ups** (not decided): Claude Code's own AskUserQuestion through ACP form elicitation in the same card; a text fallback for Kiro's plan-agent format (`[1]: … a. b. c.`).
+6. **Flaky test** (found 2026-12-16, fails about 1 in 4 on master): "fork at Kiro's message ids"
    polls until any message ids are stored, then asserts 3 (`2 !== 3`); poll for all three.
    **Maybe** (offered, not decided): a muted per-reply line ("+18k tokens · $0.04") under each
    finished reply; Kiro's `/recap` and `/context` (methods exist, see Decisions); Kiro plan credits
    through a short-lived V2 process (`/usage`), left out for now.
 
-6. **Git redesign, follow-ups** (from the review redesign, 2026-12-15): (a) session and turn
+7. **Git redesign, follow-ups** (from the review redesign, 2026-12-15): (a) session and turn
    baselines (a `git stash create` snapshot per repo at session and turn start) for "This
    session" / "Last turn" views in Review; (b) line comments on diffs, sent to the agent as one
    prompt; (c) hosts from the remote URL: GitHub / GitLab PR or MR links and creation, Gerrit
    `refs/for` push and Change-Id; (d) repos the agent only commits in (clean afterwards) are not
    found; paths built in scripts or variables are not seen; (e) the branch picker shows only for the folder's own repo: let Commit / History switch
    branches of the repo they show.
-7. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
+8. **More integrated git features, the rest** (user). Done: Changes panel, edit preview, commit box,
    History tab, new branch. Next, in this order (user asked for stash, rebase, a history graph and
    remote branches on top of the original list): (c) ~~pull / push~~ (done; the ↓ count needs fetch, step d) with ahead/behind counts
    (pull = `--ff-only`, push sets the upstream the first time, never force), (d) ~~remote branches~~ (done): fetch, remote branches in the branch list (switching creates the local tracking
@@ -79,47 +80,48 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    when the user discarded files it changed (like panel commits); deselect a commit in History
    (Esc / click it again) to get the full list back. Keep using plain `git` via `server/src/git.ts` and
    never force anything without asking.
-8. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
+9. **Subagents, follow-ups**: check with a real agent a subagent's permission request and subagents
    that outlive the turn; check Kiro on the Mac (does it send ACP subagents, or need its own
    handling); report upstream that claude-agent-acp passes the background-launch acknowledgment on
    as the subagent's message. Maybe: running subagents under their session in the sidebar.
    Separate idea (user asked, not decided): delegate work to a new session, in its own worktree.
-9. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
+10. **Codex connector** via `@agentclientprotocol/codex-acp` (verify the package exists on npm
    first), like the Claude Code one.
-10. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
+11. **Local title model** (discussed, left for later): node-llama-cpp + a small Qwen (e.g. Qwen3
    0.6B Q4_K_M) titling sessions of agents that send no `session_info_update`. Weigh the native
    module in Electron, a ~0.5 GB download and RAM against agents' own titles.
-11. **Content-Security-Policy** for the web UI (removes the Electron security warning).
-12. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
-13. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
+12. **Content-Security-Policy** for the web UI (removes the Electron security warning).
+13. **Test setup for `web/`.** Pick a runner (e.g. Vitest) and add it to `npm test`.
+14. **Bundle size**: the web bundle is 581 kB (187 kB gzip) since react-markdown; Vite warns above
     500 kB. Split if it matters (e.g. lazy-load the Markdown renderer).
-14. **Electron install step.** The Electron binary did not download during `npm install` on the
+15. **Electron install step.** The Electron binary did not download during `npm install` on the
     first machine; it needed `node node_modules/electron/install.js`. Investigate or document.
     On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) Electron aborts unless
     `chrome-sandbox` is root-owned 4755 (undone by `npm ci`) or an AppArmor profile allows `userns`
     for `node_modules/electron/dist/electron`. Both need sudo.
-15. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
+16. **`/api/dirs` console noise**: a missing folder while typing logs a 400 in the browser console,
     which agents may read as an error. Decide whether to keep 400.
-16. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
-17. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
+17. **Trust patterns** for Kiro permission requests (`_meta.trustOptions`, e.g. "always allow `echo *`").
+18. **Other Kiro V3 config options**: `autopilot` (on by default; Kiro still asked before shell
     commands in tests), `memoryReflection`, ... Decide which to show.
-18. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
+19. **Fewer empty Kiro sessions**: every page load and folder change runs `session/new`, which Kiro
     saves as "New Session" (hidden in the sidebar, but they pile up in Kiro's list). E.g. start the
     session only on the first prompt, or reuse the empty one.
-19. **Long session list**: hide (or mark) sessions whose folder no longer exists (opening them
+20. **Long session list**: hide (or mark) sessions whose folder no longer exists (opening them
     is an error). Folding folders and a Recent group are done.
-20. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
+21. **Real session move for Kiro** (instead of the note): rewrite the workspace root in Kiro's
     `session.json` and the saved context in `messages.jsonl` with the process stopped, or use
     `session/fork` + delete once Kiro answers it. Kiro-specific, private format; check it first.
-21. **Later**: offer agents from the ACP Registry
+22. **Later**: offer agents from the ACP Registry
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
-22. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
+23. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
 
 - **Failing test: "fork at Kiro's message ids"** (found 2026-12-17): fails in the full `npm test`
   run, passes alone; fails on master too, so not caused by the Tango rename.
 
 ## Done
 
+- 2026-12-18: Tabs, step 1. A tab bar at the top of the window: the chat tab (agent icon + session name, double click renames; the breadcrumb `session-title.tsx` is gone) is pinned first, then Git, Files, Outline, each subagent and each terminal (`lib/tabs.ts`, `components/tab-bar.tsx`; arrow keys, middle click closes, "+" opens a terminal). Each tab fills everything below the bar, prompt included; Chat brings the messages back; no side-by-side pane, resize handle or auto-opened Git tab any more. Panels lost their border and their own X. The selected tab is a rounded box with a purple border and fill. Logo + sessions toggle sit above the sessions (the toggle moves to the start of the tab bar when they are hidden). The folder picker moved to the status bar (folder name, full path on hover). New themes "Rounded Dark" / "Rounded Light" (`islands` class, `islands:` variant): the main area is a rounded box with 6 px gaps. Terminals belong to the window and keep their shells across conversations; closing a terminal tab ends its shell. Typecheck + lint pass; 210 of 211 server tests (the Kiro fork test fails on master too); checked in web mode, dark and light, sidebar open and closed. Not checked: subagent tabs, Electron, saving a rounded theme through a restarted server. PR_LINK.
 - 2026-12-17: Slim inline tool calls (user: tool calls looked bulky). Each call is one muted line like a thought (`tool-call-entry.tsx`: tool name or icon, title, chevron; status only while running or failed; paths relative to the folder); a bordered card only while it waits for permission. A run of calls with the thoughts next to it (`groupToolCalls`) shows its entries one by one with a left rule while it goes on, and folds into "Ran 3 commands, read 1 file" with a rule under it once text follows or the reply ends (`live` in `tool-group.tsx`, grid-rows fold animation, "N failed" in red). Verified with Claude Code on the dev server: live run and fold, open run and call output, dark and light, no console errors; typecheck and eslint. Not checked: a permission card inside a run, Kiro, the subagent panel. PR #104.
 - 2026-12-17: Status bar (user): a full-width bar at the bottom of the window (`components/status-bar.tsx`) with the branch picker, the changes chip and the files chip on the left; on the right the context use (ring + "Context N%"), the agent's icon and the plan limit as a meter at the edge (always shown, amber with the reset time from 80 %, red when reached; `highestLimit` in `lib/quota.ts`). Only the plan button stays above the prompt. Verified: typecheck, eslint, screenshots light and dark, new and open conversation, branch list opens upward, no console errors; not checked in Electron or a Kiro session. PR #103.
 - 2026-12-17: Smoother chat motion (user: messages and tool calls appeared "aggressively"). Items that arrive live rise and fade in (`.chat-enter`, 220 ms; not for a replayed history), reply text is revealed at a steady pace (`lib/use-smooth-text.ts`; Claude Code sent a 2,900-character reply in one chunk, now shown over about 1.2 s), and the follow scroll glides to the end (`followEnd` in `App.tsx`). All off with reduced motion. Verified in web mode with Claude Code: frame log of scroll and text, no console errors, typecheck and eslint. PR #102.
@@ -398,6 +400,7 @@ Record decisions here so they are not re-discussed. Include the reason.
 - **Subagents are shown inline** (a card where they start) with the right panel as the detail view, not a separate list tab: it keeps cause and effect together (agreed with the user).
 - **Kiro's built-in slash commands are not offered** beyond `/compact` (user: "we dont need any of them for now"). Over ACP they are separate methods (`_kiro/session/recap`, ...), not in `available_commands_update`; the rest is TUI-only or covered by MyCode's own UI.
 - **Plan limits only for Claude Code** (user): its adapter offers ACP `quota/status`; Kiro V3 has no such method, and asking Kiro's V2 engine was judged too unofficial for now.
+- **Tabs above the chat and the right pane, step 1** (user, 2026-12-17; split view is step 2): "Chat" is pinned first; Git, Files, Outline, each subagent and each terminal open as tabs. Each tab takes the whole view right of the sessions panel, prompt included (user: "each tab to take up the full view"); the Chat tab brings the conversation back. So nothing opens by itself any more (the Git tab used to open beside the chat on the agent's first change), and the docked side-by-side pane with its resize handle is gone; split view is step 2. The tabs sit in the header row, always there (user: "visible from the start"): logo, then the sessions toggle (right of the logo; tried at the panel's right edge above New session, user preferred it by the logo), then the tabs (with the sessions panel open they start where the chat does, outside the panel; closed, right after the toggle). The folder picker moved to the left end of the status bar, before the branch, showing the folder's name (full path on hover); a new conversation still has the full picker under the agent cards. The chat tab carries the session's agent icon and name (double click renames); the breadcrumb is gone (`session-title.tsx` deleted) and not moved to the status bar, since the name is in the tab and the folder in the picker (user agreed). Terminals belong to the window and keep their shells when another conversation opens; closing a terminal tab ends its shell. This supersedes the 2026-12-14 decisions that one panel replaces the messages and that the right bar holds the panel buttons: the bar's buttons and shortcuts now open or show a tab. Diffs as tabs of their own are a follow-up (see Next up).
 - **A run of tool calls folds when text follows it** (user, 2026-12-17), not when the whole reply ends: the calls show while they run, the reply then reads cleanly. A failed call no longer opens its group by itself; the folded line says "N failed" in red.
 - **Workspace and account state live in a full-width status bar at the bottom** (user, 2026-12-17; replaces the two entries below on the row above the prompt box): branch, changes, files outside git, plan limit and context use. Only things about the current reply (plan, notification prompt) stay above the prompt. Full width (under the sessions pane too) was chosen over a bar under the chat column only.
 - **Context use sits at the right end of the row above the prompt box, next to the plan-limit warning** (superseded 2026-12-17 by the status bar; 2026-12-15, user; it was in the prompt bar before, by an earlier decision that it belongs to the session and model): that row's right end holds how much room is left, and the prompt bar holds what is set for the next message. The row now also shows when there is context usage. A click on the ring opens the prompt bar's settings dialog, whose open state is in `App.tsx`.

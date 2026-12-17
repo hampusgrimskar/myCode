@@ -5,7 +5,7 @@ import { AgentIcon } from "@/components/agent-icon"
 import { AutoApproveSettings } from "@/components/auto-approve-settings"
 import { ChoiceSelect } from "@/components/choice-select"
 import { KeybindSettings } from "@/components/keybind-settings"
-import { useTheme } from "@/components/theme-provider"
+import { useTheme, type Theme } from "@/components/theme-provider"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
@@ -147,6 +147,8 @@ const THEMES = [
   { id: "system", name: "System" },
   { id: "light", name: "Light" },
   { id: "dark", name: "Dark" },
+  { id: "rounded-dark", name: "Rounded Dark" },
+  { id: "rounded-light", name: "Rounded Light" },
 ]
 
 function GeneralSettings({ notifications }: { notifications: NotificationSetting }) {
@@ -166,8 +168,8 @@ function GeneralSettings({ notifications }: { notifications: NotificationSetting
           value={theme}
           placeholder="System"
           readOnly={false}
-          onChange={(value) => setTheme(value as "system" | "light" | "dark")}
-          className="w-32 max-w-none shrink-0 justify-between"
+          onChange={(value) => setTheme(value as Theme)}
+          className="w-40 max-w-none shrink-0 justify-between"
         />
       </Row>
       <Row name="Code font size" description="The size of code in diffs and in the code blocks of replies.">

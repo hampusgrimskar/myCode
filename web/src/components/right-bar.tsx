@@ -84,7 +84,7 @@ export function RightBar({ active, hasGit, changed, filesWritten, files, subagen
   return (
     <nav
       aria-label="Panels"
-      className="absolute top-6 right-0 flex w-14 flex-col items-center gap-1"
+      className="flex w-14 shrink-0 flex-col items-center gap-1 border-l border-sidebar-border pt-1.5 islands:w-11 islands:border-l-0 islands:pt-0.5"
     >
       {hasGit && (
         <BarButton

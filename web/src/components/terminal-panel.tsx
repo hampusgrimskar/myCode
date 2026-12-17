@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal } from "@xterm/xterm"
 import "@xterm/xterm/css/xterm.css"
-import { RotateCcwIcon, XIcon } from "lucide-react"
+import { RotateCcwIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { wsUrl } from "@/lib/api"
@@ -52,11 +52,10 @@ interface TerminalPanelProps {
   cwd: string
   /** The panel is on screen (it stays mounted, with its shell, while another panel is shown). */
   visible: boolean
-  onClose: () => void
 }
 
 /** A shell in the working folder, drawn with xterm.js and run by the server in a pseudo-terminal. */
-export function TerminalPanel({ cwd, visible, onClose }: TerminalPanelProps) {
+export function TerminalPanel({ cwd, visible }: TerminalPanelProps) {
   const host = useRef<HTMLDivElement>(null)
   const term = useRef<Terminal | null>(null)
   const fit = useRef<FitAddon | null>(null)
@@ -187,7 +186,7 @@ export function TerminalPanel({ cwd, visible, onClose }: TerminalPanelProps) {
   return (
     <section
       aria-label="Terminal"
-      className="flex h-full w-full min-w-0 flex-col overflow-hidden rounded-lg border bg-background"
+      className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-background"
     >
       <header className="flex items-center justify-between gap-2 border-b py-1 pr-1 pl-3">
         <h2 className="font-medium">
@@ -205,15 +204,6 @@ export function TerminalPanel({ cwd, visible, onClose }: TerminalPanelProps) {
             onClick={connect}
           >
             <RotateCcwIcon />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Close terminal panel"
-            title="Hide the panel (the shell keeps running)"
-            onClick={onClose}
-          >
-            <XIcon />
           </Button>
         </div>
       </header>

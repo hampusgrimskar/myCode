@@ -15,7 +15,7 @@ export function StatusBar({ left, right }: { left: ReactNode; right: ReactNode }
   return (
     <footer
       aria-label="Status"
-      className="flex h-7 shrink-0 items-center gap-1 border-t border-sidebar-border bg-sidebar px-3 text-xs text-muted-foreground"
+      className="flex h-7 shrink-0 items-center gap-1 border-t border-sidebar-border bg-sidebar px-3 islands:border-t-0 text-xs text-muted-foreground"
     >
       <div className="flex min-w-0 items-center gap-1">{left}</div>
       <div className="ml-auto flex min-w-0 shrink-0 items-center gap-2">{right}</div>
