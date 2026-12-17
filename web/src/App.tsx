@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ArrowDownIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
@@ -62,6 +62,51 @@ const PAGE_SPACING = 24 + 80 + 24
 const PANEL_RIGHT_EDGE = 80
 /** The sessions panel (240 px) and the gap after it. */
 const SESSIONS_SPACE = 288
+
+
+/** A running glide of the conversation to its end (followEnd). */
+interface Glide {
+  frame: number
+  last: number
+}
+
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
+/** How fast a glide closes the gap to the end: 63 % of it in this many ms. */
+const GLIDE_TIME = 90
+
+/**
+ * Moves the conversation to its end. A glide, not the browser's smooth scroll: every frame it
+ * moves a share of the way and reads the end again, which a running reply moves and messages
+ * change when they get their real height on coming into view (content-visibility). Jumps for a
+ * replayed history, a gap taller than the view, or reduced motion. Stops once `following` is
+ * false (the user scrolled up).
+ */
+function followEnd(el: HTMLElement, glide: Glide, instant: boolean, following: () => boolean) {
+  const gap = () => el.scrollHeight - el.clientHeight - el.scrollTop
+  if (instant || reducedMotion.matches || gap() > el.clientHeight) {
+    cancelAnimationFrame(glide.frame)
+    glide.frame = 0
+    el.scrollTop = el.scrollHeight
+    return
+  }
+  // A glide on its way reads the new end itself.
+  if (glide.frame || gap() <= 1) return
+  glide.last = performance.now()
+  const step = (now: number) => {
+    glide.frame = 0
+    if (!following()) return
+    const left = gap()
+    if (left <= 1) {
+      el.scrollTop = el.scrollHeight
+      return
+    }
+    const elapsed = Math.min(now - glide.last, 50)
+    glide.last = now
+    el.scrollTop += Math.max(1, left * (1 - Math.exp(-elapsed / GLIDE_TIME)))
+    glide.frame = requestAnimationFrame(step)
+  }
+  glide.frame = requestAnimationFrame(step)
+}
 
 export function App() {
   const agent = useAgent()
@@ -134,6 +179,12 @@ export function App() {
   const shownSubagent = chosenSubagent ?? subagentList.at(-1)
   const hasPrompts = entries.some((entry) => entry.role === "user" && !entry.choice)
   const shownItems = useMemo(() => groupToolCalls(entries), [entries])
+  // Entries from this index on arrived while the conversation was on screen: they rise and fade in
+  // (.chat-enter). A replayed history does not (null while it replays).
+  const [live, setLive] = useState({ conversation: agent.conversation, from: agent.opening ? null : 0 })
+  if (live.conversation !== agent.conversation || (live.from === null) !== agent.opening) {
+    setLive({ conversation: agent.conversation, from: agent.opening ? null : entries.length })
+  }
   // The Git panel's tab.
   const [gitTab, setGitTab] = useState<GitTab>("changes")
   const changedCount = agent.repos.reduce((sum, repo) => sum + repo.files, 0)
@@ -325,10 +376,13 @@ export function App() {
   }
   const contentRef = useRef<HTMLDivElement>(null)
   const nav = useConversationNav(conversationRef, contentRef, entries, running)
+  // Following new text glides to the end (followEnd); a replayed history jumps.
+  const glideRef = useRef<Glide>({ frame: 0, last: 0 })
+  const opening = agent.opening
   useEffect(() => {
     const el = conversationRef.current
-    if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
-  }, [entries, agent.subagents, running])
+    if (el && atBottomRef.current) followEnd(el, glideRef.current, opening, () => atBottomRef.current)
+  }, [entries, agent.subagents, running, opening])
   // Also when the content changes size without new entries (a message laid out when it comes into
   // view, an image or a highlighted code block loading, a tool group opened or folded), or the
   // conversation area itself does (the row above the prompt box appears, the prompt box grows):
@@ -340,7 +394,7 @@ export function App() {
     if (!el || !content) return
     const observer = new ResizeObserver(() => {
       if (atBottomRef.current) {
-        el.scrollTop = el.scrollHeight
+        followEnd(el, glideRef.current, false, () => atBottomRef.current)
         return
       }
       const distance = el.scrollHeight - el.scrollTop - el.clientHeight
@@ -349,7 +403,12 @@ export function App() {
     })
     observer.observe(content)
     observer.observe(el)
-    return () => observer.disconnect()
+    const glide = glideRef.current
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(glide.frame)
+      glide.frame = 0
+    }
   }, [])
 
   // The reply whose choices (lib/reply-blocks.ts) can still be answered: the latest one, once it is done
@@ -564,22 +623,26 @@ export function App() {
             <div ref={contentRef} className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 [&>*]:[content-visibility:auto] [&>*]:[contain-intrinsic-size:auto_80px]">
               {/* Tool calls in a row show as one collapsed row (lib/tool-groups.ts). */}
               {shownItems.map((item) => {
+                // Keyed by the first entry, the same for a tool call and the group it becomes when
+                // the next call arrives: the row stays mounted and does not fade in again.
+                const first = item.type === "tools" ? item.indices[0] : item.index
+                const enter = live.from !== null && first >= live.from
                 if (item.type === "tools") {
                   const point = entries[item.indices.at(-1)!].forkPoint
                   return (
-                    <Fragment key={`tools-${item.indices[0]}`}>
+                    <div key={first} className={cn("flex flex-col gap-3 empty:hidden", enter && "chat-enter")}>
                       <ToolGroup
                         entries={item.indices.map((i) => entries[i] as GroupEntry)}
                         onAnswerPermission={agent.answerPermission}
                       />
                       {point !== undefined && <ForkButton point={point} disabled={!canFork} onFork={agent.fork} />}
-                    </Fragment>
+                    </div>
                   )
                 }
                 const { index } = item
                 const entry = entries[index]
                 return (
-                  <Fragment key={index}>
+                  <div key={first} className={cn("flex flex-col gap-3 empty:hidden", enter && "chat-enter")}>
                     <ChatEntry
                       anchor
                       entry={entry}
@@ -594,12 +657,14 @@ export function App() {
                     {entry.forkPoint !== undefined && (
                       <ForkButton point={entry.forkPoint} disabled={!canFork} onFork={agent.fork} />
                     )}
-                  </Fragment>
+                  </div>
                 )
               })}
               {/* No "Thinking…" while the agent waits for an answer, thinks visibly or is already writing. */}
               {running && !waitingForAnswer && !toolRunning && last?.role !== "agent" && last?.role !== "thought" && (
-                <ThinkingIndicator label={agent.stopping ? "Stopping…" : "Thinking…"} />
+                <div className="chat-enter">
+                  <ThinkingIndicator label={agent.stopping ? "Stopping…" : "Thinking…"} />
+                </div>
               )}
             </div>
             {/* Sticks to the bottom of the view, just above the prompt box; takes no space (the
