@@ -37,6 +37,7 @@ export function SubagentPanel({ subagent, links, onAnswerPermission, onStop, onC
   const active = isSubagentActive(subagent)
   const { entries } = subagent
   const last = entries.at(-1)
+  const lastText = entries.findLastIndex((entry) => entry.role !== "tool" && entry.role !== "thought")
   const parent = subagent.parent ? links.subagents[subagent.parent] : undefined
   // All subagents of the conversation, in the order they started (to switch between them).
   const all = Object.values(links.subagents)
@@ -166,6 +167,8 @@ export function SubagentPanel({ subagent, links, onAnswerPermission, onStop, onC
               <ToolGroup
                 key={`tools-${item.indices[0]}`}
                 entries={item.indices.map((i) => entries[i] as GroupEntry)}
+                // Open while the subagent works and wrote nothing after it (as in App.tsx).
+                live={active && item.indices[0] > lastText}
                 onAnswerPermission={onAnswerPermission}
               />
             ) : (

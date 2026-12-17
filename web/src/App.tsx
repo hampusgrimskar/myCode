@@ -181,6 +181,9 @@ export function App() {
   const shownSubagent = chosenSubagent ?? subagentList.at(-1)
   const hasPrompts = entries.some((entry) => entry.role === "user" && !entry.choice)
   const shownItems = useMemo(() => groupToolCalls(entries), [entries])
+  // The last entry that is neither a tool call nor a thought: a run of tool calls after it is
+  // still going while the reply runs, and folds once the agent writes after it (ToolGroup).
+  const lastText = entries.findLastIndex((entry) => entry.role !== "tool" && entry.role !== "thought")
   // Entries from this index on arrived while the conversation was on screen: they rise and fade in
   // (.chat-enter). A replayed history does not (null while it replays).
   const [live, setLive] = useState({ conversation: agent.conversation, from: agent.opening ? null : 0 })
@@ -644,6 +647,7 @@ export function App() {
                     <div key={first} className={cn("flex flex-col gap-3 empty:hidden", enter && "chat-enter")}>
                       <ToolGroup
                         entries={item.indices.map((i) => entries[i] as GroupEntry)}
+                        live={running && first > lastText}
                         onAnswerPermission={agent.answerPermission}
                       />
                       {point !== undefined && <ForkButton point={point} disabled={!canFork} onFork={agent.fork} />}

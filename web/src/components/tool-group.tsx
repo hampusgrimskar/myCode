@@ -1,5 +1,5 @@
 import { memo, useState } from "react"
-import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react"
+import { ChevronRightIcon, XIcon } from "lucide-react"
 
 import { ThoughtEntry } from "@/components/thought-entry"
 import { ToolCallEntry } from "@/components/tool-call-entry"
@@ -8,93 +8,108 @@ import { callFailed, callLabel, callRunning, summarizeCalls, type GroupEntry } f
 import { cn } from "@/lib/utils"
 
 interface ToolGroupProps {
-  /** Two or more tool calls in a row, with the thoughts between them (lib/tool-groups.ts). */
+  /** A run of tool calls with the thoughts next to them (lib/tool-groups.ts). */
   entries: GroupEntry[]
+  /** The run is still going: the reply runs and nothing but tool calls and thoughts came after it. */
+  live: boolean
   onAnswerPermission: (id: string, optionId: string | null) => void
 }
 
 /**
- * A run of tool calls (and the thoughts between them) as one row: what they did ("Read 2 files, ran 3 commands") and their
- * status; opens to the usual entries. While a call runs, the row names it. A group with a failed
- * call opens by itself, until the user folds it.
+ * A run of tool calls and the thoughts next to them. While it goes on, its calls show one by
+ * one, joined by a line on the left; once the agent writes after it (or the reply ends), it folds
+ * into one line saying what it did ("Read 2 files, ran 3 commands"), which opens it again.
  */
 export const ToolGroup = memo(
   ToolGroupView,
   (a, b) =>
+    a.live === b.live &&
     a.onAnswerPermission === b.onAnswerPermission &&
     a.entries.length === b.entries.length &&
     a.entries.every((entry, i) => entry === b.entries[i])
 )
 
-function ToolGroupView({ entries, onAnswerPermission }: ToolGroupProps) {
+function ToolGroupView({ entries, live, onAnswerPermission }: ToolGroupProps) {
   const calls = entries.flatMap((e) => (e.role === "tool" ? [e.call] : []))
   const failed = calls.filter(callFailed).length
   const running = calls.findLast(callRunning)
   // null: the user has not opened or folded it.
   const [chosen, setChosen] = useState<boolean | null>(null)
-  const open = chosen ?? failed > 0
+  const open = chosen ?? live
+  // The calls stay in the page while they fold (the height animates to 0), then leave it.
+  const [rendered, setRendered] = useState(open)
+  if (open && !rendered) setRendered(true)
 
   return (
-    <div role="group" aria-label={calls.length === 1 ? "1 tool call" : `${calls.length} tool calls`} className="rounded-lg border">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setChosen(!open)}
-        className="flex w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50"
-      >
-        <ChevronRightIcon
+    <div role="group" aria-label={calls.length === 1 ? "1 tool call" : `${calls.length} tool calls`} className="flex flex-col">
+      {!live && (
+        // The summary with a thin rule under it, across the column: the run is a break between
+        // messages.
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setChosen(!open)}
+            className="flex w-fit max-w-full min-w-0 items-center gap-1.5 rounded text-left text-muted-foreground outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+              <span className="shrink-0">{summarizeCalls(calls)}</span>
+            {running && (
+              <span className="flex min-w-0 items-center gap-1 text-xs">
+                <Spinner className="size-3.5 shrink-0 motion-reduce:animate-none" aria-hidden />
+                <span className="truncate">{callLabel(running)}</span>
+              </span>
+            )}
+            {failed > 0 && (
+              <span className="flex shrink-0 items-center gap-1 text-destructive">
+                <XIcon className="size-3.5" aria-hidden />
+                {failed} failed
+              </span>
+            )}
+            <ChevronRightIcon
+              className={cn(
+                "size-3.5 shrink-0 transition-transform motion-reduce:transition-none",
+                open && "rotate-90"
+              )}
+              aria-hidden
+            />
+          </button>
+          <span aria-hidden className="h-px bg-border" />
+        </div>
+      )}
+      {(open || rendered) && (
+        <div
+          inert={!open}
+          onTransitionEnd={(event) => {
+            if (event.target === event.currentTarget && !open) setRendered(false)
+          }}
           className={cn(
-            "size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
-            open && "rotate-90"
+            "grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
+            open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
           )}
-          aria-hidden
-        />
-        <span className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span className="shrink-0">{summarizeCalls(calls)}</span>
-          {running && (
-            <span className="min-w-0 truncate text-xs text-muted-foreground">{callLabel(running)}</span>
-          )}
-        </span>
-        <span className="shrink-0 text-xs text-muted-foreground">
-          {running ? (
-            <span className="flex items-center gap-1">
-              <Spinner className="size-3.5 motion-reduce:animate-none" aria-hidden /> Running
-            </span>
-          ) : failed > 0 ? (
-            // Only the icon: the group opens by itself, so the failed call shows.
-            <span title={`${failed} failed`} className="flex items-center text-destructive">
-              <XIcon className="size-3.5" aria-hidden />
-              <span className="sr-only">{failed} failed</span>
-            </span>
-          ) : (
-            <span title="Done" className="flex items-center">
-              <CheckIcon className="size-3.5" aria-hidden />
-              <span className="sr-only">Done</span>
-            </span>
-          )}
-        </span>
-      </button>
-      {open && (
-        <div className="flex flex-col gap-2 border-t p-2">
-          {entries.map((entry, i) =>
-            entry.role === "tool" ? (
-              <ToolCallEntry
-                key={entry.call.id}
-                call={entry.call}
-                permission={entry.permission}
-                onAnswer={onAnswerPermission}
-              />
-            ) : (
-              // Only finished thoughts are in a group: a tool call came after them.
-              <ThoughtEntry
-                key={`thought-${i}`}
-                text={entry.text}
-                started={entry.started}
-                updated={entry.updated}
-                active={false}
-              />
-            )
-          )}
+        >
+          <div className="min-h-0 overflow-hidden">
+            <div className={cn("flex flex-col gap-1.5 border-l-2 pl-3", !live && "mt-1.5")}>
+              {entries.map((entry, i) =>
+                entry.role === "tool" ? (
+                  <ToolCallEntry
+                    key={entry.call.id}
+                    call={entry.call}
+                    permission={entry.permission}
+                    onAnswer={onAnswerPermission}
+                  />
+                ) : (
+                  <ThoughtEntry
+                    key={`thought-${i}`}
+                    text={entry.text}
+                    started={entry.started}
+                    updated={entry.updated}
+                    // The newest entry of a live run may still be thought.
+                    active={live && i === entries.length - 1}
+                  />
+                )
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>
