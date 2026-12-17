@@ -24,10 +24,13 @@ for (const dir of ["desktop/assets", "web/dist", "server/dist", "server/prompts"
 mkdirSync(path.join(staged, "build"))
 // The app icons of the Aurora kit (brand/kit-aurora/icons/app): the symbol on its rounded plate,
 // with the margin macOS expects. electron-builder picks build/icon.png (Linux), icon.icns (macOS)
-// and icon.ico (Windows) by their names.
+// and icon.ico (Windows) by their names. Linux gets a folder of sizes up to 512 px instead: from a
+// single 1024 px PNG it installs only hicolor/1024x1024, a size the hicolor theme does not list, so
+// GNOME cannot find the icon and shows a gear.
 for (const file of ["icon.png", "icon.icns", "icon.ico"]) {
   cpSync(path.join(root, "desktop/assets", file), path.join(staged, "build", file))
 }
+cpSync(path.join(root, "desktop/assets/linux"), path.join(staged, "build/icons"), { recursive: true })
 const main = readFileSync(path.join(root, "desktop/dist/main.js"), "utf8")
 writeFileSync(
   path.join(staged, "desktop/dist/main.js"),
@@ -59,7 +62,7 @@ const manifest = {
     npmRebuild: false,
     directories: { output: "../release", buildResources: "build" },
     files: ["desktop/**", "server/**", "web/**", "package.json"],
-    linux: { target: ["AppImage", "deb"], category: "Development", syncDesktopName: true },
+    linux: { target: ["AppImage", "deb"], category: "Development", syncDesktopName: true, icon: "build/icons" },
     // Signed ad hoc (no Apple developer account): macOS asks before the first start.
     mac: { target: ["dmg"], category: "public.app-category.developer-tools", identity: "-", hardenedRuntime: false },
   },

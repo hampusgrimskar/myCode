@@ -49,7 +49,8 @@ gets the kit in `brand/kit-aurora/` (logo, favicon, app icons, spinner, theme co
   agent work (thinking line, sidebar "Working…", subagents), theme tokens (violet primary, ink dark
   background), README header and upgrade notes. Verified: build, typecheck, lint, tests 210 of 211
   (the fork test fails on master too), screenshots of the empty conversation in light and dark.
-  Not seen yet: the spinner running, the packaged app icons.
+  Linux icon fix: the .deb installed only hicolor/1024x1024 (GNOME showed a gear); now 16-512 px
+  from `desktop/assets/linux/` (checked with `dpkg -c`). Not seen yet: the spinner running.
 - Next step: push the branch and open a PR (ask the user first).
 
 ## Next up
