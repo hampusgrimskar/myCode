@@ -8,9 +8,8 @@ import {
   type RefObject,
 } from "react"
 import { isWaitingForAnswer, type ChatEntry } from "@/lib/agent"
-import { TableOfContentsIcon, XIcon } from "lucide-react"
+import { TableOfContentsIcon } from "lucide-react"
 
-import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 /** One prompt of the user and everything up to the next one. */
@@ -362,13 +361,7 @@ export type ConversationNav = ReturnType<typeof useConversationNav>
  * the first sentence of its reply and what the turn did. The prompt being read is highlighted and
  * kept in view; a click jumps to a prompt (Alt+↑/↓ go to the previous / next one).
  */
-export function OutlinePanel({
-  nav,
-  onClose,
-}: {
-  nav: ConversationNav
-  onClose: () => void
-}) {
+export function OutlinePanel({ nav }: { nav: ConversationNav }) {
   const { turns, current, jumpTo } = nav
   const listRef = useRef<HTMLOListElement>(null)
 
@@ -381,7 +374,7 @@ export function OutlinePanel({
   return (
     <section
       aria-label="Outline"
-      className="flex h-full w-full min-w-0 flex-col overflow-hidden rounded-lg border bg-background"
+      className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-background"
     >
       <header className="flex items-center justify-between gap-2 border-b py-1.5 pr-1 pl-3">
         <h2 className="flex items-center gap-2 font-medium">
@@ -394,14 +387,6 @@ export function OutlinePanel({
             {turns.length} prompt{turns.length === 1 ? "" : "s"}
           </span>
         </h2>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Close outline"
-          onClick={onClose}
-        >
-          <XIcon />
-        </Button>
       </header>
       {turns.length === 0 ? (
         <p className="p-3 text-xs text-muted-foreground">No prompts yet.</p>

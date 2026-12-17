@@ -8,7 +8,6 @@ import {
   FolderOpenIcon,
   PinIcon,
   PinOffIcon,
-  XIcon,
 } from "lucide-react"
 
 import { HighlightedCode } from "@/components/highlighted-code"
@@ -54,7 +53,6 @@ interface FilesPanelProps {
   pinResult: { status: "idle" | "working" | "done" | "error"; error?: string }
   /** Adds "@file" to the prompt. */
   onMention: (text: string) => void
-  onClose: () => void
 }
 
 type Kind = "new" | "changed" | "deleted"
@@ -77,7 +75,6 @@ export function FilesPanel({
   onPin,
   pinResult,
   onMention,
-  onClose,
 }: FilesPanelProps) {
   const origins = useMemo(() => changeOrigins(entries, subagents, cwd), [entries, subagents, cwd])
   const turns = origins.prompts.length
@@ -133,7 +130,7 @@ export function FilesPanel({
   }
 
   return (
-    <section aria-label="Files" className="flex h-full w-full min-w-0 flex-col overflow-hidden rounded-lg border bg-background">
+    <section aria-label="Files" className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-background">
       <header className="flex items-center gap-2 border-b py-1 pr-1 pl-3">
         <span className="font-medium">Files</span>
         <span className="min-w-0 truncate text-xs text-muted-foreground">
@@ -149,9 +146,6 @@ export function FilesPanel({
           >
             <PinIcon aria-hidden />
             Pin a file
-          </Button>
-          <Button variant="ghost" size="icon-sm" aria-label="Close files" onClick={onClose}>
-            <XIcon />
           </Button>
         </div>
       </header>

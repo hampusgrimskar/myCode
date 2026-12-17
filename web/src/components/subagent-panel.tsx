@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react"
-import { ArrowLeftIcon, BotIcon, SquareIcon, XIcon } from "lucide-react"
+import { ArrowLeftIcon, BotIcon, SquareIcon } from "lucide-react"
 
 import { ChatEntry, type SubagentLinks } from "@/components/chat-entry"
 import { Markdown } from "@/components/markdown"
@@ -16,7 +16,6 @@ interface SubagentPanelProps {
   links: SubagentLinks
   onAnswerPermission: (id: string, optionId: string | null) => void
   onStop: (id: string) => void
-  onClose: () => void
 }
 
 /** A message between the subagent and the agent that started it (its task, its result). */
@@ -33,7 +32,7 @@ function Message({ label, text }: { label: string; text: string }) {
  * The right panel for one subagent: its task, its whole conversation as it goes on (tool calls,
  * reasoning, questions to the user) and its result; it can be stopped on its own.
  */
-export function SubagentPanel({ subagent, links, onAnswerPermission, onStop, onClose }: SubagentPanelProps) {
+export function SubagentPanel({ subagent, links, onAnswerPermission, onStop }: SubagentPanelProps) {
   const active = isSubagentActive(subagent)
   const { entries } = subagent
   const last = entries.at(-1)
@@ -73,7 +72,7 @@ export function SubagentPanel({ subagent, links, onAnswerPermission, onStop, onC
   return (
     <section
       aria-label={`Subagent: ${title}`}
-      className="flex h-full w-full min-w-0 flex-col overflow-hidden rounded-lg border bg-background"
+      className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-background"
     >
       <header className="flex items-start justify-between gap-2 border-b py-1.5 pr-1 pl-3">
         <div className="flex min-w-0 flex-col gap-0.5 pt-0.5">
@@ -141,15 +140,6 @@ export function SubagentPanel({ subagent, links, onAnswerPermission, onStop, onC
               Stop
             </Button>
           )}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Close subagent panel"
-            title="Hide the panel"
-            onClick={onClose}
-          >
-            <XIcon />
-          </Button>
         </div>
       </header>
       <div

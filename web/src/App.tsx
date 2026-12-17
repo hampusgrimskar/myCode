@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowDownIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
@@ -18,12 +18,13 @@ import { PlanButton } from "@/components/plan-panel"
 import { ContextStatus, QuotaStatus, StatusBar } from "@/components/status-bar"
 import { AgentIcon } from "@/components/agent-icon"
 import { highestLimit } from "@/lib/quota"
-import { SessionTitle } from "@/components/session-title"
 import { PromptInput } from "@/components/prompt-input"
 import { RepoChip, RepoSelect } from "@/components/repo-chip"
 import { FilesChip, FilesPanel } from "@/components/files-panel"
-import { ResizeHandle } from "@/components/resize-handle"
 import { RightBar, type RightPanel } from "@/components/right-bar"
+import { TabBar, type TabItem } from "@/components/tab-bar"
+import { subagentTitle } from "@/components/subagent-card"
+import { closeTab, openTab, panelTab, showTab, subagentTab, terminalTab, type Tab, type TabsState } from "@/lib/tabs"
 import { SessionSidebar } from "@/components/session-sidebar"
 import { SubagentPanel } from "@/components/subagent-panel"
 import { ToolGroup } from "@/components/tool-group"
@@ -50,20 +51,6 @@ import { actionForEvent, hasCommandModifier, isEditableTarget, useKeybinds } fro
 /** How far from the end of the conversation (px) the "Go to bottom" button shows. */
 const GO_TO_BOTTOM_DISTANCE = 200
 
-/** Where the width of the Changes panel is remembered. */
-const CHANGES_WIDTH_KEY = "tango.changesWidth"
-const CHANGES_MIN_WIDTH = 320
-/**
- * The chat keeps at least this much room beside the right panel. Where the window cannot fit
- * both, the panel takes the chat's place instead (see `overlay`).
- */
-const CHAT_MIN_WIDTH = 560
-/** Page padding on the left (24), the bar on the right (56) and its padding (24), plus the gap between the chat and the panel (24). */
-const PAGE_SPACING = 24 + 80 + 24
-/** The panel ends this far from the right edge of the window (the bar and its padding). */
-const PANEL_RIGHT_EDGE = 80
-/** The sessions panel (240 px) and the gap after it. */
-const SESSIONS_SPACE = 288
 
 
 /** A running glide of the conversation to its end (followEnd). */
@@ -141,7 +128,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   // While an agent starts (pending) the folder, the sessions and git stay usable: the server
   // calls the start off when something else is chosen. Only a running reply locks them.
-  const folderPicker = (variant: "ghost" | "outline") => (
+  const folderPicker = (variant: "status" | "outline") => (
     <DirectoryPicker
       cwd={cwd}
       disabled={!connected || running}
@@ -152,33 +139,14 @@ export function App() {
   )
   // Open by default on wide windows only.
   const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia("(min-width: 1024px)").matches)
-  const windowWidth = useWindowWidth()
-  const sessionsSpace = sidebarOpen ? SESSIONS_SPACE : 0
-  // Too little room for the chat and the right panel side by side: the panel takes the chat's
-  // place while it is open, rather than squeezing it.
-  const overlay = windowWidth - PAGE_SPACING - sessionsSpace - CHAT_MIN_WIDTH < CHANGES_MIN_WIDTH
-  // The right panel (Git or Terminal): the git panel opens by itself when the agent first changes
-  // files in a conversation (on wide windows); once the user opens or closes a panel, that stays
-  // for the conversation.
-  const [panelChoice, setPanelChoice] = useState<{ conversation: number; value: RightPanel | null } | null>(null)
-  const userPanel = panelChoice?.conversation === agent.conversation ? panelChoice.value : undefined
-  // Not over the chat: only where it fits beside it. The Git panel opens when the agent changed
-  // files in a repository, else the Files panel when it wrote files outside git.
+  // The tabs (lib/tabs.ts): each one takes the whole view, chat and prompt included, and the
+  // Chat tab brings the conversation back. Other tabs are per conversation; terminals belong to
+  // the window: they stay, with their shells, when another conversation is opened.
+  const [tabsState, setTabsState] = useState<TabsState | null>(null)
   const hasRepo = Boolean(agent.changes) || agent.repos.length > 0
   const filesWritten = agent.workFiles.filter((f) => f.written).length
-  const autoPanel: RightPanel | null = overlay
-    ? null
-    : agent.changesSeen && hasRepo
-      ? "git"
-      : agent.filesSeen && filesWritten > 0
-        ? "files"
-        : null
-  const requestedPanel = userPanel !== undefined ? userPanel : autoPanel
-  // The subagent shown in the subagent panel: the one opened last, else the newest.
-  const [subagentChoice, setSubagentChoice] = useState<{ conversation: number; id: string } | null>(null)
-  const chosenSubagent =
-    subagentChoice?.conversation === agent.conversation ? agent.subagents[subagentChoice.id] : undefined
-  const shownSubagent = chosenSubagent ?? subagentList.at(-1)
+  // The newest subagent: the right bar's button opens it.
+  const newestSubagent = subagentList.at(-1)
   const hasPrompts = entries.some((entry) => entry.role === "user" && !entry.choice)
   const shownItems = useMemo(() => groupToolCalls(entries), [entries])
   // The last entry that is neither a tool call nor a thought: a run of tool calls after it is
@@ -195,43 +163,80 @@ export function App() {
   const changedCount = agent.repos.reduce((sum, repo) => sum + repo.files, 0)
   // "Mention" in the Files panel: text for the prompt box.
   const [promptInsert, setPromptInsert] = useState<{ text: string; count: number } | undefined>(undefined)
-  // The git panel needs a repository, the subagent panel a subagent, the outline prompts.
-  const activePanel =
-    (requestedPanel === "git" && !hasRepo) ||
-    (requestedPanel === "files" && agent.workFiles.length === 0) ||
-    (requestedPanel === "subagent" && !shownSubagent) ||
-    (requestedPanel === "outline" && !hasPrompts)
-      ? null
-      : requestedPanel
-  const panelOpen = activePanel !== null
-  /** The panel takes room beside the chat (open and not lying over it). */
-  const docked = panelOpen && !overlay
-  /** The panel takes the place of the messages; the prompt stays below it. */
-  const replacing = panelOpen && overlay
-  // The height of the prompt area (the row above the prompt box and the box), which the panel
-  // leaves free when it takes the messages' place.
-  const promptAreaRef = useRef<HTMLDivElement>(null)
-  const [promptAreaHeight, setPromptAreaHeight] = useState(0)
-  useLayoutEffect(() => {
-    const el = promptAreaRef.current
-    if (!el) return
-    const observer = new ResizeObserver(() => setPromptAreaHeight(el.offsetHeight))
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
-  // The panel last open stays in place while it slides out.
-  const [shownPanel, setShownPanel] = useState(activePanel)
-  if (activePanel && activePanel !== shownPanel) setShownPanel(activePanel)
-  // The terminal is started when first opened and then kept (its shell runs while it is hidden).
-  const [terminalUsed, setTerminalUsed] = useState(false)
+  // The tabs of this conversation as the user left them; a new one starts on the chat, with the
+  // window's terminals.
+  const tabs: TabsState =
+    tabsState?.conversation === agent.conversation
+      ? tabsState
+      : {
+          conversation: agent.conversation,
+          tabs: tabsState?.tabs.filter((tab) => tab.kind === "terminal") ?? [],
+          active: null,
+        }
+  // The git tab needs a repository, the files tab files, a subagent tab its subagent, the outline
+  // prompts.
+  const tabAvailable = (tab: Tab) =>
+    tab.kind === "git"
+      ? hasRepo
+      : tab.kind === "files"
+        ? agent.workFiles.length > 0
+        : tab.kind === "outline"
+          ? hasPrompts
+          : tab.kind === "subagent"
+            ? Boolean(tab.subagent && agent.subagents[tab.subagent])
+            : true
+  const shownTabs = tabs.tabs.filter(tabAvailable)
+  const activeTab = shownTabs.find((tab) => tab.id === tabs.active) ?? null
+  const activePanel = activeTab?.kind ?? null
+  const panelOpen = activeTab !== null
+  const tabItems: TabItem[] = shownTabs.map((tab) => {
+    const subagent = tab.subagent ? agent.subagents[tab.subagent] : undefined
+    const terminalIndex = shownTabs.filter((t) => t.kind === "terminal").indexOf(tab)
+    const label =
+      tab.kind === "git"
+        ? "Git"
+        : tab.kind === "files"
+          ? "Files"
+          : tab.kind === "outline"
+            ? "Outline"
+            : subagent
+              ? subagentTitle(subagent)
+              : terminalIndex <= 0
+                ? "Terminal"
+                : `Terminal ${terminalIndex + 1}`
+    return { id: tab.id, kind: tab.kind, label, working: subagent ? isSubagentActive(subagent) : false }
+  })
+  // The tab last shown stays in place while the pane slides out.
+  const [shownTab, setShownTab] = useState(activeTab)
+  if (activeTab && activeTab.id !== shownTab?.id) setShownTab(activeTab)
+  // A terminal is started when its tab opens and kept (its shell runs while it is hidden).
+  const terminalCount = useRef(0)
+  const newTerminal = () => {
+    terminalCount.current += 1
+    setTabsState(openTab(tabs, terminalTab(terminalCount.current)))
+  }
+  // A right bar button or shortcut: shows its tab (opening it if needed); pressed again it closes
+  // it (a terminal only hides: its shell keeps running).
   const togglePanel = (panel: RightPanel) => {
     if (activePanel !== panel && panel === "git") {
       agent.refreshChanges()
       // New clones under the folder show up too.
       agent.refreshRepos()
     }
-    if (panel === "terminal") setTerminalUsed(true)
-    setPanelChoice({ conversation: agent.conversation, value: activePanel === panel ? null : panel })
+    if (panel === "terminal") {
+      if (activeTab?.kind === "terminal") return setTabsState(showTab(tabs, null))
+      const last = tabs.tabs.findLast((tab) => tab.kind === "terminal")
+      return last ? setTabsState(showTab(tabs, last.id)) : newTerminal()
+    }
+    if (activeTab?.kind === panel) return setTabsState(closeTab(tabs, activeTab.id, "none"))
+    if (panel === "subagent") {
+      // The subagent tab opened last, else the newest subagent.
+      const open = shownTabs.findLast((tab) => tab.kind === "subagent")
+      const tab = open ?? (newestSubagent ? subagentTab(newestSubagent.id) : null)
+      if (tab) setTabsState(openTab(tabs, tab))
+      return
+    }
+    setTabsState(openTab(tabs, panelTab(panel)))
   }
   // The keys of the actions (lib/keybinds.ts, set in the settings) work everywhere, also in the
   // prompt box and the terminal: caught before they reach them. A panel that cannot open now (no
@@ -255,7 +260,7 @@ export function App() {
       (action === "git" && hasRepo) ||
       (action === "files" && agent.workFiles.length > 0) ||
       (action === "outline" && hasPrompts) ||
-      (action === "subagent" && Boolean(shownSubagent))
+      (action === "subagent" && Boolean(newestSubagent))
     if (!available) return
     event.preventDefault()
     event.stopPropagation()
@@ -270,32 +275,21 @@ export function App() {
     window.addEventListener("keydown", listener, true)
     return () => window.removeEventListener("keydown", listener, true)
   }, [])
-  /** Shows a subagent's work in the right panel. */
-  const conversationId = agent.conversation
+  /** Shows a subagent's work in a tab of the right pane. */
+  const tabsRef = useRef(tabs)
+  useEffect(() => {
+    tabsRef.current = tabs
+  })
   const openSubagent = useCallback((id: string) => {
-    setSubagentChoice({ conversation: conversationId, id })
-    setPanelChoice({ conversation: conversationId, value: "subagent" })
-  }, [conversationId])
+    setTabsState(openTab(tabsRef.current, subagentTab(id)))
+  }, [setTabsState])
   // openSubagent is stable, so the (memoized) chat entries skip re-rendering when a panel or the
   // sidebar opens; that matters in long conversations.
   const links: SubagentLinks = {
     subagents: agent.subagents,
-    selected: activePanel === "subagent" ? (shownSubagent?.id ?? null) : null,
+    selected: activeTab?.kind === "subagent" ? (activeTab.subagent ?? null) : null,
     onOpen: openSubagent,
   }
-  // The width of the Changes panel: wide enough to read code (about 45% of the window the first
-  // time), then what the user dragged it to.
-  const [changesWidth, setChangesWidth] = useState(() => {
-    const saved = Number(localStorage.getItem(CHANGES_WIDTH_KEY))
-    return saved > 0 ? saved : Math.round(Math.min(960, Math.max(440, window.innerWidth * 0.45)))
-  })
-  const [resizingChanges, setResizingChanges] = useState(false)
-  // Taking the chat's place, it is as wide as the chat.
-  const changesReserved = CHAT_MIN_WIDTH + PAGE_SPACING + sessionsSpace
-  const maxChangesWidth = () => Math.max(CHANGES_MIN_WIDTH, window.innerWidth - changesReserved)
-  const clampChangesWidth = (width: number) =>
-    Math.round(Math.min(maxChangesWidth(), Math.max(CHANGES_MIN_WIDTH, width)))
-  const saveChangesWidth = (width: number) => localStorage.setItem(CHANGES_WIDTH_KEY, String(width))
   // The commit message: the button asks the agent in the chat, and its reply, once it holds a
   // commit block, fills the message field of the Changes panel. `from` is where its entries start.
   const [write, setWrite] = useState<{ conversation: number; from: number } | null>(null)
@@ -331,34 +325,6 @@ export function App() {
 
   // Follow new messages while the user is at the bottom; leave them alone if they scrolled up.
   const conversationRef = useRef<HTMLElement>(null)
-  const headerRef = useRef<HTMLElement>(null)
-  const logoRef = useRef<HTMLDivElement>(null)
-  const pickerRef = useRef<HTMLDivElement>(null)
-  const columnRef = useRef<HTMLDivElement>(null)
-  /**
-   * Where the session's name goes in the header: above the left edge of the conversation column,
-   * which moves with the side panels; never over the logo or the folder picker.
-   */
-  const [titleBox, setTitleBox] = useState<{ left: number; maxWidth: number } | null>(null)
-  useLayoutEffect(() => {
-    const header = headerRef.current
-    const column = columnRef.current
-    if (!header || !column) return
-    const place = () => {
-      const base = header.getBoundingClientRect().left
-      const logoEnd = (logoRef.current?.getBoundingClientRect().right ?? base) - base
-      const pickerStart = (pickerRef.current?.getBoundingClientRect().left ?? Infinity) - base
-      const left = Math.max(column.getBoundingClientRect().left - base, logoEnd + 16)
-      const maxWidth = Math.max(0, pickerStart - left - 16)
-      setTitleBox((prev) => (prev?.left === left && prev.maxWidth === maxWidth ? prev : { left, maxWidth }))
-    }
-    place()
-    // The column moves while a side panel slides (the conversation area changes size) and with
-    // the window; the picker's width changes with the folder.
-    const observer = new ResizeObserver(place)
-    for (const el of [header, conversationRef.current, pickerRef.current]) if (el) observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
   const atBottomRef = useRef(true)
   // The scroll position at the last scroll event: only a scroll up leaves the end (see onScroll).
   const lastScrollTopRef = useRef(0)
@@ -456,83 +422,50 @@ export function App() {
     </span>
   )
 
+  // Shows and hides the sessions: beside the logo while they show, else at the start of the tabs.
+  const sessionsToggle = (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className="hover:bg-sidebar-accent"
+      aria-label={sidebarOpen ? "Hide sessions" : "Show sessions"}
+      aria-expanded={sidebarOpen}
+      onClick={() => setSidebarOpen((open) => !open)}
+    >
+      <PanelLeftIcon />
+    </Button>
+  )
   return (
     // Relative image paths in replies are resolved against the conversation's folder.
     <AutoApproveContext value={autoApproveContext}>
     <FolderContext value={cwd}>
-    <div className="flex h-svh flex-col text-sm">
-    <div className="relative isolate flex min-h-0 flex-1 flex-col gap-4 pt-6 pb-4 pr-20 pl-6">
-      {/* The shade behind the sessions panel, the full height of the window (the logo and the
-          panel button sit on it). It is as wide as the panel plus the page padding on both sides
-          and slides out with it. */}
+    <div className="flex h-svh flex-col bg-sidebar text-sm">
+    {/* The sessions, the tabs with what they show, and the right bar, edge to edge. */}
+    <div className="flex min-h-0 flex-1 islands:gap-1.5 islands:p-1.5 islands:pb-0">
+      {/* The logo, the sessions toggle and the sessions. Slides in and out: the width (and the gap,
+          via the margin) animate to 0 while the list slides left; closed, it is inert. */}
       <div
-        aria-hidden
+        inert={!sidebarOpen}
         className={cn(
-          "pointer-events-none absolute inset-y-0 left-0 -z-10 w-72 border-r border-sidebar-border bg-sidebar transition-transform duration-200 ease-out motion-reduce:transition-none",
-          !sidebarOpen && "-translate-x-full"
+          "shrink-0 overflow-hidden border-sidebar-border transition-[width,opacity] duration-200 ease-out motion-reduce:transition-none",
+          sidebarOpen
+            ? "w-68 border-r opacity-100 islands:w-64 islands:border-r-0"
+            : "w-0 opacity-0 islands:-mr-1.5"
         )}
-      />
-      <RightBar
-        active={activePanel}
-        hasGit={hasRepo}
-        changed={changedCount}
-        filesWritten={filesWritten}
-        files={agent.workFiles.length}
-        subagents={subagentList.length}
-        subagentsWorking={subagentList.filter(isSubagentActive).length}
-        outline={hasPrompts}
-        onToggle={togglePanel}
-      />
-      {/* The header spans the window; the conversation stays a readable column. */}
-      <header ref={headerRef} className="relative flex items-center justify-between gap-4">
-        <div ref={logoRef} className="flex shrink-0 items-center gap-2">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="hover:bg-sidebar-accent"
-            aria-label={sidebarOpen ? "Hide sessions" : "Show sessions"}
-            aria-expanded={sidebarOpen}
-            onClick={() => setSidebarOpen((open) => !open)}
-          >
-            <PanelLeftIcon />
-          </Button>
-          <h1 className="shrink-0">
-            <Logo className="h-7 w-auto" />
-          </h1>
-        </div>
-        {/* The session's name, in line with the conversation column below (see titleBox). */}
-        {saved && titleBox && (
-          <div className="absolute top-1/2 flex -translate-y-1/2" style={titleBox}>
-            <SessionTitle
-              key={saved.id}
-              title={saved.title || "New session"}
-              connectorId={saved.connectorId}
-              folder={saved.cwd}
-              onRename={(title) => agent.renameSession(saved.connectorId, saved.id, title)}
-            />
-          </div>
-        )}
-        {/* Takes the rest of the row; a long path is cut off rather than pushing into the title.
-            In a new conversation the folder is picked in the middle, with the agent. */}
-        <div ref={pickerRef} className="flex min-w-0 justify-end">{!isNew && folderPicker("ghost")}</div>
-      </header>
-
-      <div className="relative flex min-h-0 flex-1 gap-6">
-        {/* Slides in and out: the width (and the gap, via the margin) animate to 0 while the
-            list slides left; closed, it is inert so it cannot be focused. */}
+      >
         <div
-          inert={!sidebarOpen}
           className={cn(
-            "shrink-0 overflow-hidden transition-[width,margin-right,opacity] duration-200 ease-out motion-reduce:transition-none",
-            sidebarOpen ? "-mr-6 w-66 opacity-100" : "-mr-6 w-0 opacity-0"
+            "flex h-full w-68 flex-col gap-2 pt-1.5 pb-3 pl-4 islands:w-64 islands:pt-0.5 islands:pb-2 islands:pl-2 transition-transform duration-200 ease-out motion-reduce:transition-none",
+            !sidebarOpen && "-translate-x-full"
           )}
         >
-          <div
-            className={cn(
-              "h-full w-66 transition-transform duration-200 ease-out motion-reduce:transition-none",
-              !sidebarOpen && "-translate-x-full"
-            )}
-          >
+          <div className="flex h-8.5 shrink-0 items-center gap-2">
+            <h1 className="shrink-0">
+              <Logo className="h-6 w-auto" />
+            </h1>
+            {sessionsToggle}
+          </div>
+          <div className="min-h-0 flex-1">
             <SessionSidebar
               sessions={agent.sessions}
               connectors={agent.connectors}
@@ -563,354 +496,330 @@ export function App() {
             />
           </div>
         </div>
-        {/* The rest of the window up to its right edge (-mr-6 undoes the page padding), so the
-            conversation scrolls anywhere right of the sidebar, with the scrollbar at the edge.
-            Its content and the prompt stay a centred column (pr-6 keeps them where they were).
-            min-w-0: may shrink below its widest line (code, paths) when the sidebar opens. */}
-        <div
-          className={cn(
-            "flex min-h-0 min-w-0 flex-1 flex-col gap-4 transition-[margin,padding] duration-200 ease-out motion-reduce:transition-none",
-            !docked && "-mr-6",
-            // The shade of the sessions panel ends where the chat starts: leave a gap, like the one
-            // before the Changes panel.
-            sidebarOpen && "pl-6"
-          )}
-        >
-          {status === "no token" && (
-            <p className={cn("mx-auto w-full max-w-3xl text-muted-foreground", !docked && "pr-6")}>
-              Open the link with <span className="font-mono">#token=</span> that the server prints
-              on startup.
-            </p>
-          )}
-
-          {status === "offline" && (
-            <div role="status" className={cn(!docked && "pr-6")}>
-              <p className="mx-auto flex w-full max-w-3xl items-center gap-2 text-muted-foreground">
-                <Spinner className="size-3.5 motion-reduce:animate-none" aria-hidden />
-                Not connected to the backend. Reconnecting…
-              </p>
-            </div>
-          )}
-
-          <main
-            ref={conversationRef}
-            onScroll={(event) => {
-              const el = event.currentTarget
-              const distance = el.scrollHeight - el.scrollTop - el.clientHeight
-              // The event of our own scroll to the end arrives a frame later, when more content
-              // (a tool card) may already have arrived below: measured then, it would look like
-              // the user left the end, and the new content would stay out of view. So only a
-              // scroll up leaves the end; reaching it again picks it back up.
-              const scrolledUp = el.scrollTop < lastScrollTopRef.current
-              lastScrollTopRef.current = el.scrollTop
-              atBottomRef.current = distance < 40 || (atBottomRef.current && !scrolledUp)
-              // Shows when the user scrolls up, away from the end; not when the end moved away
-              // under them (a tool group opened below) and they scroll on down.
-              if (distance <= GO_TO_BOTTOM_DISTANCE) setAwayFromBottom(false)
-              else if (scrolledUp && !atBottomRef.current) setAwayFromBottom(true)
+      </div>
+      {/* The tabs at the top, the chat or the open tab below. */}
+      <div className="flex min-w-0 flex-1 flex-col bg-background islands:overflow-hidden islands:rounded-xl islands:border">
+        <div className="flex h-10 shrink-0 items-center gap-1 px-2 pt-1.5 pb-0.5 islands:px-1.5 islands:py-0">
+          {!sidebarOpen && sessionsToggle}
+          <TabBar
+            className="min-w-0 flex-1"
+            chat={{
+              // The open session's name and agent; a double click renames it.
+              title: saved?.title || "New session",
+              connectorId: saved?.connectorId ?? agent.connector?.id ?? null,
+              onRename: saved ? (title) => agent.renameSession(saved.connectorId, saved.id, title) : undefined,
             }}
-            aria-label="Conversation"
-            // The right panel takes the messages' place (see `overlay`); they keep their layout
-            // and scroll position underneath and come back when the panel closes.
-            inert={replacing}
-            className={cn(
-              "min-h-0 flex-1 overflow-y-auto transition-[padding,opacity] duration-200 motion-reduce:transition-none",
-              !docked && "pr-6",
-              replacing && "opacity-0"
+            tabs={tabItems}
+            active={activeTab?.id ?? null}
+            chatShown={!panelOpen}
+            onSelect={(id) => setTabsState(showTab(tabs, id))}
+            onClose={(id) => setTabsState(closeTab(tabs, id, "neighbor"))}
+            onNewTerminal={newTerminal}
+          />
+        </div>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {/* The chat: scrolls anywhere in the island, the scrollbar at its edge; its content and
+              the prompt stay a centred column. min-w-0: may shrink below its widest line. */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 pb-3 pl-6">
+            {status === "no token" && (
+              <p className={cn("mx-auto w-full max-w-3xl text-muted-foreground", "pr-6")}>
+                Open the link with <span className="font-mono">#token=</span> that the server prints
+                on startup.
+              </p>
             )}
-          >
-            <PinnedPrompt nav={nav} />
-            {/* A new, empty conversation: choose its agent (fixed from the first prompt on). */}
-            {isNew && (
-              <div className="mx-auto flex min-h-full w-full max-w-3xl items-center justify-center">
-                <AgentChoice
-                  connectors={agent.connectors}
-                  selectedId={agent.connector?.id ?? null}
-                  session={session}
-                  startErrors={agent.startErrors}
-                  disabled={!connected}
-                  onSelect={agent.selectConnector}
-                  folderPicker={folderPicker("outline")}
-                />
+
+            {status === "offline" && (
+              <div role="status" className={cn("pr-6")}>
+                <p className="mx-auto flex w-full max-w-3xl items-center gap-2 text-muted-foreground">
+                  <Spinner className="size-3.5 motion-reduce:animate-none" aria-hidden />
+                  Not connected to the backend. Reconnecting…
+                </p>
               </div>
             )}
-            <div ref={contentRef} className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 [&>*]:[content-visibility:auto] [&>*]:[contain-intrinsic-size:auto_80px]">
-              {/* Tool calls in a row show as one collapsed row (lib/tool-groups.ts). */}
-              {shownItems.map((item) => {
-                // Keyed by the first entry, the same for a tool call and the group it becomes when
-                // the next call arrives: the row stays mounted and does not fade in again.
-                const first = item.type === "tools" ? item.indices[0] : item.index
-                const enter = live.from !== null && first >= live.from
-                if (item.type === "tools") {
-                  const point = entries[item.indices.at(-1)!].forkPoint
+
+            <main
+              ref={conversationRef}
+              onScroll={(event) => {
+                const el = event.currentTarget
+                const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+                // The event of our own scroll to the end arrives a frame later, when more content
+                // (a tool card) may already have arrived below: measured then, it would look like
+                // the user left the end, and the new content would stay out of view. So only a
+                // scroll up leaves the end; reaching it again picks it back up.
+                const scrolledUp = el.scrollTop < lastScrollTopRef.current
+                lastScrollTopRef.current = el.scrollTop
+                atBottomRef.current = distance < 40 || (atBottomRef.current && !scrolledUp)
+                // Shows when the user scrolls up, away from the end; not when the end moved away
+                // under them (a tool group opened below) and they scroll on down.
+                if (distance <= GO_TO_BOTTOM_DISTANCE) setAwayFromBottom(false)
+                else if (scrolledUp && !atBottomRef.current) setAwayFromBottom(true)
+              }}
+              aria-label="Conversation"
+              // Another tab takes the whole view; the messages keep their layout and scroll position
+              // underneath and come back with the Chat tab.
+              inert={panelOpen}
+              className={cn(
+                "min-h-0 flex-1 overflow-y-auto transition-[padding,opacity] duration-200 motion-reduce:transition-none",
+                "pr-6",
+                panelOpen && "opacity-0"
+              )}
+            >
+              <PinnedPrompt nav={nav} />
+              {/* A new, empty conversation: choose its agent (fixed from the first prompt on). */}
+              {isNew && (
+                <div className="mx-auto flex min-h-full w-full max-w-3xl items-center justify-center">
+                  <AgentChoice
+                    connectors={agent.connectors}
+                    selectedId={agent.connector?.id ?? null}
+                    session={session}
+                    startErrors={agent.startErrors}
+                    disabled={!connected}
+                    onSelect={agent.selectConnector}
+                    folderPicker={folderPicker("outline")}
+                  />
+                </div>
+              )}
+              <div ref={contentRef} className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 [&>*]:[content-visibility:auto] [&>*]:[contain-intrinsic-size:auto_80px]">
+                {/* Tool calls in a row show as one collapsed row (lib/tool-groups.ts). */}
+                {shownItems.map((item) => {
+                  // Keyed by the first entry, the same for a tool call and the group it becomes when
+                  // the next call arrives: the row stays mounted and does not fade in again.
+                  const first = item.type === "tools" ? item.indices[0] : item.index
+                  const enter = live.from !== null && first >= live.from
+                  if (item.type === "tools") {
+                    const point = entries[item.indices.at(-1)!].forkPoint
+                    return (
+                      <div key={first} className={cn("flex flex-col gap-3 empty:hidden", enter && "chat-enter")}>
+                        <ToolGroup
+                          entries={item.indices.map((i) => entries[i] as GroupEntry)}
+                          live={running && first > lastText}
+                          onAnswerPermission={agent.answerPermission}
+                        />
+                        {point !== undefined && <ForkButton point={point} disabled={!canFork} onFork={agent.fork} />}
+                      </div>
+                    )
+                  }
+                  const { index } = item
+                  const entry = entries[index]
                   return (
                     <div key={first} className={cn("flex flex-col gap-3 empty:hidden", enter && "chat-enter")}>
-                      <ToolGroup
-                        entries={item.indices.map((i) => entries[i] as GroupEntry)}
-                        live={running && first > lastText}
+                      <ChatEntry
+                        anchor
+                        entry={entry}
+                        active={running && index === entries.length - 1}
                         onAnswerPermission={agent.answerPermission}
+                        links={links}
+                        onChoose={index === choosable ? choose : undefined}
+                        onQuickReply={index === choosable ? quickReply : undefined}
+                        chosen={entry.role === "agent" ? chosenAfter(entries, index) : undefined}
                       />
-                      {point !== undefined && <ForkButton point={point} disabled={!canFork} onFork={agent.fork} />}
+                      {/* The end of a turn: the conversation can be forked here. */}
+                      {entry.forkPoint !== undefined && (
+                        <ForkButton point={entry.forkPoint} disabled={!canFork} onFork={agent.fork} />
+                      )}
                     </div>
                   )
-                }
-                const { index } = item
-                const entry = entries[index]
-                return (
-                  <div key={first} className={cn("flex flex-col gap-3 empty:hidden", enter && "chat-enter")}>
-                    <ChatEntry
-                      anchor
-                      entry={entry}
-                      active={running && index === entries.length - 1}
-                      onAnswerPermission={agent.answerPermission}
-                      links={links}
-                      onChoose={index === choosable ? choose : undefined}
-                      onQuickReply={index === choosable ? quickReply : undefined}
-                      chosen={entry.role === "agent" ? chosenAfter(entries, index) : undefined}
-                    />
-                    {/* The end of a turn: the conversation can be forked here. */}
-                    {entry.forkPoint !== undefined && (
-                      <ForkButton point={entry.forkPoint} disabled={!canFork} onFork={agent.fork} />
-                    )}
+                })}
+                {/* No "Thinking…" while the agent waits for an answer, thinks visibly or is already writing. */}
+                {running && !waitingForAnswer && !toolRunning && last?.role !== "agent" && last?.role !== "thought" && (
+                  <div className="chat-enter">
+                    <ThinkingIndicator label={agent.stopping ? "Stopping…" : "Thinking…"} />
                   </div>
-                )
-              })}
-              {/* No "Thinking…" while the agent waits for an answer, thinks visibly or is already writing. */}
-              {running && !waitingForAnswer && !toolRunning && last?.role !== "agent" && last?.role !== "thought" && (
-                <div className="chat-enter">
-                  <ThinkingIndicator label={agent.stopping ? "Stopping…" : "Thinking…"} />
-                </div>
-              )}
-            </div>
-            {/* Sticks to the bottom of the view, just above the prompt box; takes no space (the
-                button rises out of the 0 px row: items-end). No transform on the button: its
-                pressed style moves it by 1 px and would replace one. */}
-            <div className="pointer-events-none sticky bottom-3 z-10 mx-auto flex h-0 w-full max-w-3xl items-end justify-center">
-              <Button
-                variant="outline"
-                size="sm"
-                inert={!awayFromBottom}
-                onClick={goToBottom}
-                className={cn(
-                  // Hidden it only fades and shrinks: moved down, it would reach past the end of
-                  // the conversation and make the scrollable area taller.
-                  "pointer-events-auto shrink-0 rounded-full bg-background shadow-sm transition-[opacity,scale] hover:bg-muted dark:bg-background dark:hover:bg-muted duration-150 motion-reduce:transition-none",
-                  awayFromBottom ? "opacity-100" : "scale-95 opacity-0"
                 )}
-              >
-                <ArrowDownIcon aria-hidden />
-                Go to bottom
-              </Button>
-            </div>
-          </main>
+              </div>
+              {/* Sticks to the bottom of the view, just above the prompt box; takes no space (the
+                  button rises out of the 0 px row: items-end). No transform on the button: its
+                  pressed style moves it by 1 px and would replace one. */}
+              <div className="pointer-events-none sticky bottom-3 z-10 mx-auto flex h-0 w-full max-w-3xl items-end justify-center">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  inert={!awayFromBottom}
+                  onClick={goToBottom}
+                  className={cn(
+                    // Hidden it only fades and shrinks: moved down, it would reach past the end of
+                    // the conversation and make the scrollable area taller.
+                    "pointer-events-auto shrink-0 rounded-full bg-background shadow-sm transition-[opacity,scale] hover:bg-muted dark:bg-background dark:hover:bg-muted duration-150 motion-reduce:transition-none",
+                    awayFromBottom ? "opacity-100" : "scale-95 opacity-0"
+                  )}
+                >
+                  <ArrowDownIcon aria-hidden />
+                  Go to bottom
+                </Button>
+              </div>
+            </main>
 
-          <div
-            ref={promptAreaRef}
-            className={cn(
-              "transition-[padding] duration-200 motion-reduce:transition-none",
-              !docked && "pr-6"
-            )}
-          >
-            <div ref={columnRef} className="mx-auto w-full max-w-3xl">
-              {notifications.undecided && entries.length > 0 && (
-                <NotificationPrompt setting={notifications} />
+            <div
+              inert={panelOpen}
+              className={cn(
+                "pr-6 transition-opacity duration-200 motion-reduce:transition-none",
+                panelOpen && "opacity-0"
               )}
-              {/* What the current reply is doing; the workspace and the limits are in the status bar. */}
-              {agent.plan.length > 0 && (
-                <div className="flex min-w-0 items-center pb-1">
-                  <PlanButton plan={agent.plan} running={running} />
-                </div>
-              )}
-              <PromptInput
-                commands={agent.commands}
-                usage={agent.usage}
-                quota={agent.quota}
-                choices={agent.choices}
-                onChoicesChange={agent.setChoices}
-                settingsOpen={settingsOpen}
-                onSettingsOpenChange={setSettingsOpen}
-                onCompact={canCompact ? () => agent.send("/compact") : undefined}
-                queue={agent.queue}
-                onRemoveQueued={agent.removeQueued}
-                returned={agent.returned}
-                insert={promptInsert}
-                cwd={cwd}
-                takesImages={session?.images ?? false}
-                pickers={{
-                  connectorName: agent.connector?.name ?? null,
-                  connectorId: agent.connector?.id ?? null,
-                  agentOptionId: agent.connector?.agentOption,
-                  options: session?.options ?? null,
-                  onOptionChange: agent.setOption,
-                  locked: !connected || running || pending,
-                }}
-                disabled={!connected}
-                running={running}
-                stopping={agent.stopping}
-                onStop={agent.stop}
-                onSubmit={agent.send}
-              />
-            </div>
-          </div>
-        </div>
-        {/* The changed files and their diffs; slides in from the right like the sessions panel
-            from the left. The gap before it is taken back while it is closed. Where it does not
-            fit beside the chat, it lies over the chat's right side instead, and fades in. */}
-        <div
-          inert={!panelOpen}
-          style={
-            {
-              "--changes-w": `min(${changesWidth}px, calc(100vw - ${changesReserved}px))`,
-              // In the messages' place: above the prompt area and the gap before it.
-              ...(overlay ? { bottom: promptAreaHeight + 16 } : {}),
-            } as React.CSSProperties
-          }
-          className={cn(
-            // In the messages' place: from where the chat starts (after the sessions panel and
-            // the gap) to the right edge, down to the prompt area.
-            overlay
-              ? cn("absolute top-0 right-0 z-20", sidebarOpen ? "left-72" : "left-0")
-              : "relative shrink-0 overflow-hidden",
-            !resizingChanges &&
-              (overlay
-                ? "transition-[opacity,left] duration-200 ease-out motion-reduce:transition-none"
-                : "transition-[width,margin-left,opacity] duration-200 ease-out motion-reduce:transition-none"),
-            overlay
-              ? !panelOpen && "pointer-events-none opacity-0"
-              : panelOpen
-                ? "w-[var(--changes-w)] opacity-100"
-                : "-ml-6 w-0 opacity-0"
-          )}
-        >
-          {/* As wide as the chat, it has nothing to resize. */}
-          {panelOpen && !overlay && (
-            <ResizeHandle
-              label="Resize the changes panel"
-              value={Math.min(changesWidth, maxChangesWidth())}
-              min={CHANGES_MIN_WIDTH}
-              max={maxChangesWidth()}
-              onDragStart={() => setResizingChanges(true)}
-              // The panel ends 80 px (the bar and its padding) from the right edge of the window.
-              onDrag={(x) => setChangesWidth(clampChangesWidth(window.innerWidth - PANEL_RIGHT_EDGE - x))}
-              onDragEnd={() => {
-                setResizingChanges(false)
-                saveChangesWidth(changesWidth)
-              }}
-              onStep={(delta) => {
-                const width = clampChangesWidth(Math.min(changesWidth, maxChangesWidth()) + delta)
-                setChangesWidth(width)
-                saveChangesWidth(width)
-              }}
-            />
-          )}
-          <div
-            className={cn(
-              "h-full",
-              overlay ? "w-full" : "w-[var(--changes-w)]",
-              !resizingChanges &&
-                "transition-transform duration-200 ease-out motion-reduce:transition-none",
-              !panelOpen && !overlay && "translate-x-full"
-            )}
-          >
-            <div className={cn("h-full", shownPanel !== "git" && "hidden")}>
-            {agent.changes && (
-              <ChangesPanel
-                tab={gitTab}
-                onTab={setGitTab}
-                // A new form after each commit: its message and ticks are used up.
-                key={`${agent.changesRepo}-${agent.commit.count}-${agent.stashResult.count}`}
-                changes={agent.changes}
-                touched={agent.touched}
-                diff={agent.diff}
-                commit={agent.commit}
-                locked={!connected || running}
-                onRequestDiff={agent.requestDiff}
-                discard={agent.discard}
-                onDiscard={agent.discardFiles}
-                onDiscardClear={agent.clearDiscard}
-                sync={{
-                  info: agent.gitSync,
-                  result: agent.syncResult,
-                  disabled: !connected || running,
-                  onSync: agent.sync,
-                  onClear: agent.clearSync,
-                }}
-                writtenMessage={writtenMessage}
-                writeState={writeState}
-                onWriteMessage={writeCommitMessage}
-                onCommit={commitFiles}
-                onCommitEdit={agent.clearCommit}
-                stashing={agent.stashResult.status === "working"}
-                onStash={agent.stashFiles}
-                stash={{
-                  stashes: agent.stashes,
-                  result: agent.stashResult,
-                  files: agent.commitFilesInfo,
-                  diff: agent.commitDiff,
-                  onRequestStashes: agent.requestStashes,
-                  onRequestCommit: agent.requestCommit,
-                  onRequestDiff: agent.requestCommitDiff,
-                  onAction: agent.stashAction,
-                  onClearResult: agent.clearStashResult,
-                }}
-                history={{
-                  log: agent.log,
-                  files: agent.commitFilesInfo,
-                  diff: agent.commitDiff,
-                  branch: agent.gitBranch,
-                  onRequestLog: agent.requestLog,
-                  onRequestCommit: agent.requestCommit,
-                  onRequestDiff: agent.requestCommitDiff,
-                }}
-                onClose={() => togglePanel("git")}
-                repo={
-                  agent.repos.length > 1 ? (
-                    <RepoSelect repos={agent.repos} selected={agent.selectedRepo} onSelect={agent.selectRepo} />
-                  ) : null
-                }
-              />
-            )}
-            </div>
-            {shownPanel === "files" && (
-              <FilesPanel
-                files={agent.workFiles}
-                cwd={cwd}
-                entries={entries}
-                subagents={agent.subagents}
-                running={running}
-                seen={agent.seenChanges}
-                contents={agent.fileContents}
-                onRequestFile={agent.requestFile}
-                onPin={agent.pinFile}
-                pinResult={agent.pinResult}
-                onMention={(text) => setPromptInsert((prev) => ({ text, count: (prev?.count ?? 0) + 1 }))}
-                onClose={() => togglePanel("files")}
-              />
-            )}
-            {shownPanel === "outline" && (
-              <OutlinePanel nav={nav} onClose={() => togglePanel("outline")} />
-            )}
-            {shownPanel === "subagent" && shownSubagent && (
-              <SubagentPanel
-                subagent={shownSubagent}
-                links={links}
-                onAnswerPermission={agent.answerPermission}
-                onStop={agent.stopSubagent}
-                onClose={() => togglePanel("subagent")}
-              />
-            )}
-            {terminalUsed && (
-              <div className={cn("h-full", activePanel !== "terminal" && "hidden")}>
-                <TerminalPanel
-                  cwd={cwd ?? ""}
-                  visible={activePanel === "terminal"}
-                  onClose={() => togglePanel("terminal")}
+            >
+              <div className="mx-auto w-full max-w-3xl">
+                {notifications.undecided && entries.length > 0 && (
+                  <NotificationPrompt setting={notifications} />
+                )}
+                {/* What the current reply is doing; the workspace and the limits are in the status bar. */}
+                {agent.plan.length > 0 && (
+                  <div className="flex min-w-0 items-center pb-1">
+                    <PlanButton plan={agent.plan} running={running} />
+                  </div>
+                )}
+                <PromptInput
+                  commands={agent.commands}
+                  usage={agent.usage}
+                  quota={agent.quota}
+                  choices={agent.choices}
+                  onChoicesChange={agent.setChoices}
+                  settingsOpen={settingsOpen}
+                  onSettingsOpenChange={setSettingsOpen}
+                  onCompact={canCompact ? () => agent.send("/compact") : undefined}
+                  queue={agent.queue}
+                  onRemoveQueued={agent.removeQueued}
+                  returned={agent.returned}
+                  insert={promptInsert}
+                  cwd={cwd}
+                  takesImages={session?.images ?? false}
+                  pickers={{
+                    connectorName: agent.connector?.name ?? null,
+                    connectorId: agent.connector?.id ?? null,
+                    agentOptionId: agent.connector?.agentOption,
+                    options: session?.options ?? null,
+                    onOptionChange: agent.setOption,
+                    locked: !connected || running || pending,
+                  }}
+                  disabled={!connected}
+                  running={running}
+                  stopping={agent.stopping}
+                  onStop={agent.stop}
+                  onSubmit={agent.send}
                 />
               </div>
+            </div>
+          </div>
+          {/* The open tab (Git, Files, Outline, a subagent, a terminal): the whole island below the
+              tabs, over the chat and its prompt, which come back with the Chat tab. */}
+          <div
+            inert={!panelOpen}
+            className={cn(
+              "absolute inset-0 z-20 bg-background transition-opacity duration-200 ease-out motion-reduce:transition-none",
+              !panelOpen && "pointer-events-none opacity-0"
             )}
+          >
+            <div className="h-full w-full">
+              <div className={cn("h-full", shownTab?.kind !== "git" && "hidden")}>
+              {agent.changes && (
+                <ChangesPanel
+                  tab={gitTab}
+                  onTab={setGitTab}
+                  // A new form after each commit: its message and ticks are used up.
+                  key={`${agent.changesRepo}-${agent.commit.count}-${agent.stashResult.count}`}
+                  changes={agent.changes}
+                  touched={agent.touched}
+                  diff={agent.diff}
+                  commit={agent.commit}
+                  locked={!connected || running}
+                  onRequestDiff={agent.requestDiff}
+                  discard={agent.discard}
+                  onDiscard={agent.discardFiles}
+                  onDiscardClear={agent.clearDiscard}
+                  sync={{
+                    info: agent.gitSync,
+                    result: agent.syncResult,
+                    disabled: !connected || running,
+                    onSync: agent.sync,
+                    onClear: agent.clearSync,
+                  }}
+                  writtenMessage={writtenMessage}
+                  writeState={writeState}
+                  onWriteMessage={writeCommitMessage}
+                  onCommit={commitFiles}
+                  onCommitEdit={agent.clearCommit}
+                  stashing={agent.stashResult.status === "working"}
+                  onStash={agent.stashFiles}
+                  stash={{
+                    stashes: agent.stashes,
+                    result: agent.stashResult,
+                    files: agent.commitFilesInfo,
+                    diff: agent.commitDiff,
+                    onRequestStashes: agent.requestStashes,
+                    onRequestCommit: agent.requestCommit,
+                    onRequestDiff: agent.requestCommitDiff,
+                    onAction: agent.stashAction,
+                    onClearResult: agent.clearStashResult,
+                  }}
+                  history={{
+                    log: agent.log,
+                    files: agent.commitFilesInfo,
+                    diff: agent.commitDiff,
+                    branch: agent.gitBranch,
+                    onRequestLog: agent.requestLog,
+                    onRequestCommit: agent.requestCommit,
+                    onRequestDiff: agent.requestCommitDiff,
+                  }}
+                  repo={
+                    agent.repos.length > 1 ? (
+                      <RepoSelect repos={agent.repos} selected={agent.selectedRepo} onSelect={agent.selectRepo} />
+                    ) : null
+                  }
+                />
+              )}
+              </div>
+              {shownTab?.kind === "files" && (
+                <FilesPanel
+                  files={agent.workFiles}
+                  cwd={cwd}
+                  entries={entries}
+                  subagents={agent.subagents}
+                  running={running}
+                  seen={agent.seenChanges}
+                  contents={agent.fileContents}
+                  onRequestFile={agent.requestFile}
+                  onPin={agent.pinFile}
+                  pinResult={agent.pinResult}
+                  onMention={(text) => setPromptInsert((prev) => ({ text, count: (prev?.count ?? 0) + 1 }))}
+                />
+              )}
+              {shownTab?.kind === "outline" && (
+                <OutlinePanel nav={nav} />
+              )}
+              {shownTab?.kind === "subagent" && shownTab.subagent && agent.subagents[shownTab.subagent] && (
+                <SubagentPanel
+                  subagent={agent.subagents[shownTab.subagent]}
+                  links={links}
+                  onAnswerPermission={agent.answerPermission}
+                  onStop={agent.stopSubagent}
+                />
+              )}
+              {/* One per terminal tab, mounted as long as the tab is open (also when another tab
+                  or another conversation is shown): the shell runs meanwhile. */}
+              {tabs.tabs.map(
+                (tab) =>
+                  tab.kind === "terminal" && (
+                    <div key={tab.id} className={cn("h-full", activeTab?.id !== tab.id && "hidden")}>
+                      <TerminalPanel
+                        cwd={cwd ?? ""}
+                        visible={activeTab?.id === tab.id}
+                      />
+                    </div>
+                  )
+              )}
+            </div>
           </div>
         </div>
       </div>
+      <RightBar
+        active={activePanel}
+        hasGit={hasRepo}
+        changed={changedCount}
+        filesWritten={filesWritten}
+        files={agent.workFiles.length}
+        subagents={subagentList.length}
+        subagentsWorking={subagentList.filter(isSubagentActive).length}
+        outline={hasPrompts}
+        onToggle={togglePanel}
+      />
       <SearchPalette
         open={searchOpen}
         onOpenChange={setSearchOpen}
@@ -933,6 +842,7 @@ export function App() {
     <StatusBar
       left={
         <>
+          {!isNew && folderPicker("status")}
           {/* The folder's own repository only: elsewhere a branch would belong to another folder. */}
           {agent.gitBranch && agent.folderRepo !== null && agent.selectedRepo === agent.folderRepo && (
             <BranchPicker
@@ -977,15 +887,5 @@ function chosenAfter(entries: Entry[], index: number) {
   return next?.role === "user" && next.choice ? next.text : undefined
 }
 
-/** The width of the window, kept up to date. */
-function useWindowWidth() {
-  const [width, setWidth] = useState(() => window.innerWidth)
-  useEffect(() => {
-    const update = () => setWidth(window.innerWidth)
-    window.addEventListener("resize", update)
-    return () => window.removeEventListener("resize", update)
-  }, [])
-  return width
-}
 
 export default App

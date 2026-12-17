@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { ArchiveIcon, GitCommitHorizontalIcon, HistoryIcon, Undo2Icon, WandSparklesIcon, XIcon } from "lucide-react"
+import { ArchiveIcon, GitCommitHorizontalIcon, HistoryIcon, Undo2Icon, WandSparklesIcon } from "lucide-react"
 
 import { STATUS } from "@/components/change-status"
 import {
@@ -59,21 +59,19 @@ const TAB_ICONS: Record<GitTab, typeof HistoryIcon> = {
 
 /**
  * The Git panel's header: the repository picker (when there are several), the tabs (with counts
- * where known), `children` (fetch / pull / push) and the close button. The tabs are icons.
+ * where known), `children` (fetch / pull / push) The tabs are icons.
  */
 function GitPanelHeader({
   tab,
   onTab,
   counts,
   repo,
-  onClose,
   children,
 }: {
   tab: GitTab
   onTab: (tab: GitTab) => void
   counts: Partial<Record<GitTab, number | undefined>>
   repo?: React.ReactNode
-  onClose: () => void
   children?: React.ReactNode
 }) {
   return (
@@ -119,9 +117,6 @@ function GitPanelHeader({
       </div>
       <div className="ml-auto flex items-center gap-0.5">
         {children}
-        <Button variant="ghost" size="icon-sm" aria-label="Close the Git panel" onClick={onClose}>
-          <XIcon />
-        </Button>
       </div>
     </header>
   )
@@ -300,7 +295,6 @@ interface ChangesPanelProps {
   stashing: boolean
   /** Stashes exactly these files, under this message (may be empty). */
   onStash: (files: string[], message: string) => void
-  onClose: () => void
   /** The repository picker, when the conversation has several (shown in the header). */
   repo?: React.ReactNode
   /** The tab shown. */
@@ -368,7 +362,6 @@ export function ChangesPanel({
   stash,
   stashing,
   onStash,
-  onClose,
   repo,
   tab,
   onTab,
@@ -545,14 +538,13 @@ export function ChangesPanel({
   return (
     <section
       aria-label="Changes"
-      className="flex h-full w-full min-w-0 flex-col overflow-hidden rounded-lg border bg-background"
+      className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-background"
     >
       <GitPanelHeader
         tab={tab}
         onTab={onTab}
         counts={{ changes: changes.files.length, stash: stash.stashes?.stashes.length }}
         repo={repo}
-        onClose={onClose}
       >
         {sync.info && (
           <SyncButtons
