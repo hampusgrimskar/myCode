@@ -7,7 +7,7 @@ Last updated: 2026-12-17
 
 ## Project goal
 
-my-code is a UI for coding agents (for example `kiro-cli`). It runs in the browser and as a
+Tango (formerly MyCode) is a UI for coding agents (for example `kiro-cli`). It runs in the browser and as a
 desktop app (Electron), sharing one React + shadcn/ui frontend. A local Node backend does the
 things a browser cannot: starting agent processes, file access, streaming output.
 
@@ -21,17 +21,17 @@ running reply can be stopped. Replies render as Markdown with syntax-highlighted
 choice (cards: Kiro CLI, Claude Code; the last one used is preselected, a start failure shows on its
 card) with the folder picker below it; the agent is fixed from the first prompt on, and the folder
 picker then moves to the top right. A left sidebar lists the sessions started in
-MyCode, of all agents and folders, from `~/.my-code/sessions.json`, each with its agent's name; one
+Tango, of all agents and folders, from `~/.tango/sessions.json`, each with its agent's name; one
 can be opened with its history (in its folder, with its agent), or a new one started. A folder change keeps the open session. A session left while it replies or waits for an answer works on in the background (spinner / amber dot in the sidebar) and can be opened again mid-reply. Subagents the agent starts show as cards in the conversation, their work in the right panel. Each conversation knows several repos (its folder's, those under it, and those the agent changes files in, also through shell commands); above the prompt the folder repo's branch (switchable, or a new one) and the uncommitted lines ("+x −y", per repo on hover), and a files icon with the number of files written outside git. The Git panel opens on Commit (tick files or blocks, message, Commit; "Generate message" asks the agent); Commit, History (commit graph, files and diffs of a commit) and Stash work on one repo with a picker, fetch / pull / push in its header. A Files panel lists the files outside git the agent wrote or read, and pinned ones, with their text. A bar at the right edge opens the Git panel, the Files panel or a Terminal (a real shell, always dark) in the same place. A file edit that asks permission shows
 its change in context above Allow/Deny. The prompt box has a `/` command menu, `@file` completion, image paste / drop / pick, and queues a message sent during a reply; the agent's plan opens from the row above it, the context % sits by the model picker with details (and Claude's plan limits) in the settings dialog. Sessions can be searched, renamed (from the header breadcrumb) and deleted, and forked from any turn (a fork icon under the turn); notifications tell when a reply is done or needs an answer. `npm run package` builds the installable app (AppImage / .deb, .dmg on macOS).
 
 | Area | State |
 |---|---|
-| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: full-width header with sidebar toggle and the MyCode logo (`components/logo.tsx`, follows the theme) on the left and the working-directory picker (`components/directory-picker.tsx`) on the right; a sliding session sidebar (`components/session-sidebar.tsx`) on its own shade (`--sidebar`, full height) with a cogwheel at its bottom left that opens the app settings (`components/app-settings.tsx`: General = theme and notifications, Models = star favourite models per agent from `~/.my-code/models.json`, Auto-approve); a scroll area up to the window's right edge with a centred `max-w-3xl` column for the conversation with Markdown replies (`components/markdown.tsx`; Mermaid and sandboxed HTML blocks in `components/rich-blocks.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), the agent choice in an empty conversation (`components/agent-choice.tsx`), prompt box ("Ask <agent>…") with the model and effort selects (`components/choice-select.tsx`), a cogwheel that opens the other options in a dialog (`components/session-settings.tsx`; `isMainOption` / `describeOption` in `lib/agent.ts`) and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
-| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in MyCode, kept in `session-store.ts` → `~/.my-code/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk/unstable`) starts the chosen connector (`connectors.ts`: `kiro-cli acp --agent-engine=v3`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.my-code/token`. |
+| `web/` | Vite + React 19 + Tailwind 4 + shadcn/ui (Base UI, nova preset). One chat page: full-width header with sidebar toggle and the Tango logo (`components/logo.tsx`, follows the theme) on the left and the working-directory picker (`components/directory-picker.tsx`) on the right; a sliding session sidebar (`components/session-sidebar.tsx`) on its own shade (`--sidebar`, full height) with a cogwheel at its bottom left that opens the app settings (`components/app-settings.tsx`: General = theme and notifications, Models = star favourite models per agent from `~/.tango/models.json`, Auto-approve); a scroll area up to the window's right edge with a centred `max-w-3xl` column for the conversation with Markdown replies (`components/markdown.tsx`; Mermaid and sandboxed HTML blocks in `components/rich-blocks.tsx`), tool call entries (`components/tool-call-entry.tsx`, permission buttons inside), auto-scroll while at the bottom, a spinner + shimmer "Thinking…" indicator (`components/thinking-indicator.tsx`), the agent choice in an empty conversation (`components/agent-choice.tsx`), prompt box ("Ask <agent>…") with the model and effort selects (`components/choice-select.tsx`), a cogwheel that opens the other options in a dialog (`components/session-settings.tsx`; `isMainOption` / `describeOption` in `lib/agent.ts`) and a Send/Stop button (`components/prompt-input.tsx`). State in `lib/agent.ts`. |
+| `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in Tango, kept in `session-store.ts` → `~/.tango/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk/unstable`) starts the chosen connector (`connectors.ts`: `kiro-cli acp --agent-engine=v3`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.tango/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 208 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Tests | `npm test` runs 211 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
@@ -41,15 +41,6 @@ _Nothing in progress._
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Rebrand with the Aurora kit** (user, 2026-12-17): the kit is in `brand/kit-aurora/` (read its
-   `README.md` first: colors violet `#8B5CF6`, teal `#2DD4BF`, ink `#121218`; which logo file for
-   which background; clear space and minimum size rules). Apply it to the app: the logo in
-   `web/src/components/logo.tsx` (light and dark versions), the favicon and `head.html` links in
-   `web/` (`icons/web/`), the Electron / package icons (`icons/app/`: `.icns` macOS, `.ico`
-   Windows, 512 px PNG Linux), the loading spinner (`animation/tango-spinner.svg`), the theme
-   colors in the Tailwind / shadcn tokens, and the README. Open question to ask first: the kit's
-   files are named "Tango" while the app is called MyCode; is the name changing too?
-
 1. **Agent-set views** (user, 2026-12-16): the agent switches the UI to fit the work, with a
    ```view block like the ```title one (e.g. `{"type": "spec", "path": "docs/auth-spec.md"}`),
    described in a note in `server/prompts/`. Ideas: `spec` (chat left, rendered doc right, comments
@@ -58,7 +49,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
    view is told to the agent every turn; the agent gives type + data, never layout; views we can
    infer (opening a .pptx) need no block. Start with `spec`, to see whether agents switch at the
    right time; `slides` last.
-2. **Two servers share `~/.my-code/sessions.json`** (found 2026-12-13): each keeps its own copy in memory and rewrites the whole file, so a session started in the dev server disappeared from the sidebar when the installed app saved. Fix: re-read and merge before writing (or write per-session entries).
+2. **Two servers share `~/.tango/sessions.json`** (found 2026-12-13): each keeps its own copy in memory and rewrites the whole file, so a session started in the dev server disappeared from the sidebar when the installed app saved. Fix: re-read and merge before writing (or write per-session entries).
 3. **`npm run typecheck -w web` checks nothing** (found 2026-12-14): `web/tsconfig.json` has `files: []` with references, so `tsc --noEmit` there does not check the app; use `tsc -b` or `-p tsconfig.app.json`.
 4. **Choices, follow-ups** (not decided): Claude Code's own AskUserQuestion through ACP form elicitation in the same card; a text fallback for Kiro's plan-agent format (`[1]: … a. b. c.`).
 5. **Flaky test** (found 2026-12-16, fails about 1 in 4 on master): "fork at Kiro's message ids"
@@ -124,8 +115,14 @@ Ordered by priority. Pick from the top unless the user says otherwise.
     (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`).
 22. **macOS app** (waiting for a Mac; user has none now): run the "Desktop apps" workflow, try the `.dmg`, decide on signing / notarization. The AppImage is untested too.
 
+- **Failing test: "fork at Kiro's message ids"** (found 2026-12-17): fails in the full `npm test`
+  run, passes alone; fails on master too, so not caused by the Tango rename.
+- **Rename the GitHub repo to tango?** (2026-12-17): the repo is still `hampusgrimskar/myCode`
+  (`homepage` in `scripts/package.mjs`, the local folder name). Ask the user.
+
 ## Done
 
+- 2026-12-17: Rebrand MyCode to Tango with the Aurora kit (user; [#99](https://github.com/hampusgrimskar/myCode/pull/99)). Names in UI, prompts, docs, packages `@tango/*`, `TANGO_*` env vars, `<tango-context>` tag (old tag still hidden in history and search). `~/.my-code` is copied to `~/.tango` on first start (`server/src/data-dir.ts`), localStorage keys and Electron's `Local Storage` copied too. Kit logo (`components/logo.tsx`), favicon and manifest, desktop icons (png, icns, ico, Linux 16-512 px in `desktop/assets/linux/`), `TangoSpinner` for agent work, violet and ink theme tokens, README header. Verified: build, typecheck, lint, 210 of 211 tests (the fork test fails on master too), light and dark screenshots, user installed the .deb and sees the icon. Not seen: the spinner running.
 - 2026-12-16: Files written by scripts show in the Files panel (user): a watcher for the session's folder and a ```files block from the agent for the rest; prompt notes split into `behaviour.md`, `files-note.md` and `interactive-replies.md`. 208 tests (one known flaky); tracking checked with real Claude Code, not with Kiro. PR #95.
 - 2026-12-16: Syntax highlighting runs in a Web Worker (user: a 97 KB Java file in a commit was not coloured because of the 60,000 character limit). `lib/highlight.worker.ts` loads Shiki and the grammars and tokenizes 1,000 lines at a time, each chunk continuing from the previous one's grammar state, and posts each chunk back; `highlight()` in `lib/highlight.ts` talks to it (`highlight-protocol.ts`, language names in `highlight-languages.ts`) and takes an `AbortSignal`; `use-highlight.ts` shows partial results (`code` = the part covered), so the rest of a large file is plain until its chunk arrives. Limit raised to 1,000,000 characters; lines over 20,000 characters stay plain. Typecheck and eslint clean, build emits the worker; measured in the dev app: the 97,477 character file took 81 ms in 3 chunks. Not checked: the Electron window, the packaged app, a diff edited while a large file is being coloured (the tail past line 1,000 is plain until the new chunks arrive), CRLF files (still not coloured: `tokensFor` compares text with `\r` removed).
 - 2026-12-15: Removed the Review tab (user: reviewing in Commit is easier). The Git panel opens on Commit; `review-panel.tsx`, `reviewDiffs` and `requestReviewDiff` are gone (the server still answers `get_diff` with a `repo`, unused). `change-origin.ts` stays for the Files panel. The repo picker (`RepoSelect`, shown with 2+ repos) moved to the left of the tabs, 10rem wide with a divider, so the tabs keep their place across repos; its tooltip shows the full path. 199 server tests; typecheck, lint, build clean. Not checked in the running app. "Write message" is now "Generate message" (wand-sparkles icon); it and Stash are muted grey like the model picker. The Git panel tabs are icons with their counts and a tooltip (commit, clock, box); below a 520px panel width (container query on the header) the picker is 7rem. History: a click on a commit replaces the graph with the commit (its row with a close button, the full message from `commit_files.message` (`git log -1 --format=%B`), the full hash, then files and diffs on the rest of the height); close returns to the graph at its scroll position. The draggable list/commit split (`my-code.historySplit`) is removed. The file list above a diff has a drag bar (`SplitHandle`, arrow keys too) in Commit (`my-code.commitFileList`, default 35%) and in History / Stash (`CommitView`, `my-code.commitViewFileList`, default 25%); it sets the list's maximum height, so a short list stays short. One-column diffs in Commit, History and Stash wrap long lines by default; a wrap toggle (`WrapToggle`, `my-code.diffWrap`) next to the side-by-side one turns it off (hidden in side by side, which always wraps). Narrower diff gutter (all diffs, edit preview too): the line number column fits the file's largest number plus 12px (`ch` units), the sign column 12px, the block checkbox column 20px (user tried 8 / 10 / 16px: too tight). Settings, General: "Code font size" 8–14 px (`codeSize` in settings.json, `my-code.code-size` locally, default 12) sets `--code-size` on the page; diffs (all, edit preview too) and code blocks in replies use it, the diff line height scales with it. PR #92.
@@ -221,6 +218,15 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-12: Electron builds: `npm run package` (AppImage + .deb, .dmg on macOS), manual "Desktop apps" workflow, login-shell PATH, single instance, fixed port 41730. Linux packages built and the unpacked app smoke-tested; not yet installed or tried on macOS. PR #59.
 
 ## Decisions
+
+- **Old data is copied, not moved, on the rename to Tango** (2026-12-17): an installed MyCode can
+  run next to Tango and keeps using `~/.my-code` (moving it broke the running app once). Only
+  Electron's `Local Storage` folder is copied, not the whole profile: its lock files would make
+  Tango think it already runs.
+- **Brand spinner only for agent work** (2026-12-17): `TangoSpinner` (16px, the kit's minimum)
+  where the agent works; git, search and other waits keep the plain `Spinner`.
+- **Light mode primary is violet `#7C3AED`, dark mode `#8B5CF6`** (2026-12-17): white text on
+  `#8B5CF6` is about 4.2:1, under 4.5:1; the logo keeps the kit colors.
 
 - **No Review tab** (user, 2026-12-15, after trying it): reviewing in Commit is easier, one repo
   at a time with the file list visible beside the open diff. Review (all repos in one list, Viewed

@@ -526,7 +526,7 @@ export function ChangesPanel({
   const scroller = useRef<HTMLDivElement>(null)
   // The file list's share of the height above the commit form (at most; a short list takes less).
   const listArea = useRef<HTMLDivElement>(null)
-  const [listSplit, setListSplit, storeListSplit] = useStoredSplit("my-code.commitFileList", 0.35, 0.08, 0.85)
+  const [listSplit, setListSplit, storeListSplit] = useStoredSplit("tango.commitFileList", 0.35, 0.08, 0.85)
   const scrolledFor = useRef<string | null>(null)
   useEffect(() => {
     const el = scroller.current

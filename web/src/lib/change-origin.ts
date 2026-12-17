@@ -1,6 +1,6 @@
 import type { ChatEntry, SeenChange, Subagent } from "@/lib/agent"
 
-/** Which turn of the conversation changed a file, as far as MyCode saw it. */
+/** Which turn of the conversation changed a file, as far as Tango saw it. */
 export interface ChangeOrigin {
   /** 1 = the turn after the first prompt. */
   turn: number

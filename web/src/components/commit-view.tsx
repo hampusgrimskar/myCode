@@ -61,7 +61,7 @@ export function CommitView({
 
   // The file list's share of the height (at most; a short list takes less).
   const area = useRef<HTMLDivElement>(null)
-  const [listSplit, setListSplit, storeListSplit] = useStoredSplit("my-code.commitViewFileList", 0.25, 0.08, 0.85)
+  const [listSplit, setListSplit, storeListSplit] = useStoredSplit("tango.commitViewFileList", 0.25, 0.08, 0.85)
   const [whole, setWhole] = useWholeFile()
   const [split, setSplit] = useSideBySide()
   const [wrap, setWrap] = useWrap()

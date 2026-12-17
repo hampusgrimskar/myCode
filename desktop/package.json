@@ -1,5 +1,5 @@
 {
-  "name": "@my-code/desktop",
+  "name": "@tango/desktop",
   "private": true,
   "version": "0.0.1",
   "type": "module",
@@ -11,7 +11,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@my-code/server": "*"
+    "@tango/server": "*"
   },
   "devDependencies": {
     "@types/node": "24.19.4",

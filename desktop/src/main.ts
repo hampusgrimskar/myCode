@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, statSync } from "node:fs"
+import { cpSync, existsSync, statSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron"
-import { loadOrCreateToken, startServer, type RunningServer } from "@my-code/server"
+import { loadOrCreateToken, copyOldDataDir, startServer, type RunningServer } from "@tango/server"
 
 // Set by `npm run dev:desktop` so the window uses Vite's dev server (hot reload).
 const devServerUrl = process.env.VITE_DEV_SERVER_URL
@@ -12,10 +12,20 @@ const devServerUrl = process.env.VITE_DEV_SERVER_URL
 // Protocol so Playwright can attach to the app window. Chromium binds it to
 // 127.0.0.1 only, but any local process can then fully control the app, so this
 // is never enabled unless the variable is set.
-const remoteDebuggingPort = process.env.MY_CODE_REMOTE_DEBUGGING_PORT
+const remoteDebuggingPort = process.env.TANGO_REMOTE_DEBUGGING_PORT
 if (remoteDebuggingPort) {
   app.commandLine.appendSwitch("remote-debugging-port", remoteDebuggingPort)
   app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1")
+}
+
+// Electron keeps the page's storage (panel widths, the token) in a folder named after the app.
+// Before the rename to Tango that folder had the old name: copy its localStorage over, once,
+// before Electron opens the new folder. Only that: an installed MyCode may still run, and its
+// profile has lock files that would make this app think it is already running.
+const oldUserData = path.join(app.getPath("appData"), app.isPackaged ? "MyCode" : "@my-code/desktop")
+const oldLocalStorage = path.join(oldUserData, "Local Storage")
+if (existsSync(oldLocalStorage) && !existsSync(app.getPath("userData"))) {
+  cpSync(oldLocalStorage, path.join(app.getPath("userData"), "Local Storage"), { recursive: true })
 }
 
 let server: RunningServer | undefined
@@ -67,7 +77,7 @@ async function createWindow(url: string) {
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
-    title: "MyCode",
+    title: "Tango",
     icon: iconPath(),
     webPreferences: {
       preload: path.resolve(import.meta.dirname, "preload.cjs"),
@@ -143,6 +153,7 @@ app.whenReady().then(async () => {
   // Dev: fixed port 3001, which Vite proxies /api and /ws to.
   // Otherwise: also serving the built web UI (see startAppServer for the port).
   if (app.isPackaged) useShellPath()
+  copyOldDataDir()
   const token = await loadOrCreateToken()
   server = devServerUrl ? await startServer({ port: 3001, token }) : await startAppServer(token)
 

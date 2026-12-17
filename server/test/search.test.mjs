@@ -7,7 +7,7 @@ import { after, before, describe, test } from "node:test"
 import { messageOf, searchContent } from "../dist/search.js"
 import { startServer } from "../dist/index.js"
 
-const NOTE = "<my-code-context>Hidden note about title and search.</my-code-context>\n\n"
+const NOTE = "<tango-context>Hidden note about title and search.</tango-context>\n\n"
 
 const session = (connectorId, sessionId, cwd, updatedAt) => ({
   connectorId,
@@ -19,7 +19,7 @@ const session = (connectorId, sessionId, cwd, updatedAt) => ({
 })
 
 describe("messageOf", () => {
-  test("reads Kiro prompts and replies, and hides MyCode's notes", () => {
+  test("reads Kiro prompts and replies, and hides Tango's notes", () => {
     const prompt = JSON.stringify({ kind: "Prompt", data: { content: [{ kind: "text", data: NOTE + "hello kiro" }] } })
     assert.deepEqual(messageOf("kiro", prompt), { role: "user", text: "hello kiro" })
     const reply = JSON.stringify({
@@ -33,6 +33,9 @@ describe("messageOf", () => {
   test("reads Kiro V3 messages: the user's text and what the agent says, not its reasoning", () => {
     const line = (payload) => JSON.stringify({ id: "x", timestamp: "t", payload })
     assert.deepEqual(messageOf("kiro", line({ type: "user", content: NOTE + "question" })), { role: "user", text: "question" })
+    // Sessions from before the rename to Tango have the old tag.
+    const oldNote = "<my-code-context>An older note.</my-code-context>\n\n"
+    assert.deepEqual(messageOf("kiro", line({ type: "user", content: oldNote + NOTE + "question" })), { role: "user", text: "question" })
     assert.deepEqual(messageOf("kiro", line({ type: "assistant", operationType: "Say", content: "answer" })), {
       role: "agent",
       text: "answer",
@@ -66,7 +69,7 @@ describe("searchContent", () => {
     session("kiro", "gone", "/work/a", "2026-12-09T10:00:00Z"),
   ]
   before(async () => {
-    dir = await mkdtemp(path.join(os.tmpdir(), "my-code-search-"))
+    dir = await mkdtemp(path.join(os.tmpdir(), "tango-search-"))
     roots = { kiro: path.join(dir, "kiro"), claude: path.join(dir, "claude") }
     await mkdir(path.join(roots.kiro, "cli"), { recursive: true })
     await mkdir(path.join(roots.kiro, "abc123", "v3sess"), { recursive: true })
@@ -127,7 +130,7 @@ describe("/api/search", () => {
   let dir
   let server
   before(async () => {
-    dir = await mkdtemp(path.join(os.tmpdir(), "my-code-search-api-"))
+    dir = await mkdtemp(path.join(os.tmpdir(), "tango-search-api-"))
     await mkdir(path.join(dir, "kiro", "cli"), { recursive: true })
     await writeFile(
       path.join(dir, "kiro", "cli", "s1.jsonl"),

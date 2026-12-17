@@ -16,7 +16,7 @@ const root = path.resolve(import.meta.dirname, "..")
 const stateDir = path.join(root, ".agent")
 const stateFile = path.join(stateDir, "app.json")
 // Created by the server on first start (same path as DEFAULT_TOKEN_FILE in server/src/token.ts).
-const tokenFile = path.join(os.homedir(), ".my-code", "token")
+const tokenFile = path.join(os.homedir(), ".tango", "token")
 
 const WEB_URL = "http://localhost:5173"
 const API_URL = "http://127.0.0.1:3001/api/health"
@@ -33,7 +33,7 @@ const MODES = {
   desktop: {
     script: "dev:desktop",
     // Read by desktop/src/main.ts: exposes the Chrome DevTools Protocol on 127.0.0.1.
-    env: { MY_CODE_REMOTE_DEBUGGING_PORT: String(CDP_PORT) },
+    env: { TANGO_REMOTE_DEBUGGING_PORT: String(CDP_PORT) },
     checks: [WEB_URL, API_URL, `${CDP_URL}/json/version`],
     info: { url: WEB_URL, cdp: CDP_URL },
   },

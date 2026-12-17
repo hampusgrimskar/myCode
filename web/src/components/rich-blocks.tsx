@@ -132,7 +132,7 @@ function previewDocument(html: string, dark: boolean) {
 <html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:">
 <style>:root{color-scheme:${dark ? "dark" : "light"}}html,body{background:transparent}body{margin:0;padding:12px;font:14px/1.5 system-ui,sans-serif}</style>
-<script>addEventListener("DOMContentLoaded",function(){var b=document.body;function post(){parent.postMessage({myCodeHeight:Math.ceil(b.getBoundingClientRect().height)},"*")}new ResizeObserver(post).observe(b);post()})</script>
+<script>addEventListener("DOMContentLoaded",function(){var b=document.body;function post(){parent.postMessage({tangoHeight:Math.ceil(b.getBoundingClientRect().height)},"*")}new ResizeObserver(post).observe(b);post()})</script>
 </head><body>${html}</body></html>`
 }
 
@@ -150,7 +150,7 @@ export function HtmlBlock({ code }: { code: string }) {
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frameRef.current?.contentWindow) return
-      const value = Number((event.data as { myCodeHeight?: unknown } | null)?.myCodeHeight)
+      const value = Number((event.data as { tangoHeight?: unknown } | null)?.tangoHeight)
       if (Number.isFinite(value)) setHeight(Math.min(Math.max(value, 24), MAX_HTML_HEIGHT))
     }
     window.addEventListener("message", onMessage)

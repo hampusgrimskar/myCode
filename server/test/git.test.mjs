@@ -35,7 +35,7 @@ const git = (cwd, ...args) =>
 describe("gitBranch", () => {
   let dir
   before(async () => {
-    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-git-")))
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-git-")))
   })
   after(() => rm(dir, { recursive: true, force: true }))
 
@@ -88,7 +88,7 @@ describe("gitBranch", () => {
 describe("gitStatus and gitDiff", () => {
   let dir
   before(async () => {
-    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-changes-")))
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-changes-")))
   })
   after(() => rm(dir, { recursive: true, force: true }))
 
@@ -182,7 +182,7 @@ describe("gitStatus and gitDiff", () => {
 describe("gitCommit", () => {
   let dir
   before(async () => {
-    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-commit-")))
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-commit-")))
   })
   after(() => rm(dir, { recursive: true, force: true }))
 
@@ -264,7 +264,7 @@ describe("history", () => {
   let dir
   let repo
   before(async () => {
-    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-history-")))
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-history-")))
     repo = path.join(dir, "repo")
     await mkdir(repo)
     git(repo, "init", "--quiet", "--initial-branch=main")
@@ -357,7 +357,7 @@ describe("history", () => {
 describe("gitCreateBranch", () => {
   let dir
   before(async () => {
-    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-newbranch-")))
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-newbranch-")))
   })
   after(() => rm(dir, { recursive: true, force: true }))
 
@@ -391,7 +391,7 @@ describe("gitCreateBranch", () => {
 describe("pull and push", () => {
   let dir, remote, a, b
   before(async () => {
-    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-sync-")))
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-sync-")))
     remote = path.join(dir, "remote.git")
     a = path.join(dir, "a")
     b = path.join(dir, "b")
@@ -454,7 +454,7 @@ describe("pull and push", () => {
 describe("fetch and remote branches", () => {
   let dir, remote, a, b
   before(async () => {
-    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-remote-")))
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-remote-")))
     remote = path.join(dir, "remote.git")
     a = path.join(dir, "a")
     b = path.join(dir, "b")
@@ -516,7 +516,7 @@ describe("fetch and remote branches", () => {
 describe("stash", () => {
   let dir, repo
   before(async () => {
-    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-stash-")))
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-stash-")))
     repo = path.join(dir, "repo")
     await mkdir(repo)
     git(repo, "init", "--quiet", "--initial-branch=main")
@@ -579,7 +579,7 @@ describe("stash", () => {
 describe("gitDiscard", () => {
   let dir
   before(async () => {
-    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-discard-")))
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-discard-")))
   })
   after(() => rm(dir, { recursive: true, force: true }))
 
@@ -650,7 +650,7 @@ describe("gitDiscard", () => {
 describe("gitCommit with parts", () => {
   let dir
   before(async () => {
-    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-parts-")))
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-parts-")))
   })
   after(() => rm(dir, { recursive: true, force: true }))
 
@@ -719,7 +719,7 @@ describe("gitCommit with parts", () => {
 describe("several repositories", () => {
   let dir
   before(async () => {
-    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-repos-")))
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-repos-")))
     for (const repo of ["one", "group/two", "group/deep/three", "node_modules/dep", ".hidden/four"]) {
       await mkdir(path.join(dir, repo), { recursive: true })
       git(path.join(dir, repo), "init", "--quiet", "--initial-branch=main")

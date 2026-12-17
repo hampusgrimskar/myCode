@@ -62,10 +62,10 @@ function shellEnvironment(): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue
-    if (key.startsWith("npm_") || key === "INIT_CWD" || key.startsWith("MY_CODE_")) continue
+    if (key.startsWith("npm_") || key === "INIT_CWD" || key.startsWith("TANGO_")) continue
     env[key] = value
   }
-  return { ...env, TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "MyCode" }
+  return { ...env, TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "Tango" }
 }
 
 export function handleTerminalSocket(socket: WebSocket, options: { cwd: string }) {

@@ -1,4 +1,9 @@
-# MyCode
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/kit-aurora/icons/github/readme-header-dark.png">
+  <img alt="Tango" src="brand/kit-aurora/icons/github/readme-header-light.png" width="640">
+</picture>
+
+# Tango
 UI for coding agents
 
 Runs in the browser or as a desktop app (Electron), sharing one React + shadcn/ui frontend.
@@ -40,15 +45,22 @@ Run from the repo root:
 `.deb` on Linux, a `.dmg` on macOS. The "Desktop apps" workflow on GitHub (run by hand) builds
 both. Claude Code is included; Kiro CLI has to be installed, and is found through your shell's PATH.
 
-- **Linux:** `sudo apt install ./out/release/my-code_*_amd64.deb`. On Ubuntu 24.04 the AppImage may
+- **Linux:** `sudo apt install ./out/release/tango_*_amd64.deb`. On Ubuntu 24.04 the AppImage may
   refuse to start because of the sandbox restriction; prefer the `.deb`.
-- **macOS:** open the `.dmg` and drag MyCode to Applications. It is not notarized, so the first
+- **macOS:** open the `.dmg` and drag Tango to Applications. It is not notarized, so the first
   start has to be allowed in System Settings → Privacy & Security.
+
+Tango was called MyCode before. Its first start copies `~/.my-code` (sessions, settings, token)
+to `~/.tango` when `~/.tango` does not exist yet; the old folder stays. The new app installs next to
+the old one, so remove MyCode yourself: `sudo apt remove my-code` on Linux, or drag MyCode from
+Applications to the Trash on macOS.
+
+The logos, icons and colors come from the Aurora brand kit in `brand/kit-aurora/` (see its README).
 
 ## Access token
 
 The server only accepts `/api/*` and `/ws` requests that carry a secret token, so other web pages
-and programs cannot use it. The token is created on first start in `~/.my-code/token` (readable
+and programs cannot use it. The token is created on first start in `~/.tango/token` (readable
 only by you); delete the file to rotate it. In browser mode, open the link the server prints on
 startup (`Open http://...#token=...`); the UI stores the token and removes it from the address bar.
 The desktop app passes it to its window automatically.

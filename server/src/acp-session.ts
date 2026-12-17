@@ -229,7 +229,7 @@ export type AgentEvent =
 /**
  * Kiro's id of one user message, with a hash of the message's text. `session/fork` with the id
  * keeps the conversation up to and including that message's turn. Kiro reports the ids only while
- * a prompt runs, not in a replayed history, so MyCode stores them and finds them again by the hash.
+ * a prompt runs, not in a replayed history, so Tango stores them and finds them again by the hash.
  */
 export interface MessageId {
   id: string
@@ -379,7 +379,7 @@ class TurnLog {
   }
 }
 
-const CLIENT_INFO = { name: "my-code", version: "0.0.1" }
+const CLIENT_INFO = { name: "tango", version: "0.0.1" }
 
 /**
  * Kiro V3 tools (`_meta.kiro.toolId`) it runs on its own, not for the user's request: right after

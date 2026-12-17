@@ -27,7 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { Spinner } from "@/components/ui/spinner"
+import { TangoSpinner } from "@/components/tango-spinner"
 import type { ConnectorInfo, SavedSession } from "@/lib/agent"
 import { cn } from "@/lib/utils"
 
@@ -75,7 +75,7 @@ function useNow() {
 }
 
 /** Where the folders folded in the list are remembered (their paths, or RECENT_ID). */
-const FOLDED_KEY = "my-code.folded-folders"
+const FOLDED_KEY = "tango.folded-folders"
 
 /** The Recents group, in the folded list (no folder path starts with a NUL). */
 const RECENT_ID = "\u0000recent"
@@ -98,7 +98,7 @@ const DEFAULT_BRANCHES = new Set(["main", "master"])
 const CONTEXT_SHOWN_FROM = 70
 
 /**
- * The sessions started in MyCode, of all agents and folders: Recents (the newest of all folders)
+ * The sessions started in Tango, of all agents and folders: Recents (the newest of all folders)
  * first, then grouped by folder: the current folder first, then the folder with the newest
  * session; newest first within each.
  */
@@ -287,7 +287,7 @@ export function SessionSidebar({
                               <span className="sr-only">{agentName},</span>
                               {session.state === "running" ? (
                                 <span className="flex shrink-0 items-center gap-1">
-                                  <Spinner className="size-3 motion-reduce:animate-none" aria-hidden />
+                                  <TangoSpinner aria-hidden />
                                   Working…
                                 </span>
                               ) : session.state === "waiting" ? (

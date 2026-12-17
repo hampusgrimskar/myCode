@@ -10,7 +10,7 @@ const STATUS_WORD: Record<ChangedFile["status"], string> = {
 
 /** Marks a request that the UI shows as a one-line note, not as a message of the user. */
 const REQUEST =
-  /^<my-code-request kind="commit-message" files="(\d+)">[\s\S]*<\/my-code-request>\s*$/
+  /^<(?:tango|my-code)-request kind="commit-message" files="(\d+)">[\s\S]*<\/(?:tango|my-code)-request>\s*$/
 
 /**
  * The note shown in the chat instead of a commit message request (also when a session is
@@ -47,7 +47,7 @@ export function commitMessagePrompt(files: ChangedFile[]): string {
       "without a final period and, unless the change is small, a blank line and a few short lines on " +
       "what changed and why. Do not commit anything.",
   ].join("\n\n")
-  return `<my-code-request kind="commit-message" files="${files.length}">\n${request}\n</my-code-request>`
+  return `<tango-request kind="commit-message" files="${files.length}">\n${request}\n</tango-request>`
 }
 
 /**

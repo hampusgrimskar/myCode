@@ -38,7 +38,7 @@ export function AgentChoice({
 }: AgentChoiceProps) {
   return (
     <div className="flex flex-col items-center gap-6 py-8 text-center">
-      <Logo className="h-8 w-auto text-muted-foreground/60" />
+      <Logo className="h-8 w-auto" />
       <div className="flex flex-col gap-1">
         <h2 className="text-base font-medium">Start a conversation</h2>
         <p className="text-muted-foreground">

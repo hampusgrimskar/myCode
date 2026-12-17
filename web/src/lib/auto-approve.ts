@@ -16,7 +16,7 @@ export const AUTO_KINDS = [
     id: "other",
     name: "Other tools",
     description:
-      "Tools of no other kind. MyCode cannot tell which MCP server a Kiro tool belongs to, so Kiro's MCP tools may be in this group.",
+      "Tools of no other kind. Tango cannot tell which MCP server a Kiro tool belongs to, so Kiro's MCP tools may be in this group.",
   },
 ] as const
 
@@ -30,7 +30,7 @@ export interface AutoApproveRules {
 
 export const NO_RULES: AutoApproveRules = { kinds: [], mcp: {} }
 
-/** Shown as the answer of a request MyCode approved by its rules (the server sends `auto`). */
+/** Shown as the answer of a request Tango approved by its rules (the server sends `auto`). */
 export const AUTO_ANSWER = "automatic"
 
 const KIND_IDS: readonly string[] = AUTO_KINDS.map((k) => k.id)

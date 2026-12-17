@@ -42,8 +42,9 @@ const CONTEXT = 50
 /** Sessions read at the same time. */
 const CONCURRENCY = 8
 
-/** The notes MyCode puts before a prompt (see choicesNote and folderNote in agent-socket.ts). */
-const NOTES = /^(?:<my-code-context>[\s\S]*?<\/my-code-context>\s*)+/
+/** The notes Tango puts before a prompt (see choicesNote and folderNote in agent-socket.ts). */
+// my-code-context: the tag before the rename to Tango, still in older sessions.
+const NOTES = /^(?:<(tango|my-code)-context>[\s\S]*?<\/\1-context>\s*)+/
 
 interface Message {
   role: "user" | "agent"

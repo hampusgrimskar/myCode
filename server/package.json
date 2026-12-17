@@ -1,5 +1,5 @@
 {
-  "name": "@my-code/server",
+  "name": "@tango/server",
   "private": true,
   "version": "0.0.1",
   "type": "module",
@@ -12,7 +12,7 @@
     }
   },
   "scripts": {
-    "dev": "cross-env MY_CODE_UI_URL=http://localhost:5173 tsx watch src/main.ts",
+    "dev": "cross-env TANGO_UI_URL=http://localhost:5173 tsx watch src/main.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/main.js",
     "test": "tsc -p tsconfig.json && node --test \"test/*.test.mjs\"",

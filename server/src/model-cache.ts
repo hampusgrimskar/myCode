@@ -1,15 +1,15 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
-import os from "node:os"
 import path from "node:path"
+import { DATA_DIR } from "./data-dir.js"
 
 import type { Choice } from "./acp-session.js"
 
 /** Where the agents' model lists are kept. */
-export const DEFAULT_MODELS_FILE = path.join(os.homedir(), ".my-code", "models.json")
+export const DEFAULT_MODELS_FILE = path.join(DATA_DIR, "models.json")
 /** Where the agents' lists of their own global agent configs are kept. */
-export const DEFAULT_AGENTS_FILE = path.join(os.homedir(), ".my-code", "agents.json")
+export const DEFAULT_AGENTS_FILE = path.join(DATA_DIR, "agents.json")
 
-/** The values of one setting an agent offered the last time MyCode asked it. */
+/** The values of one setting an agent offered the last time Tango asked it. */
 export interface ChoiceList {
   choices: Choice[]
   /** ISO 8601 time the agent reported them. */

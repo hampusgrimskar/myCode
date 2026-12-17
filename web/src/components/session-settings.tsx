@@ -135,7 +135,7 @@ export function SessionSettings({
             <div className="min-w-0">
               <div className="font-medium">Interactive replies</div>
               <div className="text-muted-foreground text-xs">
-                MyCode tells the agent, with every message, how to ask you to choose between
+                Tango tells the agent, with every message, how to ask you to choose between
                 options or type a value, offer quick replies and name the conversation, so they
                 show as buttons and fields. For all conversations.
               </div>

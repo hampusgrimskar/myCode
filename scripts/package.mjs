@@ -22,34 +22,39 @@ for (const dir of ["desktop/assets", "web/dist", "server/dist", "server/prompts"
   cpSync(path.join(root, dir), path.join(staged, dir), { recursive: true })
 }
 mkdirSync(path.join(staged, "build"))
-// Linux (and Windows) show the icon as it is: the logo on its rounded plate. macOS adds its own plate
-// to an app icon, so its bundle gets the logo alone (a plated one would end up plate in plate).
-cpSync(path.join(root, "desktop/assets/icon.png"), path.join(staged, "build/icon.png"))
-cpSync(path.join(root, "desktop/assets/icon-black.png"), path.join(staged, "build/icon-mac.png"))
+// The app icons of the Aurora kit (brand/kit-aurora/icons/app): the symbol on its rounded plate,
+// with the margin macOS expects. electron-builder picks build/icon.png (Linux), icon.icns (macOS)
+// and icon.ico (Windows) by their names. Linux gets a folder of sizes up to 512 px instead: from a
+// single 1024 px PNG it installs only hicolor/1024x1024, a size the hicolor theme does not list, so
+// GNOME cannot find the icon and shows a gear.
+for (const file of ["icon.png", "icon.icns", "icon.ico"]) {
+  cpSync(path.join(root, "desktop/assets", file), path.join(staged, "build", file))
+}
+cpSync(path.join(root, "desktop/assets/linux"), path.join(staged, "build/icons"), { recursive: true })
 const main = readFileSync(path.join(root, "desktop/dist/main.js"), "utf8")
 writeFileSync(
   path.join(staged, "desktop/dist/main.js"),
-  main.replace('"@my-code/server"', '"../../server/dist/index.js"')
+  main.replace('"@tango/server"', '"../../server/dist/index.js"')
 )
 cpSync(path.join(root, "desktop/dist/preload.cjs"), path.join(staged, "desktop/dist/preload.cjs"))
 
 const manifest = {
-  name: "my-code",
-  productName: "MyCode",
+  name: "tango",
+  productName: "Tango",
   version: desktop.version,
   description: "A UI for coding agents",
   homepage: "https://github.com/hampusgrimskar/myCode",
-  author: { name: "MyCode", email: "noreply@example.com" },
+  author: { name: "Tango", email: "noreply@example.com" },
   type: "module",
   main: "desktop/dist/main.js",
   // Lets Linux desktops tie the window to the launcher entry.
-  desktopName: "my-code.desktop",
+  desktopName: "tango.desktop",
   dependencies: server.dependencies,
   // npm blocks dependencies' install scripts unless approved. node-pty needs its own on Linux,
   // where it has no prebuilt binary and must be compiled, so pass on the root's approvals.
   allowScripts: rootManifest.allowScripts,
   build: {
-    appId: "dev.mycode.app",
+    appId: "dev.tango.app",
     electronVersion: desktop.devDependencies.electron,
     // The agents' programs are started as processes of their own, which cannot run from an archive.
     asar: false,
@@ -57,9 +62,9 @@ const manifest = {
     npmRebuild: false,
     directories: { output: "../release", buildResources: "build" },
     files: ["desktop/**", "server/**", "web/**", "package.json"],
-    linux: { target: ["AppImage", "deb"], category: "Development", syncDesktopName: true },
+    linux: { target: ["AppImage", "deb"], category: "Development", syncDesktopName: true, icon: "build/icons" },
     // Signed ad hoc (no Apple developer account): macOS asks before the first start.
-    mac: { target: ["dmg"], icon: "build/icon-mac.png", category: "public.app-category.developer-tools", identity: "-", hardenedRuntime: false },
+    mac: { target: ["dmg"], category: "public.app-category.developer-tools", identity: "-", hardenedRuntime: false },
   },
 }
 writeFileSync(path.join(staged, "package.json"), JSON.stringify(manifest, null, 2) + "\n")
