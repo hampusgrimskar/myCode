@@ -56,7 +56,7 @@ export function ThemeProvider({
   disableTransitionOnChange = true,
   ...props
 }: ThemeProviderProps) {
-  // An app setting (lib/settings.ts): kept in ~/.my-code/settings.json, with a local copy.
+  // An app setting (lib/settings.ts): kept in ~/.tango/settings.json, with a local copy.
   const theme = useSetting("theme") ?? defaultTheme
 
   const setTheme = React.useCallback((nextTheme: Theme) => setSetting("theme", nextTheme), [])

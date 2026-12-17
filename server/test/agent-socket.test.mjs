@@ -67,8 +67,8 @@ describe("agent socket", () => {
   let cwd // initial working directory (a temp folder with subfolders "a", "b", ".hidden" and a file)
   let state // the fake agent's saved sessions and the server's session folders
   before(async () => {
-    state = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-state-")))
-    cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-cwd-")))
+    state = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-state-")))
+    cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-cwd-")))
     await mkdir(path.join(cwd, "b"))
     await mkdir(path.join(cwd, "a"))
     await mkdir(path.join(cwd, ".hidden"))
@@ -77,11 +77,11 @@ describe("agent socket", () => {
       port: 0,
       token: TOKEN,
       cwd,
-      sessionsFile: path.join(state, "my-code-sessions.json"),
-      modelsFile: path.join(state, "my-code-models.json"),
-      agentsFile: path.join(state, "my-code-agents.json"),
+      sessionsFile: path.join(state, "tango-sessions.json"),
+      modelsFile: path.join(state, "tango-models.json"),
+      agentsFile: path.join(state, "tango-agents.json"),
       homeDir: state,
-      settingsFile: path.join(state, "my-code-settings.json"),
+      settingsFile: path.join(state, "tango-settings.json"),
       connectors: [
         { id: "fake", name: "Fake", command: process.execPath, args: [fakeAgent], agentOption: "mode" },
         { id: "missing", name: "Missing", command: "definitely-not-installed-xyz", args: [] },
@@ -964,7 +964,7 @@ describe("agent socket", () => {
 
   test("V3 sessions: stored on the first prompt, new_session starts another, open_session replays one", async () => {
     // A folder of its own, to tell its sessions from those of other tests (all are listed).
-    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-sessions-")))
+    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-sessions-")))
     const here = (list) => list.sessions.filter((s) => s.cwd === folder)
     const c = await open(server)
     // Sent right after hello, without starting an agent.
@@ -1037,7 +1037,7 @@ describe("agent socket", () => {
 
   /** Sends three prompts to a new session of the connector, in a folder of its own. */
   async function threeTurns(connectorId) {
-    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-fork-")))
+    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-fork-")))
     const c = await open(server)
     await c.until((m) => m.type === "hello")
     send(c, { type: "set_cwd", path: folder })
@@ -1098,10 +1098,10 @@ describe("agent socket", () => {
   test("fork at Kiro's message ids: stored, and found again in a replay", async () => {
     const { c, folder, sessionId } = await threeTurns("fork-kiro")
     assert.deepEqual(c.messages.filter((m) => m.type === "fork_point").map((m) => m.point), [0, 1, 2])
-    // Kiro names the messages only live: MyCode keeps the ids.
+    // Kiro names the messages only live: Tango keeps the ids.
     const storedIds = async (id) => {
       for (let i = 0; ; i++) {
-        const file = JSON.parse(readFileSync(path.join(state, "my-code-sessions.json"), "utf8"))
+        const file = JSON.parse(readFileSync(path.join(state, "tango-sessions.json"), "utf8"))
         const ids = file.sessions.find((s) => s.sessionId === id)?.messageIds
         if (ids || i === 50) return ids
         await new Promise((r) => setTimeout(r, 20))
@@ -1171,10 +1171,10 @@ describe("agent socket", () => {
     const agents = c.messages.find((m) => m.type === "agents")
     assert.deepEqual(agents.agents.fake.choices.map((a) => a.id), ["default", "fast", "deep"])
     // The lists survive the server: they are in models.json and agents.json.
-    const file = JSON.parse(readFileSync(path.join(state, "my-code-models.json"), "utf8"))
+    const file = JSON.parse(readFileSync(path.join(state, "tango-models.json"), "utf8"))
     assert.deepEqual(file.agents.fake.choices, lists.agents.fake.choices)
     assert.deepEqual(file.agents.v3.choices.map((m) => m.id), ["big", "small"])
-    const agentFile = JSON.parse(readFileSync(path.join(state, "my-code-agents.json"), "utf8"))
+    const agentFile = JSON.parse(readFileSync(path.join(state, "tango-agents.json"), "utf8"))
     assert.deepEqual(agentFile.agents.fake.choices, agents.agents.fake.choices)
 
     // The session the refresh started is deleted again where the agent can. V3 style: the agent
@@ -1202,7 +1202,7 @@ describe("agent socket", () => {
   })
 
   test("app settings: sent with hello, stored in settings.json, shared with other connections", async () => {
-    const settingsFile = path.join(state, "my-code-settings.json")
+    const settingsFile = path.join(state, "tango-settings.json")
     const a = await open(server)
     const hello = await a.until((m) => m.type === "hello")
     assert.equal(typeof hello.settings, "object")
@@ -1286,8 +1286,8 @@ describe("agent socket", () => {
   })
 
   test("set_cwd moves an open V3 session to the new folder; it opens there next time", async () => {
-    const one = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-one-")))
-    const two = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-two-")))
+    const one = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-one-")))
+    const two = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-two-")))
     const c = await open(server)
     send(c, { type: "set_cwd", path: one })
     await c.until((m) => m.type === "cwd")
@@ -1295,7 +1295,7 @@ describe("agent socket", () => {
     const { sessionId } = await c.until((m) => m.type === "session")
     c.prompt("in one", "v3")
     await c.until((m) => m.type === "turn_end")
-    assert.doesNotMatch(textOf(c.messages), /my-code-context/) // not moved: no note
+    assert.doesNotMatch(textOf(c.messages), /tango-context/) // not moved: no note
     setOption(c, "effort", "high")
     await c.until((m) => m.type === "session" && cur(m, "effort") === "high")
 
@@ -1316,7 +1316,7 @@ describe("agent socket", () => {
     c.prompt("in two", "v3")
     await c.until((m) => m.type === "turn_end")
     // The first prompt after the move tells the agent the new folder; later ones do not.
-    const note = `<my-code-context>The working directory is now ${two}. Use it as the workspace root;`
+    const note = `<tango-context>The working directory is now ${two}. Use it as the workspace root;`
     assert.ok(textOf(c.messages).startsWith(`echo: ${note}`), textOf(c.messages))
     assert.match(textOf(c.messages), new RegExp(`in two \\(session ${sessionId}, cwd ${two},`))
     c.messages.length = 0
@@ -1335,7 +1335,7 @@ describe("agent socket", () => {
     await d.until((m) => m.type === "session" && m.sessionId === sessionId)
     // Replayed as sent, note included (the UI hides it).
     assert.deepEqual(
-      d.messages.filter((m) => m.type === "user_text").map((m) => m.text.replace(/^<my-code-context>[\s\S]*?<\/my-code-context>\s*/, "")),
+      d.messages.filter((m) => m.type === "user_text").map((m) => m.text.replace(/^<tango-context>[\s\S]*?<\/tango-context>\s*/, "")),
       ["in one", "in two", "plain"]
     )
     d.messages.length = 0
@@ -1353,7 +1353,7 @@ describe("agent socket", () => {
   describe("background sessions", () => {
     let folder
     before(async () => {
-      folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-background-")))
+      folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-background-")))
     })
     after(() => rm(folder, { recursive: true, force: true }))
     const state = (list, id) => list.sessions.find((s) => s.id === id)?.state ?? null
@@ -1437,7 +1437,7 @@ describe("agent socket", () => {
     send(c, { type: "open_session", connectorId: "v3", sessionId: "nope" })
     await c.until((m) => m.type === "error" && /Unknown session "nope"/.test(m.message))
     // A session whose folder was deleted.
-    const gone = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-gone-")))
+    const gone = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-gone-")))
     const d = await open(server)
     send(d, { type: "set_cwd", path: gone })
     await d.until((m) => m.type === "cwd")
@@ -1460,7 +1460,7 @@ describe("agent socket", () => {
   })
 
   test("git: the branch of the working directory after hello, folder changes and turns", async () => {
-    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-repo-")))
+    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-repo-")))
     const git = (...args) =>
       execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args])
     git("init", "--quiet", "--initial-branch=main")
@@ -1527,7 +1527,7 @@ describe("agent socket", () => {
   })
 
   test("changes: live while a reply runs, and get_diff works at the same time", async () => {
-    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-live-")))
+    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-live-")))
     execFileSync("git", ["-C", repo, "init", "--quiet", "--initial-branch=main"])
     execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "first"])
     const c = await open(server)
@@ -1567,7 +1567,7 @@ describe("agent socket", () => {
   })
 
   test("repos: the repositories under the folder are listed, and select_repo points the Git panel at one", async () => {
-    const workspace = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-repos-")))
+    const workspace = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-repos-")))
     const a = path.join(workspace, "a")
     const b = path.join(workspace, "group", "b")
     for (const repo of [a, b]) {
@@ -1621,8 +1621,8 @@ describe("agent socket", () => {
   })
 
   test("repos: a repository anywhere else joins the conversation when the agent edits a file in it", async () => {
-    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-plain-")))
-    const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-far-")))
+    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-plain-")))
+    const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-far-")))
     execFileSync("git", ["-C", far, "init", "--quiet", "--initial-branch=main"])
     const c = await open(server)
     await c.until((m) => m.type === "changes")
@@ -1639,7 +1639,7 @@ describe("agent socket", () => {
     // Stored with the session: opened again, it still knows the repository.
     const id = c.lastSession.sessionId
     const storedRepos = () =>
-      JSON.parse(readFileSync(path.join(state, "my-code-sessions.json"), "utf8")).sessions.find((s) => s.connectorId === "fake" && s.sessionId === id)?.repos
+      JSON.parse(readFileSync(path.join(state, "tango-sessions.json"), "utf8")).sessions.find((s) => s.connectorId === "fake" && s.sessionId === id)?.repos
     for (let i = 0; i < 50 && !storedRepos(); i++) await new Promise((resolve) => setTimeout(resolve, 100))
     assert.deepEqual(storedRepos(), [far])
     c.socket.close()
@@ -1648,8 +1648,8 @@ describe("agent socket", () => {
   })
 
   test("files: what the agent wrote and read, pins, get_file; kept with the session", async () => {
-    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-docs-")))
-    const elsewhere = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-notes-")))
+    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-docs-")))
+    const elsewhere = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-notes-")))
     const source = path.join(elsewhere, "log.txt")
     await writeFile(source, "error at 12:00\n")
     const c = await open(server)
@@ -1737,8 +1737,8 @@ describe("agent socket", () => {
     ["listed by the agent that does not exist", (dir, far) => ({ file: path.join(far, "ghost"), missing: true, command: "true", reply: listing(path.join(far, "ghost")) }), null],
   ]) {
     test(`files: a file ${name} is ${flag ? `listed as ${flag}` : "not listed"}`, async () => {
-      const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-ws-")))
-      const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-far-")))
+      const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-ws-")))
+      const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-far-")))
       await mkdir(path.join(folder, "out"))
       const { file, old, missing, ...spec } = run(folder, far)
       const target = path.resolve(folder, file)
@@ -1783,9 +1783,9 @@ describe("agent socket", () => {
   })
 
   test("repos: a shell command that changes files in a repository elsewhere adds it", async () => {
-    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-plain-")))
-    const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-shell-")))
-    const quiet = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-read-")))
+    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-plain-")))
+    const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-shell-")))
+    const quiet = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-read-")))
     for (const repo of [far, quiet]) execFileSync("git", ["-C", repo, "init", "--quiet", "--initial-branch=main"])
     const c = await open(server)
     await c.until((m) => m.type === "changes")
@@ -1836,7 +1836,7 @@ describe("agent socket", () => {
   })
 
   test("commit: the chosen files are committed and the changes and the branch are sent again", async () => {
-    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-commit-")))
+    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-commit-")))
     const g = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()
     g("init", "--quiet", "--initial-branch=main")
     await writeFile(path.join(repo, "a.txt"), "1\n")
@@ -1870,7 +1870,7 @@ describe("agent socket", () => {
   })
 
   test("the History tab: log, files of a commit and their diff; refusals are answers", async () => {
-    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-socket-log-")))
+    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-socket-log-")))
     const g = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()
     g("init", "--quiet", "--initial-branch=main")
     await writeFile(path.join(repo, "a.txt"), "1\n")
@@ -1919,10 +1919,10 @@ describe("agent socket", () => {
       c.prompt(text)
       await c.until((m) => m.type === "turn_end")
       const reply = textOf(c.messages)
-      assert.ok(reply.startsWith("echo: <my-code-context>The user reads this conversation in MyCode"), reply)
+      assert.ok(reply.startsWith("echo: <tango-context>The user reads this conversation in Tango"), reply)
       assert.ok(reply.includes("```choices\n{"), reply)
       for (const block of ["input", "replies", "title"]) assert.ok(reply.includes("```" + block + "\n"), block)
-      assert.ok(new RegExp(`</my-code-context>\\s*${text} \\(`).test(reply), reply)
+      assert.ok(new RegExp(`</tango-context>\\s*${text} \\(`).test(reply), reply)
     }
     send(c, { type: "set_choices", enabled: false })
     c.messages.length = 0
@@ -1983,7 +1983,7 @@ describe("agent socket", () => {
   })
 
   test("a commit from the panel is told to the agent of that session with its next message only", async () => {
-    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-told-")))
+    const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-told-")))
     const g = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()
     g("init", "--quiet", "--initial-branch=main")
     await writeFile(path.join(repo, "a.txt"), "1\n")
@@ -2008,10 +2008,10 @@ describe("agent socket", () => {
     c.prompt("next")
     await c.until((m) => m.type === "turn_end")
     const reply = textOf(c.messages)
-    assert.ok(reply.startsWith("echo: <my-code-context>Since your last message the user committed with git"), reply)
+    assert.ok(reply.startsWith("echo: <tango-context>Since your last message the user committed with git"), reply)
     assert.ok(reply.includes(`- ${hash} "Change ‹a> to 2" (a.txt)`), reply) // "<" cannot close the note
     assert.ok(reply.includes(`- ${second.hash} "Add b" (b.txt)`), reply)
-    assert.ok(/<\/my-code-context>\s*next \(session/.test(reply), reply)
+    assert.ok(/<\/tango-context>\s*next \(session/.test(reply), reply)
 
     c.messages.length = 0
     c.prompt("again")

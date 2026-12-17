@@ -307,7 +307,7 @@ function FileRow({
     if (open && file.exists && !content) onRequest(file.path)
   }, [open, file.exists, file.path, content, onRequest])
   const [copied, setCopied] = useState(false)
-  const desktop = window.myCodeDesktop
+  const desktop = window.tangoDesktop
   const markdown = /\.(md|markdown|mdx)$/i.test(file.name)
   const language = languageForPath(file.path)
   const icon = "size-6 shrink-0 text-muted-foreground"

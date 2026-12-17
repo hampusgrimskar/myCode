@@ -502,7 +502,7 @@ export async function gitDiff(cwd: string, file: string): Promise<FileDiff> {
  * differ. null if git could not make it.
  */
 export async function gitDiffTexts(before: string, after: string): Promise<{ text: string; partial: boolean } | null> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "my-code-diff-"))
+  const dir = await mkdtemp(path.join(os.tmpdir(), "tango-diff-"))
   try {
     await writeFile(path.join(dir, "a"), before)
     await writeFile(path.join(dir, "b"), after)
@@ -595,7 +595,7 @@ async function commitParts(repo: RepoStatus, files: string[], message: string, p
   }
   const partial = new Set(parts.map((part) => part.path))
   const whole = files.filter((file) => !partial.has(file))
-  const dir = await mkdtemp(path.join(os.tmpdir(), "my-code-commit-"))
+  const dir = await mkdtemp(path.join(os.tmpdir(), "tango-commit-"))
   try {
     const env = { ...process.env, GIT_INDEX_FILE: path.join(dir, "index") }
     const options = { timeout: COMMIT_TIMEOUT_MS, env }

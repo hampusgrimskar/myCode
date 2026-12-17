@@ -66,7 +66,7 @@ describe("auth", () => {
   })
 
   test("/api/image sends an image file by absolute or relative path", async () => {
-    const folder = await mkdtemp(path.join(os.tmpdir(), "my-code-image-"))
+    const folder = await mkdtemp(path.join(os.tmpdir(), "tango-image-"))
     try {
       const png = Buffer.from("89504e470d0a1a0a", "hex")
       await writeFile(path.join(folder, "shot.png"), png)
@@ -126,7 +126,7 @@ describe("auth", () => {
 describe("loadOrCreateToken", () => {
   let dir
   before(async () => {
-    dir = await mkdtemp(path.join(os.tmpdir(), "my-code-token-"))
+    dir = await mkdtemp(path.join(os.tmpdir(), "tango-token-"))
   })
   after(() => rm(dir, { recursive: true, force: true }))
 

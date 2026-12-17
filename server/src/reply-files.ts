@@ -1,5 +1,5 @@
 /**
- * A ```files block in an agent's reply: the paths of files the user should see that MyCode does
+ * A ```files block in an agent's reply: the paths of files the user should see that Tango does
  * not find by itself (see FILES_NOTE). What it lists is only where to look: the caller checks the
  * files. The chat hides the block (web/src/lib/reply-blocks.ts).
  */

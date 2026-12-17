@@ -1,14 +1,14 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
-import os from "node:os"
 import path from "node:path"
+import { DATA_DIR } from "./data-dir.js"
 
 import type { MessageId, Usage } from "./acp-session.js"
 
-/** Where the sessions started in MyCode are kept. */
-export const DEFAULT_SESSIONS_FILE = path.join(os.homedir(), ".my-code", "sessions.json")
+/** Where the sessions started in Tango are kept. */
+export const DEFAULT_SESSIONS_FILE = path.join(DATA_DIR, "sessions.json")
 
 /**
- * A session started in MyCode. The agent keeps the conversation itself (history, context); this
+ * A session started in Tango. The agent keeps the conversation itself (history, context); this
  * is what the sidebar needs without starting the agent.
  */
 export interface StoredSession {
@@ -63,7 +63,7 @@ function isStoredSession(value: unknown): value is StoredSession {
 }
 
 /**
- * The sessions started in MyCode, in one JSON file shared by all connections of the server.
+ * The sessions started in Tango, in one JSON file shared by all connections of the server.
  * Writes are atomic and in order; the file is readable only by the user.
  */
 export class SessionStore {

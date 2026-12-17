@@ -16,7 +16,7 @@ describe("terminal", () => {
   const previousShell = process.env.SHELL
   before(async () => {
     process.env.SHELL = "/bin/sh" // the same shell wherever the tests run
-    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-term-")))
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-term-")))
     server = await startServer({
       port: 0,
       token: TOKEN,

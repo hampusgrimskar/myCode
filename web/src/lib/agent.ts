@@ -59,7 +59,7 @@ export function describeOption(option: ConfigOption) {
   return isMainOption(option) ? value : `${option.name}: ${value}`
 }
 
-/** A session started in MyCode, of any connector (for the sidebar). */
+/** A session started in Tango, of any connector (for the sidebar). */
 export interface SavedSession {
   connectorId: string
   id: string
@@ -257,7 +257,7 @@ export interface FileContentInfo {
   error?: string
 }
 
-/** When MyCode saw a file change while the agent replied: in which turn (1 = after the first prompt). */
+/** When Tango saw a file change while the agent replied: in which turn (1 = after the first prompt). */
 export interface SeenChange {
   turn: number
   /** ms */
@@ -463,7 +463,7 @@ type ServerMessage =
   | { type: "lists_refreshed"; connectorId: string; error?: string }
 
 /**
- * The values of one setting of an agent (its models, or its global agent configs) when MyCode last
+ * The values of one setting of an agent (its models, or its global agent configs) when Tango last
  * asked it (server/src/model-cache.ts).
  */
 export interface ChoiceList {
@@ -513,15 +513,16 @@ export type Status = "connecting" | "connected" | "offline" | "no token"
  * the user committed from the Changes panel (folderNote and commitNote in
  * server/src/agent-socket.ts); hidden when the history is replayed.
  */
-const FOLDER_NOTE = /^(?:<my-code-context>[\s\S]*?<\/my-code-context>\s*)+/
+// my-code-context: the tag before the rename to Tango, still in older sessions.
+const FOLDER_NOTE = /^(?:<(tango|my-code)-context>[\s\S]*?<\/\1-context>\s*)+/
 
 /**
  * Put before an answer picked in a choices card, so a replayed history still tells it from a typed
  * message (the agent reads it too).
  */
-const CHOICE_ANSWER = "<my-code-context>The user picked this answer with a button.</my-code-context>\n\n"
+const CHOICE_ANSWER = "<tango-context>The user picked this answer with a button.</tango-context>\n\n"
 /** The same for a value typed in the field of an input block (lib/reply-blocks.ts). */
-const INPUT_ANSWER = "<my-code-context>The user typed this answer in the field you asked for.</my-code-context>\n\n"
+const INPUT_ANSWER = "<tango-context>The user typed this answer in the field you asked for.</tango-context>\n\n"
 
 /** Interactive replies are on until the user turns them off (lib/reply-blocks.ts). */
 const choicesOn = () => getSetting("interactiveReplies") ?? true
@@ -571,7 +572,8 @@ export const subagentWaiting = (subagent: Subagent) =>
 function addUserText(entries: ChatEntry[], chunk: string): ChatEntry[] {
   const last = entries.at(-1)
   const notes = chunk.match(FOLDER_NOTE)?.[0]
-  const choice = notes?.includes(CHOICE_ANSWER.trim()) || notes?.includes(INPUT_ANSWER.trim()) ? { choice: true } : {}
+  const answer = notes?.replace(/my-code-context>/g, "tango-context>")
+  const choice = answer?.includes(CHOICE_ANSWER.trim()) || answer?.includes(INPUT_ANSWER.trim()) ? { choice: true } : {}
   if (last?.role === "user") {
     const text = (last.text + chunk).replace(FOLDER_NOTE, "")
     const notice = commitMessageNotice(text)
@@ -689,7 +691,7 @@ export function useAgent() {
   const [returned, setReturned] = useState<{ items: QueuedMessage[]; count: number }>({ items: [], count: 0 })
   /** The subagents of this conversation, by id (each card in `entries` names one). */
   const [subagents, setSubagents] = useState<Record<string, Subagent>>({})
-  /** The sessions started in MyCode, of all connectors, newest first. */
+  /** The sessions started in Tango, of all connectors, newest first. */
   const [sessions, setSessions] = useState<SavedSession[]>([])
   const [running, setRunning] = useState(false)
   /** For the socket handler below, which outlives renders. */
@@ -720,7 +722,7 @@ export function useAgent() {
   const [pinResult, setPinResult] = useState<{ status: "idle" | "working" | "done" | "error"; error?: string }>({
     status: "idle",
   })
-  /** Files MyCode saw change while the agent replied (shell commands too), by fileKey. */
+  /** Files Tango saw change while the agent replied (shell commands too), by fileKey. */
   const [seenChanges, setSeenChanges] = useState<Record<string, SeenChange>>({})
   /** Each file's state in the last "repos" message, to tell which changed. */
   const repoSignatures = useRef<Map<string, string> | null>(null)

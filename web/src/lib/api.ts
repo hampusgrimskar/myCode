@@ -1,7 +1,7 @@
 // Access to the local backend. The server requires a token on /api/* and /ws
 // (see server/src/index.ts). It is handed to the UI once as `#token=...` in the URL.
 
-const STORAGE_KEY = "my-code.token"
+const STORAGE_KEY = "tango.token"
 
 function readToken(): string | null {
   const fromHash = new URLSearchParams(location.hash.slice(1)).get("token")

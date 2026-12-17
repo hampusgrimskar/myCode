@@ -35,7 +35,7 @@ function join(dir: string, name: string) {
 declare global {
   interface Window {
     /** Set by the Electron preload script; absent in a browser. */
-    myCodeDesktop?: {
+    tangoDesktop?: {
       pickDirectory: (defaultPath: string | null) => Promise<string | null>
       openPath?: (file: string) => Promise<string>
       showItemInFolder?: (file: string) => Promise<void>
@@ -92,8 +92,8 @@ export function DirectoryPicker({
   const openDialog = () => {
     if (!cwd) return
     // The desktop app uses the system's folder dialog instead of the dialog below.
-    if (window.myCodeDesktop) {
-      void window.myCodeDesktop.pickDirectory(cwd).then((path) => {
+    if (window.tangoDesktop) {
+      void window.tangoDesktop.pickDirectory(cwd).then((path) => {
         if (path && path !== cwd) onChange(path)
       })
       return

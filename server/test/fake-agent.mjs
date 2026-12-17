@@ -323,8 +323,8 @@ const app = acp
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
     cancelled = false
     const sent = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("")
-    // MyCode's notes on behaviour and the Files panel come with every prompt; the commands below are read without it.
-    const text = sent.replace(/<my-code-context>(?:How to work and reply|MyCode, the app)[\s\S]*?<\/my-code-context>\n\n/g, "")
+    // Tango's notes on behaviour and the Files panel come with every prompt; the commands below are read without it.
+    const text = sent.replace(/<tango-context>(?:How to work and reply|Tango, the app)[\s\S]*?<\/tango-context>\n\n/g, "")
     if (text === "files-note") {
       await client.notify(acp.methods.client.session.update, {
         sessionId: params.sessionId,

@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react"
 import { readAutoApprove, type AutoApproveRules } from "@/lib/auto-approve"
 
 /**
- * The app's own settings (the settings dialog), kept by the server in ~/.my-code/settings.json
+ * The app's own settings (the settings dialog), kept by the server in ~/.tango/settings.json
  * (server/src/settings-store.ts), so the browser and the app share them whatever their port, and
  * a restart keeps them. `localStorage` holds a copy under the keys these settings had before the
  * file, so the page shows them at once, before the server has answered. A setting changed while
@@ -38,42 +38,42 @@ const CACHE: { [K in Key]-?: { storageKey: string; read: (text: string) => AppSe
     write: (value) => value,
   },
   notifications: {
-    storageKey: "my-code:notifications",
+    storageKey: "tango:notifications",
     read: (text) => (text === "on" || text === "off" ? text : undefined),
     write: (value) => value,
   },
   autoApprove: {
-    storageKey: "my-code.auto-approve",
+    storageKey: "tango.auto-approve",
     read: (text) => readAutoApprove(parseJson(text)),
     write: (value) => JSON.stringify(value),
   },
   favouriteModels: {
-    storageKey: "my-code.favourite-models",
+    storageKey: "tango.favourite-models",
     read: (text) => readFavourites(parseJson(text)),
     write: (value) => JSON.stringify(value),
   },
   favouriteAgents: {
-    storageKey: "my-code.favourite-agents",
+    storageKey: "tango.favourite-agents",
     read: (text) => readFavourites(parseJson(text)),
     write: (value) => JSON.stringify(value),
   },
   interactiveReplies: {
-    storageKey: "my-code.choices",
+    storageKey: "tango.choices",
     read: (text) => (text === "on" ? true : text === "off" ? false : undefined),
     write: (value) => (value ? "on" : "off"),
   },
   lastConnector: {
-    storageKey: "my-code.connector",
+    storageKey: "tango.connector",
     read: (text) => text || undefined,
     write: (value) => value,
   },
   keybinds: {
-    storageKey: "my-code.keybinds",
+    storageKey: "tango.keybinds",
     read: (text) => readStrings(parseJson(text)),
     write: (value) => JSON.stringify(value),
   },
   codeSize: {
-    storageKey: "my-code.code-size",
+    storageKey: "tango.code-size",
     read: (text) => (CODE_SIZES.includes(Number(text)) ? Number(text) : undefined),
     write: (value) => String(value),
   },

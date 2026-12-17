@@ -1,11 +1,11 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
-import os from "node:os"
 import path from "node:path"
+import { DATA_DIR } from "./data-dir.js"
 
 import { parseAutoApprove, type AutoApprove } from "./auto-approve.js"
 
 /** Where the app settings are kept. */
-export const DEFAULT_SETTINGS_FILE = path.join(os.homedir(), ".my-code", "settings.json")
+export const DEFAULT_SETTINGS_FILE = path.join(DATA_DIR, "settings.json")
 
 /**
  * The app's own settings, for all conversations and agents (the settings dialog). The UI keeps

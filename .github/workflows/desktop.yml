@@ -25,7 +25,7 @@ jobs:
       - run: npm run package
       - uses: actions/upload-artifact@v4
         with:
-          name: my-code-${{ runner.os }}
+          name: tango-${{ runner.os }}
           path: |
             out/release/*.AppImage
             out/release/*.deb

@@ -20,6 +20,7 @@ import { sendImage } from "./images.js"
 import { DEFAULT_HISTORY_ROOTS, searchContent, type HistoryRoots } from "./search.js"
 
 export { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
+export { DATA_DIR, moveOldDataDir } from "./data-dir.js"
 export { DEFAULT_TOKEN_FILE, generateToken, loadOrCreateToken } from "./token.js"
 
 export interface ServerOptions {
@@ -38,15 +39,15 @@ export interface ServerOptions {
   connectors?: Connector[]
   /** Working directory agents are started in. Defaults to $INIT_CWD, then process.cwd(). */
   cwd?: string
-  /** Where the sessions started in MyCode are kept. Defaults to ~/.my-code/sessions.json. */
+  /** Where the sessions started in Tango are kept. Defaults to ~/.tango/sessions.json. */
   sessionsFile?: string
-  /** Where each agent's model list is kept. Defaults to ~/.my-code/models.json. */
+  /** Where each agent's model list is kept. Defaults to ~/.tango/models.json. */
   modelsFile?: string
-  /** Where each agent's global agent configs are kept. Defaults to ~/.my-code/agents.json. */
+  /** Where each agent's global agent configs are kept. Defaults to ~/.tango/agents.json. */
   agentsFile?: string
   /** Where agents are asked for their global agent configs. Defaults to the home folder. */
   homeDir?: string
-  /** Where the app settings are kept. Defaults to ~/.my-code/settings.json. */
+  /** Where the app settings are kept. Defaults to ~/.tango/settings.json. */
   settingsFile?: string
   /** Where the agents keep their session history, for searching it. Defaults to their own folders. */
   historyRoots?: Partial<HistoryRoots>

@@ -49,7 +49,7 @@ import { actionForEvent, hasCommandModifier, isEditableTarget, useKeybinds } fro
 const GO_TO_BOTTOM_DISTANCE = 200
 
 /** Where the width of the Changes panel is remembered. */
-const CHANGES_WIDTH_KEY = "my-code.changesWidth"
+const CHANGES_WIDTH_KEY = "tango.changesWidth"
 const CHANGES_MIN_WIDTH = 320
 /**
  * The chat keeps at least this much room beside the right panel. Where the window cannot fit

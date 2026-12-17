@@ -9,7 +9,7 @@ describe("proposeChange", () => {
   let dir
   const file = (name) => path.join(dir, name)
   before(async () => {
-    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "my-code-proposal-")))
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proposal-")))
     await writeFile(file("a.txt"), "one\ntwo\nthree\n")
   })
   after(() => rm(dir, { recursive: true, force: true }))
@@ -80,8 +80,8 @@ describe("proposeChange", () => {
   })
 
   test("a path reached through a symlink is shown relative to the working directory", async () => {
-    await symlink(dir, path.join(os.tmpdir(), `my-code-link-${process.pid}`))
-    const link = path.join(os.tmpdir(), `my-code-link-${process.pid}`)
+    await symlink(dir, path.join(os.tmpdir(), `tango-link-${process.pid}`))
+    const link = path.join(os.tmpdir(), `tango-link-${process.pid}`)
     try {
       const p = await proposeChange({ kind: "edit", rawInput: { path: file("a.txt"), oldStr: "one", newStr: "1" } }, link)
       assert.equal(p.displayPath, "a.txt")

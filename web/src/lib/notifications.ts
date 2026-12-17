@@ -4,7 +4,7 @@ import type { SavedSession } from "@/lib/agent"
 import { setSetting, useSetting } from "@/lib/settings"
 
 /**
- * Whether to notify: the user's choice in MyCode ("on" / "off", none yet; an app setting, see
+ * Whether to notify: the user's choice in Tango ("on" / "off", none yet; an app setting, see
  * lib/settings.ts) and the browser's permission. The browser is asked only when the user turns
  * them on (it wants a click for it).
  */
@@ -63,7 +63,7 @@ export function useNotifications(
       if (!message) continue
       if (!document.title.startsWith("● ")) document.title = `● ${document.title}`
       if (!enabled) continue
-      const notification = new Notification(session.title || "MyCode", { body: message, tag: key })
+      const notification = new Notification(session.title || "Tango", { body: message, tag: key })
       notification.onclick = () => {
         window.focus()
         onOpen(session.connectorId, session.id)

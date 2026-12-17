@@ -29,27 +29,27 @@ cpSync(path.join(root, "desktop/assets/icon-black.png"), path.join(staged, "buil
 const main = readFileSync(path.join(root, "desktop/dist/main.js"), "utf8")
 writeFileSync(
   path.join(staged, "desktop/dist/main.js"),
-  main.replace('"@my-code/server"', '"../../server/dist/index.js"')
+  main.replace('"@tango/server"', '"../../server/dist/index.js"')
 )
 cpSync(path.join(root, "desktop/dist/preload.cjs"), path.join(staged, "desktop/dist/preload.cjs"))
 
 const manifest = {
-  name: "my-code",
-  productName: "MyCode",
+  name: "tango",
+  productName: "Tango",
   version: desktop.version,
   description: "A UI for coding agents",
   homepage: "https://github.com/hampusgrimskar/myCode",
-  author: { name: "MyCode", email: "noreply@example.com" },
+  author: { name: "Tango", email: "noreply@example.com" },
   type: "module",
   main: "desktop/dist/main.js",
   // Lets Linux desktops tie the window to the launcher entry.
-  desktopName: "my-code.desktop",
+  desktopName: "tango.desktop",
   dependencies: server.dependencies,
   // npm blocks dependencies' install scripts unless approved. node-pty needs its own on Linux,
   // where it has no prebuilt binary and must be compiled, so pass on the root's approvals.
   allowScripts: rootManifest.allowScripts,
   build: {
-    appId: "dev.mycode.app",
+    appId: "dev.tango.app",
     electronVersion: desktop.devDependencies.electron,
     // The agents' programs are started as processes of their own, which cannot run from an archive.
     asar: false,

@@ -35,20 +35,21 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-_Nothing in progress._
+**Rebrand to Tango with the Aurora kit** (user, 2026-12-17), branch `feat/rebrand-tango`.
+The app is renamed MyCode to Tango everywhere (UI, packages, env vars, prompts, data folder) and
+gets the kit in `brand/kit-aurora/` (logo, favicon, app icons, spinner, theme colors, README).
+
+- Done so far: names renamed in code, prompts, docs, packages (`@tango/*`), env vars (`TANGO_*`),
+  `<tango-context>` / `<tango-request>` tags (old tags still stripped in history and search),
+  `tangoDesktop`. `~/.my-code` is moved to `~/.tango` on server / desktop start (`server/src/data-dir.ts`,
+  tested); localStorage keys `my-code.*` are copied to `tango.*` (`web/src/lib/rename-storage.ts`);
+  the Electron storage folder is moved from its old name. Typecheck, lint pass; tests 210 of 211
+  (the failing fork test fails on master too).
+- Next step: visual assets: logo, favicon and web icons, app icons, spinner, theme colors, README.
 
 ## Next up
 
 Ordered by priority. Pick from the top unless the user says otherwise.
-
-1. **Rebrand with the Aurora kit** (user, 2026-12-17): the kit is in `brand/kit-aurora/` (read its
-   `README.md` first: colors violet `#8B5CF6`, teal `#2DD4BF`, ink `#121218`; which logo file for
-   which background; clear space and minimum size rules). Apply it to the app: the logo in
-   `web/src/components/logo.tsx` (light and dark versions), the favicon and `head.html` links in
-   `web/` (`icons/web/`), the Electron / package icons (`icons/app/`: `.icns` macOS, `.ico`
-   Windows, 512 px PNG Linux), the loading spinner (`animation/tango-spinner.svg`), the theme
-   colors in the Tailwind / shadcn tokens, and the README. Open question to ask first: the kit's
-   files are named "Tango" while the app is called MyCode; is the name changing too?
 
 1. **Agent-set views** (user, 2026-12-16): the agent switches the UI to fit the work, with a
    ```view block like the ```title one (e.g. `{"type": "spec", "path": "docs/auth-spec.md"}`),

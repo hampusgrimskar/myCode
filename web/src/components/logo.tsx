@@ -1,4 +1,4 @@
-// The horizontal MyCode logo (from the user's logo set). One colour, `currentColor`: the
+// The horizontal Tango logo (from the user's logo set). One colour, `currentColor`: the
 // code glyph is cut out of the speech bubble (evenodd), so it follows the theme.
 export function Logo({ className }: { className?: string }) {
   return (
@@ -6,7 +6,7 @@ export function Logo({ className }: { className?: string }) {
       xmlns="http://www.w3.org/2000/svg"
       viewBox="0 0 588 150"
       role="img"
-      aria-label="MyCode"
+      aria-label="Tango"
       className={className}
     >
       <path

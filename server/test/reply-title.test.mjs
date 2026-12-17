@@ -48,7 +48,7 @@ describe("choicesNote", () => {
     assert.doesNotMatch(choicesNote(), /Write every reply following these rules/)
     assert.match(behaviourNote, /\nWrite every reply following these rules:\n- No trailing "-ing" phrases/)
     assert.match(behaviourNote, /\n- No em dashes, en dashes/)
-    assert.ok(behaviourNote.endsWith("Spell out arrows and abbreviations.</my-code-context>\n\n"))
+    assert.ok(behaviourNote.endsWith("Spell out arrows and abbreviations.</tango-context>\n\n"))
   })
 
   test("names the current title and says it may be updated", () => {
@@ -57,7 +57,7 @@ describe("choicesNote", () => {
   })
 
   test("has no current title for a new or unnamed session, or one that is a hidden note", () => {
-    for (const title of [undefined, null, "", "<my-code-context>The user reads…</my-code-context>"]) {
+    for (const title of [undefined, null, "", "<tango-context>The user reads…</tango-context>"]) {
       assert.doesNotMatch(choicesNote(title), /current title/)
     }
   })

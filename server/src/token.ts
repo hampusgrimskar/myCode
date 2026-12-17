@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import os from "node:os"
 import path from "node:path"
+import { DATA_DIR } from "./data-dir.js"
 
 /** Where the access token is kept. Delete the file to rotate the token. */
-export const DEFAULT_TOKEN_FILE = path.join(os.homedir(), ".my-code", "token")
+export const DEFAULT_TOKEN_FILE = path.join(DATA_DIR, "token")
 
 export function generateToken(): string {
   return randomBytes(32).toString("base64url")

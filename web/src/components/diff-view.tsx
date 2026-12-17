@@ -136,7 +136,7 @@ export const DIFF_CONTEXT = 10
 /** Lines a click on a fold reveals. */
 const REVEAL_STEP = 50
 const NONE_OPEN = new Map<string, number>()
-const WHOLE_FILE_KEY = "my-code.diffWholeFile"
+const WHOLE_FILE_KEY = "tango.diffWholeFile"
 
 /** Whether diffs show the whole file (remembered) or only the parts around the changes. */
 export function useWholeFile() {
@@ -502,7 +502,7 @@ function splitRows(rows: Row[], lines: DiffLine[]): SplitRow[] {
   return out
 }
 
-const SIDE_BY_SIDE_KEY = "my-code.diffSideBySide"
+const SIDE_BY_SIDE_KEY = "tango.diffSideBySide"
 
 /** Whether diffs show the old and new file side by side (remembered) or in one column. */
 export function useSideBySide() {
@@ -516,7 +516,7 @@ export function useSideBySide() {
   return [split, set] as const
 }
 
-const WRAP_KEY = "my-code.diffWrap"
+const WRAP_KEY = "tango.diffWrap"
 
 /** Whether long lines of a one-column diff wrap (the default; remembered) or scroll sideways. */
 export function useWrap() {

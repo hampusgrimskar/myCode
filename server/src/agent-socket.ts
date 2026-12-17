@@ -142,7 +142,7 @@ import type { AppSettings, SettingsStore } from "./settings-store.js"
  *                                              ```title (choicesNote; off until the UI turns it on).
  *                                              A reply's ```title block names the session when its
  *                                              turn ends (unless the user renamed it): "sessions"
- *   { type: "set_auto_approve", kinds, mcp }   permission requests MyCode answers itself with the
+ *   { type: "set_auto_approve", kinds, mcp }   permission requests Tango answers itself with the
  *                                              agent's "allow once": kinds = tool kinds ("read",
  *                                              "edit", "execute", "fetch", "other"), mcp = MCP
  *                                              servers by connector id ({ claude: ["jira"] }); an
@@ -169,7 +169,7 @@ import type { AppSettings, SettingsStore } from "./settings-store.js"
  *                                              ... or null); none = the agent offers none
  *   { type: "sessions", sessions: [{ connectorId, id, cwd, title, updatedAt, preview, branch,
  *     contextPercent, state }] }
- *                                              the sessions started in MyCode, of all connectors,
+ *                                              the sessions started in Tango, of all connectors,
  *                                              newest first (cwd = where it opens; title = from
  *                                              a ```title block or the user, null until then; preview =
  *                                              the opening of its last reply, branch = the git
@@ -355,7 +355,7 @@ export interface AgentSocketOptions {
   connectors: Connector[]
   /** Initial working directory the agents are started in. */
   cwd: string
-  /** The sessions started in MyCode (the sidebar). */
+  /** The sessions started in Tango (the sidebar). */
   sessionStore: SessionStore
   /** Each agent's model list and its global agent configs, for the settings. */
   modelCache: ChoiceCache
@@ -402,8 +402,8 @@ export function commitNote(commits: MadeCommit[]) {
     return `- ${commit.hash} "${plain(commit.subject)}" (${shown}${more})`
   })
   return (
-    "<my-code-context>Since your last message the user committed with git; the app did it, " +
-    `not you:\n${lines.join("\n")}\nThose files are no longer uncommitted.</my-code-context>\n\n`
+    "<tango-context>Since your last message the user committed with git; the app did it, " +
+    `not you:\n${lines.join("\n")}\nThose files are no longer uncommitted.</tango-context>\n\n`
   )
 }
 
@@ -418,7 +418,7 @@ export function commitNote(commits: MadeCommit[]) {
  */
 export function choicesNote(currentTitle?: string | null) {
   // One line; not the hidden notes some old titles start with.
-  const current = currentTitle?.includes("<my-code-context>")
+  const current = /<(tango|my-code)-context>/.test(currentTitle ?? "")
     ? null
     : currentTitle?.replace(/\s+/g, " ").replace(/"/g, "'").trim()
   // Without a title the line that names it is left out. A function, so "$" in a title is not
@@ -446,8 +446,8 @@ export const behaviourNote = readNote("behaviour.md") + "\n\n"
 
 export function folderNote(folder: string) {
   return (
-    `<my-code-context>The working directory is now ${folder}. Use it as the workspace root; ` +
-    `the workspace root in your session context is out of date.</my-code-context>\n\n`
+    `<tango-context>The working directory is now ${folder}. Use it as the workspace root; ` +
+    `the workspace root in your session context is out of date.</tango-context>\n\n`
   )
 }
 
@@ -616,7 +616,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   let pendingCommits: { session: AgentSession; commits: MadeCommit[] } | null = null
   // Whether prompts carry choicesNote ("set_choices").
   let choices = false
-  // Which permission requests MyCode answers itself ("set_auto_approve").
+  // Which permission requests Tango answers itself ("set_auto_approve").
   let autoApprove = NO_AUTO_APPROVE
 
   const send = (message: object) => {
@@ -1131,7 +1131,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
   }
 
-  /** Sends the sessions started in MyCode, of all connectors (the sidebar). */
+  /** Sends the sessions started in Tango, of all connectors (the sidebar). */
   async function sendSessions() {
     const live = [...(view ? [view] : []), ...background]
     const sessions = (await sessionStore.list()).map((s) => {
@@ -1708,7 +1708,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       const connectorId = source.connector.id
       const stored = await sessionStore.get(connectorId, source.id)
       const sessionId = await source.fork(point)
-      // Listed like a session started in MyCode; its context names the folder of the original.
+      // Listed like a session started in Tango; its context names the folder of the original.
       await sessionStore.add({
         connectorId,
         sessionId,
