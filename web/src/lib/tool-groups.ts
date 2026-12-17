@@ -1,7 +1,7 @@
 import type { ChatEntry, ToolCallInfo } from "@/lib/agent"
 
 export type ToolEntry = Extract<ChatEntry, { role: "tool" }>
-/** What a group holds: tool calls, and the thoughts between them. */
+/** What a group holds: tool calls, and the thoughts next to them. */
 export type GroupEntry = ToolEntry | Extract<ChatEntry, { role: "thought" }>
 
 /** What a conversation shows: one entry, or a run of tool calls as one collapsed row. */
@@ -13,35 +13,28 @@ function asksNow(entry: ChatEntry) {
 }
 
 /**
- * Groups two or more tool calls in a row into one item, with the thoughts between them (the model
- * deciding on its next step); everything else stays an entry of its own. A thought before the
- * first call or after the last (the reasoning behind the reply) stays outside, so a thought that
- * is still being written after a call joins the group only when the next call comes. Indices are
- * those of `entries`.
+ * Groups a run of tool calls and the thoughts next to them (before, between and after) into one
+ * item, once it holds a tool call and at least one more entry; everything else stays an entry of
+ * its own. A run of thoughts without a tool call is no group. Indices are those of `entries`.
  */
 export function groupToolCalls(entries: ChatEntry[]): ShownItem[] {
   const items: ShownItem[] = []
   let run: number[] = []
   let calls = 0
-  // Thoughts after the run's last call: in it only if another call follows.
-  let thoughts: number[] = []
   const flush = () => {
-    if (calls >= 2) items.push({ type: "tools", indices: run })
+    if (calls >= 1 && run.length >= 2) items.push({ type: "tools", indices: run })
     else for (const index of run) items.push({ type: "entry", index })
-    for (const index of thoughts) items.push({ type: "entry", index })
     run = []
     calls = 0
-    thoughts = []
   }
   entries.forEach((entry, index) => {
     if (entry.role === "tool" && !asksNow(entry)) {
-      run.push(...thoughts, index)
-      thoughts = []
+      run.push(index)
       calls++
       return
     }
-    if (entry.role === "thought" && calls > 0) {
-      thoughts.push(index)
+    if (entry.role === "thought") {
+      run.push(index)
       return
     }
     flush()
