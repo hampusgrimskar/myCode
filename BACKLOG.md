@@ -117,11 +117,10 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 - **Failing test: "fork at Kiro's message ids"** (found 2026-12-17): fails in the full `npm test`
   run, passes alone; fails on master too, so not caused by the Tango rename.
-- **Rename the GitHub repo to tango?** (2026-12-17): the repo is still `hampusgrimskar/myCode`
-  (`homepage` in `scripts/package.mjs`, the local folder name). Ask the user.
 
 ## Done
 
+- 2026-12-17: GitHub repo renamed `hampusgrimskar/myCode` to `hampusgrimskar/tango` (user); remote and `homepage` in `scripts/package.mjs` updated. GitHub redirects the old URL. The local folder is still `~/repos/myCode`.
 - 2026-12-17: Rebrand MyCode to Tango with the Aurora kit (user; [#99](https://github.com/hampusgrimskar/myCode/pull/99)). Names in UI, prompts, docs, packages `@tango/*`, `TANGO_*` env vars, `<tango-context>` tag (old tag still hidden in history and search). `~/.my-code` is copied to `~/.tango` on first start (`server/src/data-dir.ts`), localStorage keys and Electron's `Local Storage` copied too. Kit logo (`components/logo.tsx`), favicon and manifest, desktop icons (png, icns, ico, Linux 16-512 px in `desktop/assets/linux/`), `TangoSpinner` for agent work, violet and ink theme tokens, README header. Verified: build, typecheck, lint, 210 of 211 tests (the fork test fails on master too), light and dark screenshots, user installed the .deb and sees the icon. Not seen: the spinner running.
 - 2026-12-16: Files written by scripts show in the Files panel (user): a watcher for the session's folder and a ```files block from the agent for the rest; prompt notes split into `behaviour.md`, `files-note.md` and `interactive-replies.md`. 208 tests (one known flaky); tracking checked with real Claude Code, not with Kiro. PR #95.
 - 2026-12-16: Syntax highlighting runs in a Web Worker (user: a 97 KB Java file in a commit was not coloured because of the 60,000 character limit). `lib/highlight.worker.ts` loads Shiki and the grammars and tokenizes 1,000 lines at a time, each chunk continuing from the previous one's grammar state, and posts each chunk back; `highlight()` in `lib/highlight.ts` talks to it (`highlight-protocol.ts`, language names in `highlight-languages.ts`) and takes an `AbortSignal`; `use-highlight.ts` shows partial results (`code` = the part covered), so the rest of a large file is plain until its chunk arrives. Limit raised to 1,000,000 characters; lines over 20,000 characters stay plain. Typecheck and eslint clean, build emits the worker; measured in the dev app: the 97,477 character file took 81 ms in 3 chunks. Not checked: the Electron window, the packaged app, a diff edited while a large file is being coloured (the tail past line 1,000 is plain until the new chunks arrive), CRLF files (still not coloured: `tokensFor` compares text with `\r` removed).
@@ -219,6 +218,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Decisions
 
+- **The repo is called `tango`, not `tango-ide`** (user, 2026-12-17): it matches the app, package and data folder names; Tango has no editor.
 - **Old data is copied, not moved, on the rename to Tango** (2026-12-17): an installed MyCode can
   run next to Tango and keeps using `~/.my-code` (moving it broke the running app once). Only
   Electron's `Local Storage` folder is copied, not the whole profile: its lock files would make

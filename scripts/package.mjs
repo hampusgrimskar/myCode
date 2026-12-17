@@ -43,7 +43,7 @@ const manifest = {
   productName: "Tango",
   version: desktop.version,
   description: "A UI for coding agents",
-  homepage: "https://github.com/hampusgrimskar/myCode",
+  homepage: "https://github.com/hampusgrimskar/tango",
   author: { name: "Tango", email: "noreply@example.com" },
   type: "module",
   main: "desktop/dist/main.js",
