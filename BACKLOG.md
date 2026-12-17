@@ -3,7 +3,7 @@
 The single source of truth for where this project stands. Read it at the start of every
 session and update it before you finish (see "Working with the backlog" in AGENTS.md).
 
-Last updated: 2026-12-16
+Last updated: 2026-12-17
 
 ## Project goal
 
@@ -40,6 +40,15 @@ _Nothing in progress._
 ## Next up
 
 Ordered by priority. Pick from the top unless the user says otherwise.
+
+1. **Rebrand with the Aurora kit** (user, 2026-12-17): the kit is in `brand/kit-aurora/` (read its
+   `README.md` first: colors violet `#8B5CF6`, teal `#2DD4BF`, ink `#121218`; which logo file for
+   which background; clear space and minimum size rules). Apply it to the app: the logo in
+   `web/src/components/logo.tsx` (light and dark versions), the favicon and `head.html` links in
+   `web/` (`icons/web/`), the Electron / package icons (`icons/app/`: `.icns` macOS, `.ico`
+   Windows, 512 px PNG Linux), the loading spinner (`animation/tango-spinner.svg`), the theme
+   colors in the Tailwind / shadcn tokens, and the README. Open question to ask first: the kit's
+   files are named "Tango" while the app is called MyCode; is the name changing too?
 
 1. **Agent-set views** (user, 2026-12-16): the agent switches the UI to fit the work, with a
    ```view block like the ```title one (e.g. `{"type": "spec", "path": "docs/auth-spec.md"}`),
