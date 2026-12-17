@@ -6,6 +6,7 @@ import { ThoughtEntry } from "@/components/thought-entry"
 import { ToolCallEntry } from "@/components/tool-call-entry"
 import type { ChatEntry as Entry, Subagent } from "@/lib/agent"
 import { parseReply } from "@/lib/reply-blocks"
+import { useSmoothText } from "@/lib/use-smooth-text"
 import { cn } from "@/lib/utils"
 import { ChoicesCard } from "@/components/choices-card"
 import { InputCard } from "@/components/input-card"
@@ -85,7 +86,15 @@ function ChatEntryView({
         </div>
       )
     case "agent":
-      return <AgentReply text={entry.text} onChoose={onChoose} onQuickReply={onQuickReply} chosen={chosen} />
+      return (
+        <AgentReply
+          text={entry.text}
+          streaming={active}
+          onChoose={onChoose}
+          onQuickReply={onQuickReply}
+          chosen={chosen}
+        />
+      )
     case "thought":
       return (
         <ThoughtEntry text={entry.text} started={entry.started} updated={entry.updated} active={active} />
@@ -135,16 +144,20 @@ function ChatEntryView({
  * it, quick replies under that. A ```title block is only hidden: the server stores it.
  */
 function AgentReply({
-  text,
+  text: fullText,
+  streaming,
   onChoose,
   onQuickReply,
   chosen,
 }: {
   text: string
+  /** Streams in on screen: revealed at a steady pace (lib/use-smooth-text.ts). */
+  streaming: boolean
   onChoose?: (text: string, kind?: "choice" | "input") => void
   onQuickReply?: (text: string) => void
   chosen?: string
 }) {
+  const text = useSmoothText(fullText, streaming)
   const reply = useMemo(() => parseReply(text), [text])
   const { questions, input, replies, pending } = reply
   if (text === reply.text) return <Markdown text={text} images />
