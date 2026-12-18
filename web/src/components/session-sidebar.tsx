@@ -148,8 +148,9 @@ export function SessionSidebar({
   )
   const groups = new Map<string, SavedSession[]>()
   if (cwd && matching.some((s) => s.cwd === cwd)) groups.set(cwd, [])
-  const sorted = [...matching].sort((a, b) =>
-    b.updatedAt.localeCompare(a.updatedAt)
+  // Sessions whose turn ended out of sight come first (newest first), then the rest by their last turn.
+  const sorted = [...matching].sort(
+    (a, b) => Number(b.unread === true) - Number(a.unread === true) || b.updatedAt.localeCompare(a.updatedAt)
   )
   for (const session of sorted) {
     groups.set(session.cwd, [...(groups.get(session.cwd) ?? []), session])
@@ -284,7 +285,7 @@ export function SessionSidebar({
                             <span
                               className={cn(
                                 "truncate",
-                                isCurrent && "font-medium",
+                                (isCurrent || session.unread) && "font-medium",
                                 !disabled && "group-focus-within:pr-6 group-hover:pr-6",
                                 menuFor === key && "pr-6"
                               )}
@@ -304,6 +305,15 @@ export function SessionSidebar({
                                 <span className="flex shrink-0 items-center gap-1 text-amber-600 dark:text-amber-400">
                                   <span className="size-2 rounded-full bg-amber-500" aria-hidden />
                                   Waiting for your answer
+                                </span>
+                              ) : session.unread ? (
+                                <span
+                                  title="Its turn ended while you were in another session"
+                                  className="flex shrink-0 items-center gap-1 text-blue-600 dark:text-blue-400"
+                                >
+                                  <span className="size-2 rounded-full bg-blue-500" aria-hidden />
+                                  Done · {timeAgo(session.updatedAt, now)}
+                                  <span className="sr-only">, not opened yet</span>
                                 </span>
                               ) : (
                                 <span className="shrink-0">{timeAgo(session.updatedAt, now)}</span>

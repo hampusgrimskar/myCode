@@ -169,14 +169,16 @@ import { compactTranscript, userTurns, type TranscriptStore } from "./transcript
  *                                              (category: ACP "mode", "model", "thought_level",
  *                                              ... or null); none = the agent offers none
  *   { type: "sessions", sessions: [{ connectorId, id, cwd, title, updatedAt, preview, branch,
- *     contextPercent, state }] }
+ *     contextPercent, unread, state }] }
  *                                              the sessions started in Tango, of all connectors,
  *                                              newest first (cwd = where it opens; title = from
  *                                              a ```title block or the user, null until then; preview =
  *                                              the opening of its last reply, branch = the git
  *                                              branch when its last turn ended, contextPercent =
  *                                              how full its context window was last, each null if
- *                                              unknown; state =
+ *                                              unknown; unread = a turn ended while another session
+ *                                              was on screen, and it has not been opened since;
+ *                                              state =
  *                                              "running" while it replies, "waiting" while it
  *                                              waits for a permission answer, else null); after
  *                                              hello, the first prompt, each turn, permission
@@ -1152,6 +1154,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         preview: s.preview ?? null,
         branch: s.branch ?? null,
         contextPercent: s.usage?.percent ?? null,
+        unread: s.unread === true,
         // Live sessions: replying, or waiting for the user's answer to a permission request.
         state: slot?.asks.size ? "waiting" : slot?.busy ? "running" : null,
       }
@@ -1510,6 +1513,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         ...(active.messageIds().length ? { messageIds: active.messageIds() } : {}),
         ...(slot.repos.length ? { repos: slot.repos } : {}),
         ...(slot.files.size ? { files: [...slot.files.values()] } : {}),
+        // Done out of sight: marked in the list until the user opens it.
+        unread: slot !== view,
       })
       saveTranscript(slot)
       // Done in the background: nothing keeps it alive any more.
@@ -1681,6 +1686,11 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       const live = [...background].find(
         (slot) => slot.session?.connector.id === connectorId && slot.session.id === sessionId
       )
+      // Opened: seen. The list says so at once.
+      if ((await sessionStore.get(connectorId, sessionId))?.unread) {
+        await sessionStore.update(connectorId, sessionId, { unread: false })
+        await sendSessions()
+      }
       if (live?.session) {
         endSession()
         show(live)
@@ -1728,6 +1738,12 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       }
       await ensureSession(connectorId, sessionId, Boolean(cached?.length))
       // Used elsewhere since the copy was made (more user messages): the agent's history replaces it.
+      // An agent that replays nothing keeps the copy (it may have lost its history): the copy goes on
+      // as the conversation's log, and is stored again.
+      if (cached?.length && view && userTurns(view.log) === 0) {
+        view.log = [...cached]
+        saveTranscript(view)
+      }
       if (cached?.length && view && userTurns(view.log) !== userTurns(cached)) {
         send({ type: "history_reset" })
         send({ type: "history", messages: compactTranscript(view.log) })
