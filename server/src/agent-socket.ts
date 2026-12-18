@@ -55,6 +55,7 @@ import type { SessionStore, WorkFile } from "./session-store.js"
 import type { ChoiceCache } from "./model-cache.js"
 import type { AppSettings, SettingsStore } from "./settings-store.js"
 import { compactTranscript, userTurns, type TranscriptStore } from "./transcript-store.js"
+import { ProjectError, type ProjectStore } from "./project-store.js"
 
 /**
  * Messages on /ws (JSON).
@@ -123,6 +124,16 @@ import { compactTranscript, userTurns, type TranscriptStore } from "./transcript
  *   { type: "discard", files }                 throw away the changes of these changed files
  *                                              (back to the last commit; new files are deleted);
  *                                              the answer is "discard_result", then "changes"
+ *   { type: "create_project", name, root? }    a project of an existing folder (root, absolute), or
+ *                                              empty with a folder of its own under ~/.tango/projects;
+ *                                              answered with "projects" (project-store.ts)
+ *   { type: "rename_project", id, name }       its name; "projects"
+ *   { type: "delete_project", id }             forget it (its folders stay); not while sessions
+ *                                              start in its folder; "projects"
+ *   { type: "add_project_folder", id, path }   a folder the user trusts: its agents may work there
+ *                                              too (ACP additionalDirectories, from the next start
+ *                                              of a session); "projects"
+ *   { type: "remove_project_folder", id, path }   take it out again (nothing is deleted); "projects"
  *   { type: "open_session", connectorId, sessionId }   open a saved session from "sessions", in
  *                                              its folder ("cwd" first if that differs)
  *   { type: "fork", point }                    copy the conversation on screen up to and including
@@ -183,6 +194,9 @@ import { compactTranscript, userTurns, type TranscriptStore } from "./transcript
  *                                              waits for a permission answer, else null); after
  *                                              hello, the first prompt, each turn, permission
  *                                              request and answer, title change and move
+ *   { type: "projects", projects: [{ id, name, root, folders, own? }] }   all projects, after hello
+ *                                              and after each change; every folder with sessions
+ *                                              has one (made on the fly, named after the folder)
  *   { type: "commands", commands: [{ name, description, hint }] }   the agent's slash commands
  *                                              (sent in a prompt as "/name input")
  *   { type: "models", agents: { [connectorId]: { choices: [{ id, name, description? }], updatedAt } } }
@@ -373,6 +387,8 @@ export interface AgentSocketOptions {
   settingsStore: SettingsStore
   /** Copies of the sessions' conversations, shown at once when a session is opened. */
   transcriptStore: TranscriptStore
+  /** The projects: a session's extra folders are its project's. */
+  projectStore: ProjectStore
 }
 
 /** An agent that could not start; the UI shows it with that agent. */
@@ -599,7 +615,7 @@ const MAX_QUEUED = 10
  * another agent, session or folder.
  */
 export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions) {
-  const { connectors, sessionStore, modelCache, agentCache, settingsStore, transcriptStore } = options
+  const { connectors, sessionStore, modelCache, agentCache, settingsStore, transcriptStore, projectStore } = options
   const homeDir = options.homeDir ?? os.homedir()
   let cwd = options.cwd
   /**
@@ -1143,7 +1159,11 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   /** Sends the sessions started in Tango, of all connectors (the sidebar). */
   async function sendSessions() {
     const live = [...(view ? [view] : []), ...background]
-    const sessions = (await sessionStore.list()).map((s) => {
+    const stored = await sessionStore.list()
+    // Every folder with sessions has a project (made named after the folder, e.g. for the sessions
+    // from before there were projects, or one moved to another folder).
+    if ((await projectStore.ensure(stored.map((s) => s.cwd))) > 0) await sendProjects()
+    const sessions = stored.map((s) => {
       const slot = live.find((l) => l.session?.connector.id === s.connectorId && l.session.id === s.sessionId)
       return {
         connectorId: s.connectorId,
@@ -1161,6 +1181,30 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     })
     send({ type: "sessions", sessions })
   }
+  /** Sends the projects. */
+  async function sendProjects() {
+    send({ type: "projects", projects: await projectStore.list() })
+  }
+
+  /** The extra folders of the project that starts in this folder, those that still exist. */
+  async function projectFolders(folder: string) {
+    const project = await projectStore.forRoot(folder)
+    if (!project) return []
+    const exist = await Promise.all(project.folders.map((f) => stat(f).then((s) => s.isDirectory(), () => false)))
+    return project.folders.filter((_, i) => exist[i])
+  }
+
+  /** A project change; a refused one is the user's error. */
+  async function changeProjects(work: () => Promise<unknown>) {
+    try {
+      await work()
+    } catch (error) {
+      if (error instanceof ProjectError) throw new UserError(error.message)
+      throw error
+    }
+    await sendProjects()
+  }
+
   /** Sends a message of a session: on screen it goes to the UI; it is always kept for later. */
   function emit(slot: Slot, message: { type: string } & Record<string, unknown>) {
     if (LOGGED.has(message.type)) slot.log.push(message)
@@ -1364,7 +1408,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         (request, signal) => askPermission(slot, connector.id, request, signal),
         openId,
         controller.signal,
-        readMessageIds(stored?.messageIds)
+        readMessageIds(stored?.messageIds),
+        await projectFolders(cwd)
       )
     } catch (error) {
       if (view === slot) view = undefined
@@ -1642,6 +1687,37 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       }
     },
 
+    async create_project({ name, root }) {
+      if (typeof name !== "string" || (root !== undefined && typeof root !== "string")) {
+        throw new UserError("Expected { type: 'create_project', name, root? }")
+      }
+      await changeProjects(() => projectStore.create(name, root))
+    },
+
+    async rename_project({ id, name }) {
+      if (typeof id !== "string" || typeof name !== "string") throw new UserError("Expected { type: 'rename_project', id, name }")
+      await changeProjects(() => projectStore.rename(id, name))
+    },
+
+    async delete_project({ id }) {
+      if (typeof id !== "string") throw new UserError("Expected { type: 'delete_project', id }")
+      const project = (await projectStore.list()).find((p) => p.id === id)
+      if (project && (await sessionStore.list()).some((s) => s.cwd === project.root)) {
+        throw new UserError("Delete or move the project's sessions first")
+      }
+      await changeProjects(() => projectStore.remove(id))
+    },
+
+    async add_project_folder({ id, path: folder }) {
+      if (typeof id !== "string" || typeof folder !== "string") throw new UserError("Expected { type: 'add_project_folder', id, path }")
+      await changeProjects(() => projectStore.addFolder(id, folder))
+    },
+
+    async remove_project_folder({ id, path: folder }) {
+      if (typeof id !== "string" || typeof folder !== "string") throw new UserError("Expected { type: 'remove_project_folder', id, path }")
+      await changeProjects(() => projectStore.removeFolder(id, folder))
+    },
+
     async rename_session({ connectorId, sessionId, title }) {
       if (typeof connectorId !== "string" || typeof sessionId !== "string" || typeof title !== "string" || !title.trim()) {
         throw new UserError("Expected { type: 'rename_session', connectorId, sessionId, title }")
@@ -1910,7 +1986,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     send({ type: "hello", connectors: connectors.map(publicConnector), cwd, settings })
     void sendGit()
     void sendChanges()
-    void sendSessions()
+    void sendSessions().then(sendProjects)
     void sendModels()
     void sendAgents()
   })

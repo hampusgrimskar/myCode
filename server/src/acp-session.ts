@@ -643,9 +643,13 @@ export class AgentSession {
     askPermission: AskPermission,
     openId?: string,
     signal?: AbortSignal,
-    messageIds: MessageId[] = []
+    messageIds: MessageId[] = [],
+    /** More folders the agent may work in besides cwd (a project's; ACP additionalDirectories). */
+    additionalDirectories: string[] = []
   ): Promise<AgentSession> {
     if (signal?.aborted) throw new StartCancelled()
+    // Only when there are some: an agent that does not know the field may refuse it.
+    const extra = additionalDirectories.length ? { additionalDirectories } : {}
     const child = spawn(connector.command, connector.args, {
       cwd,
       env: connector.env ? { ...process.env, ...connector.env } : process.env,
@@ -983,7 +987,7 @@ export class AgentSession {
       const response =
         openId === undefined
           ? await Promise.race([
-              connection.agent.request(acp.methods.agent.session.new, { cwd, mcpServers: [] }),
+              connection.agent.request(acp.methods.agent.session.new, { cwd, mcpServers: [], ...extra }),
               exited,
             ])
           : {
@@ -993,6 +997,8 @@ export class AgentSession {
                   sessionId: openId,
                   cwd,
                   mcpServers: [],
+                  // Sent again on every load (Kiro V3 asks for it).
+                  ...extra,
                 }),
                 exited,
               ])),

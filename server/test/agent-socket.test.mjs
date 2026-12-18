@@ -85,6 +85,8 @@ describe("agent socket", () => {
       homeDir: state,
       settingsFile: path.join(state, "tango-settings.json"),
       transcriptsDir: path.join(state, "transcripts"),
+      projectsFile: path.join(state, "projects.json"),
+      projectsDir: path.join(state, "projects"),
       connectors: [
         { id: "fake", name: "Fake", command: process.execPath, args: [fakeAgent], agentOption: "mode" },
         { id: "missing", name: "Missing", command: "definitely-not-installed-xyz", args: [] },
@@ -1512,6 +1514,56 @@ describe("agent socket", () => {
     await new Promise((resolve) => setTimeout(resolve, 100))
     assert.ok(!e.messages.some((m) => m.type === "history_reset"))
     e.socket.close()
+  })
+
+  test("projects: the folders of sessions become projects; a project's folders reach its agents", async () => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-root-")))
+    const extra = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-extra-")))
+    const c = await open(server)
+    send(c, { type: "set_cwd", path: root })
+    await c.until((m) => m.type === "cwd")
+    send(c, { type: "start", connectorId: "v3" })
+    const { sessionId } = await c.until((m) => m.type === "session")
+    c.prompt("first", "v3")
+    await c.until((m) => m.type === "turn_end")
+    // The session's folder got a project, named after it, without extra folders.
+    const listed = await c.until((m) => m.type === "projects" && m.projects.some((p) => p.root === root))
+    const project = listed.projects.find((p) => p.root === root)
+    assert.equal(project.name, path.basename(root))
+    assert.match(textOf(c.messages), /echo: first \(.*effort [a-z]+\)/)
+    assert.doesNotMatch(textOf(c.messages), /dirs /)
+
+    // A trusted folder: the next start of a session in the project gets it.
+    c.messages.length = 0
+    send(c, { type: "add_project_folder", id: project.id, path: extra })
+    await c.until((m) => m.type === "projects" && m.projects.find((p) => p.id === project.id)?.folders.includes(extra))
+    send(c, { type: "new_session", connectorId: "v3" })
+    await c.until((m) => m.type === "session" && m.sessionId !== sessionId)
+    c.messages.length = 0
+    c.prompt("second", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`dirs ${extra.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+
+    // Opening the first session again sends them with session/load too.
+    c.messages.length = 0
+    send(c, { type: "open_session", connectorId: "v3", sessionId })
+    await c.until((m) => m.type === "session" && m.sessionId === sessionId)
+    c.messages.length = 0
+    c.prompt("third", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /echo: third .*dirs /)
+
+    // Not deleted while sessions start in it; an empty project gets its own folder.
+    send(c, { type: "delete_project", id: project.id })
+    assert.match((await c.until((m) => m.type === "error")).message, /sessions first/)
+    send(c, { type: "create_project", name: "Scratch work" })
+    const made = await c.until((m) => m.type === "projects" && m.projects.some((p) => p.name === "Scratch work"))
+    const scratch = made.projects.find((p) => p.name === "Scratch work")
+    assert.equal(scratch.own, true)
+    assert.equal(scratch.root, path.join(state, "projects", "scratch-work"))
+    c.socket.close()
+    await rm(root, { recursive: true, force: true })
+    await rm(extra, { recursive: true, force: true })
   })
 
   test("open_session: an unknown id, a missing folder or a bad message is an error", async () => {

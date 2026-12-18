@@ -35,11 +35,34 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-_Nothing in progress._
+**Projects** (Next up item 1), in steps, one PR each, no design doc (user). Decided points: a
+session moves between projects only (no folder change within one); removing a folder from a
+project takes effect when a running session restarts, nothing is deleted; terminals start in
+the project root; the migration adds projects for the session folders and keeps each
+session's `cwd`, so it can be undone. Plain folders are used in place; a separate git dir
+under `~/.tango` for snapshots of them (`--git-dir`/`--work-tree`, nothing added to the folder)
+is a later step, and the Files watcher stays until then.
+- Done so far, step 1 (branch `feat/projects-store`, committed): `server/src/project-store.ts`
+  (`ProjectStore`, `~/.tango/projects.json`, read again on each change, atomic; `ensure` makes
+  a project per folder with sessions, named after it; `create` of a folder or empty with its own
+  folder under `~/.tango/projects/<slug>`; one project per root; `addFolder` by real path;
+  `removeFolder`, `rename`, `remove`). A project is found by its root (the session's `cwd`), so
+  sessions need no project id. `AgentSession.start` passes the project's existing extra folders
+  as `additionalDirectories` on `session/new` and `session/load` (only when there are some).
+  Socket: "projects" after hello and changes; `create_project`, `rename_project`,
+  `delete_project` (refused while sessions start in it), `add_project_folder`,
+  `remove_project_folder`; `sendSessions` makes projects for new session folders. The fake agent
+  echoes its extra folders. Tests: `project-store.test.mjs` (5) and one socket test (new and
+  load get the folders, delete refused, empty project's folder); 225 of 226 (known Kiro fork
+  test; one other failure in one of three runs, not seen again). Not checked: real agents through
+  Tango (the ACP test earlier used the same field), the web app (no UI yet).
+- Next step: step 2, the project picker, the new session flow and the sidebar grouped by project.
 
 ## Next up
 
 Ordered by priority. Pick from the top unless the user says otherwise.
+
+1. **Projects** (user, 2026-12-18; see Decisions): sessions belong to a project instead of a folder. A project is empty (its own folder `~/.tango/projects/<name>`) or made from an existing repo or folder (that folder is its root, nothing written into it); more repos and folders can be added after a "Do you trust this folder?" prompt and are passed to the agent as ACP `additionalDirectories` on every `session/new` and `session/load`. New sessions pick a project; the sidebar groups by project; the status bar's folder picker becomes a project picker; the Files view becomes a file explorer of the project's folders (files the agent changed marked); the Git view's repo picker lists the project's repos. No tracking of files outside the project any more (command paths, the "outside git" list). On first start each folder with sessions becomes a project. Next step: a design doc for the user to review.
 
 2. **Agent-set views** (user, 2026-12-16): the agent switches the UI to fit the work, with a
    ```view block like the ```title one (e.g. `{"type": "spec", "path": "docs/auth-spec.md"}`),
@@ -235,6 +258,8 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 - 2026-12-12: Electron builds: `npm run package` (AppImage + .deb, .dmg on macOS), manual "Desktop apps" workflow, login-shell PATH, single instance, fixed port 41730. Linux packages built and the unpacked app smoke-tested; not yet installed or tried on macOS. PR #59.
 
 ## Decisions
+
+- **Projects use extra folders, not symlinks** (user, 2026-12-18, after a test in `/tmp/tango-symlink-test`): Kiro's built-in `kiro-scope:workspace-escape` rule blocks any file tool on a path through a symlink that leaves the workspace, even with the tools and the workspace trusted, and no permission rule overrides it. Claude Code refuses it from the command line without `--add-dir` and asks once over ACP. Both take ACP `additionalDirectories` in `session/new` (Kiro V3 accepts it without announcing it in its capabilities): with the real folder passed, Kiro edited a file there after asking once, Claude Code without asking. So a project is a root folder plus extra folders by their real paths, kept in `~/.tango/projects.json`; nothing is added to the user's repos or folders (user's requirement). Git worktrees were tested too and work, but only for repos. A recursive `fs.watch` on a folder does not see writes behind its symlinks; one watcher per folder does.
 
 - **Transcripts as gzip files, one per session** (user, 2026-12-18): Tango keeps its own copy of each session's history in `~/.tango/transcripts/` to show it at once when a session opens, while the agent loads in the background (not started only on send: the first message would wait instead). Plain gzip JSON per session, not SQLite: Tango reads and writes one whole transcript at a time, SQLite does not compress by default, and it would need a native module or `node:sqlite` in Electron. Tool output capped (about 20 KB per call). Measured: Kiro's `messages.jsonl` median 4 KB, largest 13 MB, 430 sessions.
 - **Tabs belong to their session, terminals too** (user, 2026-12-18: "tabs dont seem to be unique to their session"): each session keeps its own tabs and layout in memory (`tabsBySession` in `App.tsx`, keyed by connector and session id; a new conversation keys on its number until it has a session). Terminals stay mounted while another session is on screen, so their shells keep running; a terminal starts in the folder of its session (`Tab.cwd`). This supersedes "terminals belong to the window" in the tabs step 1 decision. Not kept across a page reload.
