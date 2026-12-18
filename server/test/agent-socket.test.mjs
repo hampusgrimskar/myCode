@@ -1611,12 +1611,12 @@ describe("agent socket", () => {
     assert.match(textOf(c.messages), new RegExp(`dirs ${linked.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
     assert.match(await readFile(path.join(withRepo.path, ".tango", "linked-instructions.md"), "utf8"), /Linked rules/)
     assert.match(await readFile(path.join(withRepo.path, "CLAUDE.md"), "utf8"), /@\.tango\/linked-instructions\.md/)
-    // Deleting the project worked in: on to the one of the newest session. (A new session first:
-    // opening a project moves the session on screen into it.)
-    send(c, { type: "new_session", connectorId: "v3" })
-    await c.until((m) => m.type === "conversation" && m.sessionId === null)
+    // A new project starts with a new session: the one on screen stays in its project.
+    const linkedSession = c.lastSession.sessionId
     send(c, { type: "create_project", name: "Gone", open: true })
     await c.until((m) => m.type === "cwd" && m.path?.endsWith("/gone"))
+    await c.until((m) => m.type === "session" && m.sessionId !== linkedSession)
+    // Deleting the project worked in: on to the one of the newest session.
     const gone = (await c.until((m) => m.type === "projects" && m.projects.some((p) => p.name === "Gone"))).projects.find((p) => p.name === "Gone")
     c.messages.length = 0
     send(c, { type: "delete_project", id: gone.id })

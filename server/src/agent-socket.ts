@@ -127,7 +127,8 @@ import { ProjectError, type Project, type ProjectStore } from "./project-store.j
  *                                              projects folder (app setting projectsFolder, else
  *                                              ~/TangoProjects), `folder` linked to it if given;
  *                                              answered with "projects" (project-store.ts); with
- *                                              open: true, then work in it (as set_cwd)
+ *                                              open: true, then work in it, in a new session of
+ *                                              the agent on screen ("conversation", "cwd")
  *   { type: "rename_project", id, name }       its name; "projects"
  *   { type: "delete_project", id }             forget it (its folders stay); not while sessions
  *                                              start in its folder; "projects". Worked in it: on
@@ -1771,8 +1772,16 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       await changeProjects(async () => {
         project = await projectStore.create(name, linked, parent)
       })
-      // Then work in it, as set_cwd does.
-      if (open === true && project) await handlers.set_cwd({ path: project.root })
+      // Then work in it, in a new session of the same agent: the one on screen stays in its
+      // project (picking a project moves it, set_cwd).
+      if (open !== true || !project) return
+      const previous = session
+      if (previous) {
+        endSession()
+        send({ type: "conversation", sessionId: null })
+      }
+      await handlers.set_cwd({ path: project.root })
+      if (previous) await restoreSelection(previous, await ensureSession(previous.connector.id))
     },
 
     async rename_project({ id, name }) {

@@ -140,6 +140,9 @@ undone; a project cannot be deleted while sessions start in it.
   note, the block's reading (`reply-files.ts`) and the "read" marks it gave go. The chat still
   hides a ```files block (older sessions' replies). Tests: the three block cases removed, the
   note test expects the behaviour note only; 222 of 223 (known Kiro fork test).
+- A new project starts a new session (user): `create_project` with `open` ends the session on
+  screen ("conversation"), sets the folder and starts the same agent there, so the open session
+  stays in its project; picking a project still moves it. Socket test.
 - Delete moves on (user): deleting the project worked in sets the working folder to the project
   of the newest session, else the oldest project left (none left: it stays). Socket test.
 - Rename and delete in the UI (uncommitted): the project menu has "Rename <project>…" (a dialog
@@ -173,9 +176,6 @@ undone; a project cannot be deleted while sessions start in it.
   sessions) stay as they are; to decide later: convert them (own folder, the old root linked,
   sessions moved) or leave them.
 - The Git view's repo picker lists the project's repos (the root's and those in extra folders).
-- Making a project ("New project…", "New project with a folder…") opens it with `set_cwd`, which
-  moves a saved session on screen into the new project, as picking a project does. To decide:
-  start a new session in a new project instead.
 - Moving a session to another project: the picker calls `set_cwd`, which moves an open session;
   not checked from the UI yet.
 - Later: snapshots of plain folders with a separate git dir under `~/.tango` (`--git-dir` /
