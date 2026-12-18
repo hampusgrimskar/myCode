@@ -1,10 +1,10 @@
-import { BotIcon, FilesIcon, GitBranchIcon, MessageSquareIcon, PlusIcon, SquareTerminalIcon, TableOfContentsIcon, XIcon } from "lucide-react"
+import { BotIcon, FileDiffIcon, FilesIcon, FileTextIcon, GitBranchIcon, MessageSquareIcon, PlusIcon, SquareTerminalIcon, TableOfContentsIcon, XIcon } from "lucide-react"
 import { useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from "react"
 
 import { AgentIcon } from "@/components/agent-icon"
 import { Input } from "@/components/ui/input"
 
-import type { RightPanel } from "@/components/right-bar"
+import type { TabKind } from "@/lib/tabs"
 import { Spinner } from "@/components/ui/spinner"
 import { CHAT } from "@/lib/tabs"
 import { cn } from "@/lib/utils"
@@ -12,10 +12,14 @@ import { cn } from "@/lib/utils"
 /** What a tab shows in the bar. */
 export interface TabItem {
   id: string
-  kind: RightPanel
+  kind: TabKind
   label: string
   /** A subagent that is still working: a spinner instead of its icon. */
   working?: boolean
+  /** The tooltip (a diff's or file's path). */
+  title?: string
+  /** The preview tab (lib/tabs.ts): in italics; a double click keeps it. */
+  preview?: boolean
 }
 
 /** The type of a dragged tab's data (its id) in a drag and drop. */
@@ -27,7 +31,9 @@ const ICONS = {
   outline: TableOfContentsIcon,
   subagent: BotIcon,
   terminal: SquareTerminalIcon,
-} satisfies Record<RightPanel, typeof BotIcon>
+  diff: FileDiffIcon,
+  file: FileTextIcon,
+} satisfies Record<TabKind, typeof BotIcon>
 
 interface TabBarProps {
   /** The chat tab: the open session's name and agent; `onRename` once the session is saved. */
@@ -40,6 +46,8 @@ interface TabBarProps {
   active: string
   onSelect: (id: string) => void
   onClose: (id: string) => void
+  /** A double click on the preview tab: it stays. */
+  onKeep?: (id: string) => void
   onNewTerminal: () => void
   /** A tab is dragged (null: the drag ended). */
   onDrag: (id: string | null) => void
@@ -47,6 +55,8 @@ interface TabBarProps {
   onDrop: (id: string, index: number) => void
   /** Shown before the tabs (the sessions toggle). */
   leading?: ReactNode
+  /** Shown after them, at the bar's right end (the side panel's toggle). */
+  trailing?: ReactNode
   className?: string
   style?: CSSProperties
 }
@@ -69,7 +79,7 @@ const carriesTab = (event: DragEvent) => event.dataTransfer.types.includes(TAB_D
  * bar, or onto the content (App.tsx) to show it beside the other tabs. Left / Right move between
  * the tabs.
  */
-export function TabBar({ chat, ids, items, active, onSelect, onClose, onNewTerminal, onDrag, onDrop, leading, className, style }: TabBarProps) {
+export function TabBar({ chat, ids, items, active, onSelect, onClose, onKeep, onNewTerminal, onDrag, onDrop, leading, trailing, className, style }: TabBarProps) {
   // The new name while the chat tab is being renamed.
   const [name, setName] = useState<string | null>(null)
   // Where a dragged tab would go: before the tab at this index; and the x of the line showing it.
@@ -198,7 +208,9 @@ export function TabBar({ chat, ids, items, active, onSelect, onClose, onNewTermi
                 role="tab"
                 aria-selected={selected}
                 tabIndex={selected ? 0 : -1}
+                title={tab.title}
                 onClick={() => onSelect(id)}
+                onDoubleClick={tab.preview ? () => onKeep?.(id) : undefined}
                 className="flex min-w-0 items-center gap-1.5 rounded outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               >
                 {tab.working ? (
@@ -206,7 +218,7 @@ export function TabBar({ chat, ids, items, active, onSelect, onClose, onNewTermi
                 ) : (
                   <Icon className="size-3.5 shrink-0" aria-hidden />
                 )}
-                <span className="truncate">{tab.label}</span>
+                <span className={cn("truncate", tab.preview && "italic")}>{tab.label}</span>
               </button>
               <button
                 type="button"
@@ -241,6 +253,7 @@ export function TabBar({ chat, ids, items, active, onSelect, onClose, onNewTermi
           />
         )}
       </div>
+      {trailing}
     </div>
   )
 }

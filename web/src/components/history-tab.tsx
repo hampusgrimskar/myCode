@@ -8,7 +8,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type {
   ChangesInfo,
   CommitRef,
-  CommitDiffInfo,
   CommitFilesInfo,
   CommitSummary,
   LogInfo,
@@ -19,12 +18,14 @@ export interface HistoryProps {
   log: LogInfo | null
   /** The files of the commit last asked for (may be of another commit than the selected one). */
   files: CommitFilesInfo | null
-  diff: CommitDiffInfo | null
   /** The current branch: the list is read again when it changes. */
   branch: string | null
   onRequestLog: (all: boolean) => void
   onRequestCommit: (hash: string) => void
-  onRequestDiff: (hash: string, path: string) => void
+  /** Opens a file's diff in a tab (keep: a tab of its own, not the preview one). */
+  onOpenFile: (hash: string, path: string, keep: boolean) => void
+  /** The commit file shown in a tab now, if any. */
+  shown: { hash: string; path: string } | null
 }
 
 /** Branch, tag and HEAD labels of a commit; all of them, in full, on hover. */
@@ -128,12 +129,12 @@ function CommitRow({
 export function HistoryTab({
   log,
   files,
-  diff,
   branch,
   changes,
   onRequestLog,
   onRequestCommit,
-  onRequestDiff,
+  onOpenFile,
+  shown,
 }: HistoryProps & { changes: ChangesInfo }) {
   const [hash, setHash] = useState<string | null>(null)
   // Every branch and tag, or only what the current branch reaches.
@@ -229,9 +230,9 @@ export function HistoryTab({
             hash={commit.hash}
             hint="Choose a commit to see what it changed."
             files={files}
-            diff={diff}
             onRequestCommit={onRequestCommit}
-            onRequestDiff={onRequestDiff}
+            onOpenFile={onOpenFile}
+            shown={shown?.hash === commit.hash ? shown.path : null}
           />
         </>
       )}
