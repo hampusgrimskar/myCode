@@ -35,7 +35,11 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-_Nothing in progress._
+**Projects** (Next up item 1): steps 1 to 3 are done on branch `feat/projects-store`, in draft
+PR #117 (WIP, not to be merged yet). The full state is in that branch's `BACKLOG.md`: the
+design, how it works, what is done and what is left. To continue, check out
+`feat/projects-store` and read its backlog; the next step is step 4, the Files view as a file
+explorer of the project's folders.
 
 ## Next up
 
