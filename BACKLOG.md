@@ -47,6 +47,20 @@ the agent loading in the background (see Decisions).
   until at the end (end gap 0), shown 50 ms after the height settled (Claude Code at 0.62 s).
   Typecheck, eslint, build pass; no console errors.
 - Next step: PR for (1); then (2).
+- Done so far (2), branch `feat/transcripts` on top of (1): `server/src/transcript-store.ts`
+  (`TranscriptStore`: `~/.tango/transcripts/<connector>/<session>.json.gz`, version 1, writes
+  queued per file, temp name with a UUID, atomic; `compactTranscript`: kept types only, text
+  chunks joined, a tool call or subagent once in its last state, output cut at 20,000 and diffs
+  at 50,000 characters; `userTurns`). `agent-socket.ts` saves the conversation's log at each
+  turn end, at the end of each reply and after each opening; `open_session` sends the copy, then
+  `history_shown`, and starts the agent quietly (a quiet start now logs the replay without
+  sending it); if the agent's history has another number of user messages (used elsewhere), it
+  sends `history_reset` and the agent's history. Deleting a session deletes its transcript.
+  Client: `history_shown` ends `opening`, `history_reset` clears the entries and replays out of
+  sight. Tests: 219, 218 pass (known Kiro fork test), new `transcript-store.test.mjs` and two
+  open_session tests. Measured in the dev app: Kiro 25 messages 1.39 s first open, 0.13 s second;
+  this session (196 items) 1.86 s, then 0.40 s. Files: 9 KB and 184 KB. No console errors.
+- Next step: user review; PRs for (1) and (2).
 
 ## Next up
 

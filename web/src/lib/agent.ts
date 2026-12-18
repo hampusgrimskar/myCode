@@ -416,6 +416,8 @@ type ServerMessage =
   | ({ type: "session" } & SessionInfo)
   | { type: "sessions"; sessions: SavedSession[] }
   | { type: "conversation"; sessionId: string | null }
+  | { type: "history_shown" }
+  | { type: "history_reset" }
   | { type: "commands"; commands: Command[] }
   | { type: "plan"; entries: PlanStep[] }
   | { type: "queue"; items: QueuedMessage[] }
@@ -1059,6 +1061,18 @@ export function useAgent() {
           // The session left may still be replying, in the background: that is not this one.
           setRunning(false)
           setStopping(false)
+          break
+        case "history_shown":
+          // An opened session's stored copy is on screen; its agent goes on starting meanwhile.
+          setOpening(false)
+          break
+        case "history_reset":
+          // The agent's history differs from the copy shown (the session was used elsewhere):
+          // it replaces the copy, which replays out of sight like an opened session's history.
+          setEntries([])
+          setSubagents({})
+          knownSubagents.clear()
+          setOpening(true)
           break
         case "cwd":
           // The session restarts in the new folder (the same one, or a new one after a

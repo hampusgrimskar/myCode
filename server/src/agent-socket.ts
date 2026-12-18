@@ -54,6 +54,7 @@ import { commandPaths } from "./command-paths.js"
 import type { SessionStore, WorkFile } from "./session-store.js"
 import type { ChoiceCache } from "./model-cache.js"
 import type { AppSettings, SettingsStore } from "./settings-store.js"
+import { compactTranscript, userTurns, type TranscriptStore } from "./transcript-store.js"
 
 /**
  * Messages on /ws (JSON).
@@ -364,6 +365,8 @@ export interface AgentSocketOptions {
   homeDir?: string
   /** The app settings (settings.json). */
   settingsStore: SettingsStore
+  /** Copies of the sessions' conversations, shown at once when a session is opened. */
+  transcriptStore: TranscriptStore
 }
 
 /** An agent that could not start; the UI shows it with that agent. */
@@ -590,7 +593,7 @@ const MAX_QUEUED = 10
  * another agent, session or folder.
  */
 export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions) {
-  const { connectors, sessionStore, modelCache, agentCache, settingsStore } = options
+  const { connectors, sessionStore, modelCache, agentCache, settingsStore, transcriptStore } = options
   const homeDir = options.homeDir ?? os.homedir()
   let cwd = options.cwd
   /**
@@ -1323,7 +1326,17 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             }
             return
           }
-          if (quiet && !started && event.type !== "config_changed") return
+          if (quiet && !started && event.type !== "config_changed") {
+            // Not sent (it is on screen already), but kept: to show it again, and its transcript.
+            const message =
+              event.type === "subagent"
+                ? { type: "subagent", ...event.info }
+                : event.type === "tool_call"
+                  ? { type: "tool_call", ...event.call, ...(event.subagent ? { subagent: event.subagent } : {}) }
+                  : event
+            if (LOGGED.has(message.type)) slot.log.push(message)
+            return
+          }
           if (event.type === "config_changed") {
             if (started && slot === view) sendSession(started)
           } else if (event.type === "subagent") {
@@ -1360,7 +1373,18 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     if (stored && stored.createdIn !== cwd) slot.folderNote = cwd
     await session.whenEffortsKnown() // so the first "session" message has them
     sendSession(session)
+    // An opened session's replayed history: the copy to show it at once next time.
+    if (openId !== undefined) saveTranscript(slot)
     return session
+  }
+
+  /** Stores the conversation of a session as its transcript (not awaited; a failure is logged). */
+  function saveTranscript(slot: Slot) {
+    const active = slot.session
+    if (!active) return
+    transcriptStore
+      .write(active.connector.id, active.id, slot.log)
+      .catch((error) => console.error("Could not store the transcript:", error))
   }
 
   /**
@@ -1439,6 +1463,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           preview = previewFromReply(reply) ?? preview
         }
         emit(slot, { type: "turn_end", stopReason })
+        saveTranscript(slot)
         if (stopReason === "cancelled") returnQueue(slot)
         next = slot.queue.shift()
         if (next) {
@@ -1482,6 +1507,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         ...(slot.repos.length ? { repos: slot.repos } : {}),
         ...(slot.files.size ? { files: [...slot.files.values()] } : {}),
       })
+      saveTranscript(slot)
       // Done in the background: nothing keeps it alive any more.
       if (slot !== view) closeSlot(slot)
       await sendSessions()
@@ -1624,6 +1650,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       const is = (slot: Slot) =>
         slot.session?.connector.id === stored.connectorId && slot.session.id === stored.sessionId
       await sessionStore.remove(stored.connectorId, stored.sessionId)
+      await transcriptStore.remove(stored.connectorId, stored.sessionId)
       const onScreen = view !== undefined && is(view)
       for (const slot of [...background, ...(view ? [view] : [])].filter(is)) closeSlot(slot)
       const connector = connectors.find((c) => c.id === stored.connectorId)
@@ -1689,7 +1716,19 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         void sendChanges(true)
       }
       send({ type: "conversation", sessionId })
-      await ensureSession(connectorId, sessionId)
+      // Its copy shows at once; the agent then starts and replays the history out of sight.
+      const cached = await transcriptStore.read(connectorId, sessionId)
+      if (cached?.length) {
+        for (const message of cached) send(message)
+        send({ type: "history_shown" })
+      }
+      await ensureSession(connectorId, sessionId, Boolean(cached?.length))
+      // Used elsewhere since the copy was made (more user messages): the agent's history replaces it.
+      if (cached?.length && view && userTurns(view.log) !== userTurns(cached)) {
+        send({ type: "history_reset" })
+        for (const message of compactTranscript(view.log)) send(message)
+        send({ type: "history_shown" })
+      }
       // Agents report the context use only during a reply: until then, the last one known.
       const usage = (await sessionStore.get(connectorId, sessionId))?.usage
       if (usage && view && !view.state.has("usage")) {
