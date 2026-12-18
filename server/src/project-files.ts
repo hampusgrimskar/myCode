@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, readdir, readlink, rename, symlink, unlink, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, readdir, readlink, rename, rm, rmdir, symlink, unlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 
 import type { Project } from "./project-store.js"
@@ -133,4 +133,29 @@ export async function writeProjectFiles(project: Project, folders: string[]) {
       folders.map((f) => path.join(f, ".claude", name))
     )
   }
+}
+
+/**
+ * Removes Tango's files from a project's own folder when the project is deleted: `.tango/`, a
+ * generated CLAUDE.md, and the links in `.claude` (the links only, never what they point to).
+ * The folder itself goes when nothing else is in it; a file someone else put there keeps it.
+ * Returns whether the folder is gone.
+ */
+export async function removeProjectFiles(root: string) {
+  await rm(path.join(root, ".tango"), { recursive: true, force: true })
+  const claudeMd = path.join(root, "CLAUDE.md")
+  if ((await readFile(claudeMd, "utf8").catch(() => "")).startsWith(GENERATED_MARK)) await unlink(claudeMd)
+  for (const name of CLAUDE_LINKED) {
+    const dir = path.join(root, ".claude", name)
+    for (const entry of await readdir(dir).catch(() => [] as string[])) {
+      const file = path.join(dir, entry)
+      if ((await lstat(file)).isSymbolicLink()) await unlink(file)
+    }
+    await rmdir(dir).catch(() => {})
+  }
+  await rmdir(path.join(root, ".claude")).catch(() => {})
+  return rmdir(root).then(
+    () => true,
+    () => false
+  )
 }

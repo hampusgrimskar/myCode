@@ -36,8 +36,8 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-**Sessions locked to their project** (user), branch `feat/lock-session-project`, committed, no PR
-yet.
+**Sessions locked to their project, and delete removes Tango's files** (user), branch
+`feat/lock-session-project`, committed, no PR yet.
 - Done so far: `set_cwd` no longer moves the open session; it starts a new session of the same
   agent (same agent config, model and effort) in the new folder, and the open one stays in its
   folder and project (its folders and instructions are that project's). So picking a project in
@@ -46,6 +46,19 @@ yet.
   delete is refused with "Delete the project's sessions first" (no "or move"). Test for the
   move replaced by one for the new session; 221 of 223 (known Kiro fork test; the flaky "changes:
   live while a reply runs" passed twice alone after).
+- Delete removes Tango's files (user: a deleted project's folders blocked a new one of the same
+  name): `delete_project` removes the project's own folder's `.tango/`, a generated `CLAUDE.md`
+  and the `.claude` links (the links only), and the folder when nothing else is in it
+  (`removeProjectFiles` in project-files.ts); a blank project's work folder (`Project.workFolder`,
+  recorded when Tango makes it) goes only with `workFolder: true`, the delete dialog's unticked
+  "Also delete the work folder …" (user). A new blank project whose folder exists: Create is off
+  and "<folder> exists already. Link it instead" switches to "New project from existing" with that
+  folder. Fixed on the way: a linked folder given with `~` was refused ("Not a folder"). Tests:
+  project-files (removal, links kept, a stranger's file keeps the folder) and the socket test
+  (kept, and deleted with `workFolder`); 222 of 223 (known Kiro fork test). Browser (HOME in
+  `/tmp`): made, deleted keeping the folder, made again by linking it, a second one deleted with
+  its folder; on disk as expected. One console error is left on the first blank project ever:
+  the check lists `~/TangoProjects`, which does not exist yet (400).
 - Next step: PR and merge when the user says so.
 
 ## Next up

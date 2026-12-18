@@ -1601,6 +1601,18 @@ describe("agent socket", () => {
     assert.ok((await stat(path.join(location, "Fresh work"))).isDirectory())
     send(c, { type: "create_project", name: "Fresh work", location })
     assert.match((await c.until((m) => m.type === "error" && /exists already/.test(m.message))).message, /Fresh work exists already/)
+    // Deleted: Tango's folder of it goes; its work folder only when asked.
+    c.messages.length = 0
+    send(c, { type: "delete_project", id: fresh.id })
+    await c.until((m) => m.type === "projects" && !m.projects.some((p) => p.id === fresh.id))
+    await assert.rejects(stat(fresh.root))
+    assert.ok((await stat(path.join(location, "Fresh work"))).isDirectory())
+    send(c, { type: "create_project", name: "Again", location })
+    const again = (await c.until((m) => m.type === "projects" && m.projects.some((p) => p.name === "Again"))).projects.find((p) => p.name === "Again")
+    c.messages.length = 0
+    send(c, { type: "delete_project", id: again.id, workFolder: true })
+    await c.until((m) => m.type === "projects" && !m.projects.some((p) => p.id === again.id))
+    await assert.rejects(stat(path.join(location, "Again")))
     // The folder of the project files' name is not one a blank project can take.
     send(c, { type: "create_project", name: "_projects", location })
     await c.until((m) => m.type === "error" && /name of the folder of Tango's project files/.test(m.message))

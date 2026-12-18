@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type KeyboardEvent } from "react"
+import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from "react"
 import { ChevronDownIcon, FolderIcon, FolderOpenIcon, FoldersIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
 import { useFolderPicker } from "@/components/folder-picker"
@@ -15,6 +15,7 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import type { Project, SavedSession } from "@/lib/agent"
+import { apiFetch } from "@/lib/api"
 import { DEFAULT_PROJECTS_FOLDER, useSetting } from "@/lib/settings"
 import { cn } from "@/lib/utils"
 
@@ -60,7 +61,8 @@ interface ProjectPickerProps {
   onAddFolder: (id: string, path: string) => void
   onRemoveFolder: (id: string, path: string) => void
   onRename: (id: string, name: string) => void
-  onDelete: (id: string) => void
+  /** `workFolder`: a blank project's work folder is deleted too. */
+  onDelete: (id: string, workFolder: boolean) => void
   /** "outline" on the new-session screen; "status": a small text button for the status bar. */
   variant: "outline" | "status"
   className?: string
@@ -100,6 +102,8 @@ export function ProjectPicker({
   /** The project being renamed (with its new name), or asked to be deleted. */
   const [renaming, setRenaming] = useState<{ project: Project; name: string } | null>(null)
   const [deleting, setDeleting] = useState<Project | null>(null)
+  /** In the delete dialog: also the work folder Tango made (off unless ticked). */
+  const [deleteWork, setDeleteWork] = useState(false)
   /** The id of the project whose folders are shown (its latest data comes from `projects`). */
   const [foldersOf, setFoldersOf] = useState<string | null>(null)
   const projectsFolder = useSetting("projectsFolder") ?? DEFAULT_PROJECTS_FOLDER
@@ -161,7 +165,35 @@ export function ProjectPicker({
   /** The name it gets: the one typed, or (from an existing folder) the folder's. */
   const nameOf = (form: NonNullable<typeof creating>) =>
     form.name.trim() || (form.kind === "existing" && form.folder ? folderName(form.folder) : "")
-  const canCreate = creating !== null && nameOf(creating) !== "" && (creating.kind === "blank" || creating.folder !== null)
+  /** The work folder a blank project would make, as the server names it (project-store.ts folderNameOf). */
+  const target =
+    creating?.kind === "blank" && creating.name.trim()
+      ? `${creating.location.replace(/\/$/, "")}/${creating.name.trim().replace(/[/\\:]+/g, "-").replace(/^\.+/, "-")}`
+      : null
+  /** That folder is there already (a kept work folder, say): it can be linked instead. */
+  const [taken, setTaken] = useState<string | null>(null)
+  useEffect(() => {
+    if (!target) return
+    let current = true
+    const timer = setTimeout(() => {
+      // The Location's subfolders (a folder that is not there would be an error response).
+      const location = target.slice(0, target.lastIndexOf("/")) || "/"
+      const name = target.slice(target.lastIndexOf("/") + 1)
+      void apiFetch(`/api/dirs?path=${encodeURIComponent(location)}`)
+        .then((res) => (res.ok ? (res.json() as Promise<{ dirs?: string[] }>) : { dirs: [] }))
+        .then(
+          (body) => current && setTaken(body.dirs?.includes(name) ? target : null),
+          () => {}
+        )
+    }, 250)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [target])
+  const targetTaken = target !== null && taken === target
+  const canCreate =
+    creating !== null && nameOf(creating) !== "" && (creating.kind === "blank" ? !targetTaken : creating.folder !== null)
   const create = (event?: FormEvent) => {
     event?.preventDefault()
     if (!creating || !canCreate) return
@@ -281,7 +313,10 @@ export function ProjectPicker({
                         // Its sessions start in its folder: they would lose their project.
                         disabled={u.count > 0}
                         title={u.count > 0 ? `Delete its ${u.count} session${u.count === 1 ? "" : "s"} first` : undefined}
-                        onClick={() => setDeleting(p)}
+                        onClick={() => {
+                          setDeleteWork(false)
+                          setDeleting(p)
+                        }}
                       >
                         <Trash2Icon />
                         Delete…
@@ -361,10 +396,23 @@ export function ProjectPicker({
                       locationPicker.pick(creating.location, (location) => setCreating((c) => (c?.kind === "blank" ? { ...c, location } : c)))
                     }
                   />
-                  {creating.name.trim() && (
-                    <p className="truncate font-mono text-xs text-muted-foreground">
-                      Makes {shortPath(creating.location).replace(/\/$/, "")}/{creating.name.trim().replace(/[/\\:]+/g, "-").replace(/^\.+/, "-")}
-                    </p>
+                  {target && !targetTaken && (
+                    <p className="truncate font-mono text-xs text-muted-foreground">Makes {shortPath(target)}</p>
+                  )}
+                  {target && targetTaken && (
+                    <div role="note" className="flex items-center gap-2 rounded-md border p-2 text-xs">
+                      <span className="min-w-0 flex-1">
+                        <span className="font-mono">{shortPath(target)}</span> exists already.
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0"
+                        onClick={() => setCreating({ kind: "existing", name: creating.name, folder: target })}
+                      >
+                        Link it instead
+                      </Button>
+                    </div>
                   )}
                 </>
               )}
@@ -425,13 +473,23 @@ export function ProjectPicker({
             <DialogHeader>
               <DialogTitle>Delete {deleting.name}?</DialogTitle>
               <DialogDescription>
-                Tango forgets the project. Nothing is deleted from disk: its folder and the folders linked to it stay as
-                they are.
+                Tango forgets the project and removes its own files for it. The folders linked to it stay as they are.
               </DialogDescription>
             </DialogHeader>
-            <p className="truncate font-mono text-xs" title={deleting.root}>
-              {deleting.root}
-            </p>
+            {deleting.workFolder && (
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={deleteWork}
+                  onChange={(event) => setDeleteWork(event.target.checked)}
+                />
+                <span className="min-w-0">
+                  Also delete the work folder <span className="font-mono text-xs break-all">{shortPath(deleting.workFolder)}</span>{" "}
+                  and everything in it
+                </span>
+              </label>
+            )}
             <DialogFooter>
               <Button variant="outline" onClick={() => setDeleting(null)}>
                 Cancel
@@ -439,7 +497,7 @@ export function ProjectPicker({
               <Button
                 variant="destructive"
                 onClick={() => {
-                  onDelete(deleting.id)
+                  onDelete(deleting.id, deleteWork && Boolean(deleting.workFolder))
                   setDeleting(null)
                 }}
               >
