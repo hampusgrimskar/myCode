@@ -742,6 +742,7 @@ export function App() {
                         <ToolGroup
                           entries={item.indices.map((i) => entries[i] as GroupEntry)}
                           live={running && first > lastText}
+                          animate={live.from !== null}
                           onAnswerPermission={agent.answerPermission}
                         />
                         {point !== undefined && <ForkButton point={point} disabled={!canFork} onFork={agent.fork} />}
