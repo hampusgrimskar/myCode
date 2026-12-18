@@ -140,6 +140,13 @@ undone; a project cannot be deleted while sessions start in it.
   note, the block's reading (`reply-files.ts`) and the "read" marks it gave go. The chat still
   hides a ```files block (older sessions' replies). Tests: the three block cases removed, the
   note test expects the behaviour note only; 222 of 223 (known Kiro fork test).
+- Rename and delete in the UI (uncommitted): the project menu has "Rename <project>…" (a dialog
+  with the name; only the name in Tango changes) and "Delete <project>…" (a confirmation: Tango
+  forgets it, nothing is deleted from disk), for the current project. Delete is disabled, with
+  the reason in its tooltip, while saved sessions start in it (the server refuses it too).
+  `agent.ts`: `renameProject`, `deleteProject`. Browser (server with HOME in `/tmp`): a project
+  made, renamed, deleted, `projects.json` empty after, its folder kept, no console errors. Not
+  checked: the disabled Delete with sessions (no agent could log in there).
 - A folder of many repos (user: link repos one by one): only a linked folder's own
   `AGENTS.md`, `CLAUDE.md` and `.claude` are used, not those of the repos inside it, though the
   agents can work in all of them. A warning in the trust prompt was built and removed again
@@ -164,7 +171,9 @@ undone; a project cannot be deleted while sessions start in it.
   sessions) stay as they are; to decide later: convert them (own folder, the old root linked,
   sessions moved) or leave them.
 - The Git view's repo picker lists the project's repos (the root's and those in extra folders).
-- Rename and delete a project in the UI (the server has `rename_project` and `delete_project`).
+- After a project is deleted the agent stays in its folder; a session saved there makes a project
+  of that folder again (`ensure`, an older-style one with the folder as its root). To decide: move
+  to another project on delete, or leave it.
 - Moving a session to another project: the picker calls `set_cwd`, which moves an open session;
   not checked from the UI yet.
 - Later: snapshots of plain folders with a separate git dir under `~/.tango` (`--git-dir` /

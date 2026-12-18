@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react"
-import { ChevronDownIcon, FolderIcon, FolderOpenIcon, FoldersIcon, PlusIcon } from "lucide-react"
+import { ChevronDownIcon, FolderIcon, FolderOpenIcon, FoldersIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
 import { useFolderPicker } from "@/components/folder-picker"
 import { ProjectFoldersDialog } from "@/components/project-folders-dialog"
@@ -45,6 +45,10 @@ interface ProjectPickerProps {
   /** A folder the user trusts joins a project, or leaves it. */
   onAddFolder: (id: string, path: string) => void
   onRemoveFolder: (id: string, path: string) => void
+  onRename: (id: string, name: string) => void
+  onDelete: (id: string) => void
+  /** The saved sessions that start in the current project: it cannot be deleted while it has some. */
+  sessionCount: number
   /** "outline" on the new-session screen; "status": a small text button for the status bar. */
   variant: "outline" | "status"
   className?: string
@@ -62,6 +66,9 @@ export function ProjectPicker({
   onCreate,
   onAddFolder,
   onRemoveFolder,
+  onRename,
+  onDelete,
+  sessionCount,
   variant,
   className,
 }: ProjectPickerProps) {
@@ -70,6 +77,9 @@ export function ProjectPicker({
   const sorted = [...projects].sort((a, b) => a.name.localeCompare(b.name))
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState("")
+  /** The current project being renamed (its new name), or asked to be deleted. */
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
   /** The id of the project whose folders are shown (its latest data comes from `projects`). */
   const [foldersOf, setFoldersOf] = useState<string | null>(null)
   const projectsFolder = useSetting("projectsFolder") ?? DEFAULT_PROJECTS_FOLDER
@@ -165,6 +175,24 @@ export function ProjectPicker({
               )}
             </DropdownMenuItem>
           )}
+          {current && (
+            <DropdownMenuItem onClick={() => setRenaming(current.name)}>
+              <PencilIcon />
+              Rename {current.name}…
+            </DropdownMenuItem>
+          )}
+          {current && (
+            <DropdownMenuItem
+              // Its sessions start in its folder: they would lose their project.
+              disabled={sessionCount > 0}
+              title={sessionCount > 0 ? `Delete or move its ${sessionCount} session${sessionCount === 1 ? "" : "s"} first` : undefined}
+              onClick={() => setDeleting(true)}
+            >
+              <Trash2Icon />
+              Delete {current.name}…
+            </DropdownMenuItem>
+          )}
+          {current && <DropdownMenuSeparator />}
           <DropdownMenuItem
             onClick={() => {
               setName("")
@@ -208,6 +236,71 @@ export function ProjectPicker({
             </Button>
           </DialogFooter>
         </DialogContent>
+      </Dialog>
+      <Dialog open={current !== undefined && renaming !== null} onOpenChange={(open) => !open && setRenaming(null)}>
+        {current && renaming !== null && (
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Rename {current.name}</DialogTitle>
+              <DialogDescription>Only the name in Tango changes; its folder keeps its name.</DialogDescription>
+            </DialogHeader>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (!renaming.trim()) return
+                if (renaming.trim() !== current.name) onRename(current.id, renaming.trim())
+                setRenaming(null)
+              }}
+            >
+              <Input aria-label="Project name" value={renaming} onChange={(event) => setRenaming(event.target.value)} autoFocus />
+            </form>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setRenaming(null)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={!renaming.trim()}
+                onClick={() => {
+                  if (renaming.trim() !== current.name) onRename(current.id, renaming.trim())
+                  setRenaming(null)
+                }}
+              >
+                Rename
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      <Dialog open={current !== undefined && deleting} onOpenChange={setDeleting}>
+        {current && (
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Delete {current.name}?</DialogTitle>
+              <DialogDescription>
+                Tango forgets the project. Nothing is deleted from disk: its folder and the folders linked to it stay
+                as they are.
+              </DialogDescription>
+            </DialogHeader>
+            <p className="truncate font-mono text-xs" title={current.root}>
+              {current.root}
+            </p>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDeleting(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  onDelete(current.id)
+                  setDeleting(false)
+                }}
+              >
+                Delete
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
       </Dialog>
       {folders.dialog}
       <ProjectFoldersDialog

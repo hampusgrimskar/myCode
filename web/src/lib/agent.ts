@@ -1568,6 +1568,15 @@ export function useAgent() {
     post({ type: "get_file", path })
   }, [])
 
+  /** A project's new name; "projects" follows. */
+  const renameProject = useCallback((id: string, name: string) => {
+    post({ type: "rename_project", id, name })
+  }, [])
+  /** Tango forgets a project (refused while sessions start in it); "projects" follows. */
+  const deleteProject = useCallback((id: string) => {
+    post({ type: "delete_project", id })
+  }, [])
+
   /** Lists a folder of the project for the Files panel's tree; it lands in dirListings. */
   const requestDir = useCallback((path: string) => {
     post({ type: "list_dir", path })
@@ -1650,6 +1659,8 @@ export function useAgent() {
     createProject,
     addProjectFolder,
     removeProjectFolder,
+    renameProject,
+    deleteProject,
     gitBranch,
     gitBranches,
     gitRemoteBranches,
