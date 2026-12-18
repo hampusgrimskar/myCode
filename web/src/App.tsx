@@ -21,11 +21,12 @@ import { highestLimit } from "@/lib/quota"
 import { PromptInput } from "@/components/prompt-input"
 import { RepoChip, RepoSelect } from "@/components/repo-chip"
 import { FilesChip, FilesPanel } from "@/components/files-panel"
-import { RightBar, type RightPanel } from "@/components/right-bar"
+import type { RightPanel } from "@/components/right-bar"
+import { SidePanel, SidePanelToggle, SubagentList, type SideView, type SideViewInfo } from "@/components/side-panel"
 import { TAB_DRAG_TYPE, TabBar, type TabItem } from "@/components/tab-bar"
 import { TangoSpinner } from "@/components/tango-spinner"
 import { subagentTitle } from "@/components/subagent-card"
-import { CHAT, closeTab, evenSplit, focusPane, hideTab, layoutBoxes, moveTab, newTabs, openTab, paneIds, paneOf, panelTab, resizeSplit, showTab, splitTab, subagentTab, terminalTab, type Divider, type Rect, type Side, type Tab, type TabsState } from "@/lib/tabs"
+import { CHAT, closeTab, evenSplit, focusPane, hideTab, layoutBoxes, moveTab, newTabs, openTab, paneIds, paneOf, resizeSplit, showTab, splitTab, subagentTab, terminalTab, type Divider, type Rect, type Side, type Tab, type TabsState } from "@/lib/tabs"
 import { SessionSidebar } from "@/components/session-sidebar"
 import { SubagentPanel } from "@/components/subagent-panel"
 import { ToolGroup } from "@/components/tool-group"
@@ -57,6 +58,24 @@ type DropTarget = { pane: number; side: Side | null }
 
 /** The height of a pane's tab bar. */
 const BAR_HEIGHT = "2.5rem"
+
+/** Where the side panel's state (open, view) and width are kept for the window. */
+const SIDE_PANEL_KEY = "tango.sidePanel"
+const SIDE_WIDTH_KEY = "tango.sidePanelWidth"
+const SIDE_VIEWS: SideView[] = ["git", "files", "outline", "subagent"]
+
+function readSidePanel(): { open: boolean; view: SideView } {
+  try {
+    const stored = JSON.parse(localStorage.getItem(SIDE_PANEL_KEY) ?? "null")
+    if (stored && typeof stored.open === "boolean" && SIDE_VIEWS.includes(stored.view)) return stored
+  } catch {
+    // A missing or broken value: the default.
+  }
+  return { open: false, view: "git" }
+}
+
+/** The side panel is 260 px wide at least, and at most 60 % of the window. */
+const clampSideWidth = (width: number) => Math.round(Math.min(Math.max(width, 260), window.innerWidth * 0.6))
 
 /** The smallest width or height a pane can be resized to, in px. */
 const MIN_PANE_PX = 160
@@ -229,7 +248,6 @@ export function App() {
   // The pane of each shown tab.
   const shownAt = new Map(panes.map((pane) => [pane.active, pane]))
   const shownPanels = panes.flatMap((pane) => tabById.get(pane.active) ?? [])
-  const shownKinds = shownPanels.map((tab) => tab.kind)
   // The chat's pane shows another tab: the chat stays mounted underneath (its scroll position kept).
   const panelOpen = !shownAt.has(CHAT)
   const terminals = tabs.tabs.filter((tab) => tab.kind === "terminal")
@@ -303,29 +321,51 @@ export function App() {
     terminalCount.current += 1
     setTabsState(openTab(state, terminalTab(terminalCount.current, cwd ?? "")))
   }
-  // A right bar button or shortcut: shows its tab (opening it if needed); pressed again it closes
-  // it (a terminal only hides: its shell keeps running).
-  const togglePanel = (panel: RightPanel) => {
-    if (!shownKinds.includes(panel) && panel === "git") {
+  // The side panel (components/side-panel.tsx): open or not, the view it shows and its width, kept
+  // for the window.
+  const [sidePanel, setSidePanel] = useState<{ open: boolean; view: SideView }>(readSidePanel)
+  useEffect(() => {
+    localStorage.setItem(SIDE_PANEL_KEY, JSON.stringify(sidePanel))
+  }, [sidePanel])
+  const [sidePanelWidth, setSidePanelWidth] = useState(() => clampSideWidth(Number(localStorage.getItem(SIDE_WIDTH_KEY)) || 360))
+  const [resizingSide, setResizingSide] = useState(false)
+  // The views it offers now: Git with a repository, Files with files, Outline with prompts,
+  // Subagents with subagents.
+  const subagentsWorking = subagentList.filter(isSubagentActive).length
+  const sideViews: SideViewInfo[] = [
+    ...(hasRepo
+      ? [{ id: "git" as const, hint: changedCount > 0 ? `${changedCount} changed file${changedCount === 1 ? "" : "s"} · history · stash` : "Changes, history and stash", badge: changedCount }]
+      : []),
+    ...(agent.workFiles.length > 0
+      ? [{ id: "files" as const, hint: `${filesWritten} written · ${agent.workFiles.length - filesWritten} read or pinned`, badge: filesWritten }]
+      : []),
+    ...(hasPrompts ? [{ id: "outline" as const, hint: "The prompts of this conversation (Alt+↑ / ↓)" }] : []),
+    ...(subagentList.length > 0
+      ? [{ id: "subagent" as const, hint: subagentsWorking > 0 ? `${subagentsWorking} of ${subagentList.length} working` : `${subagentList.length} started by the agent`, badge: subagentsWorking }]
+      : []),
+  ]
+  // The view chosen, or the first one offered if it is not (no repository any more, say).
+  const sideView: SideView = sideViews.some((v) => v.id === sidePanel.view) ? sidePanel.view : (sideViews[0]?.id ?? sidePanel.view)
+  const sidePanelOpen = sidePanel.open && sideViews.length > 0
+  const openSideView = (view: SideView) => {
+    if (view === "git") {
       agent.refreshChanges()
       // New clones under the folder show up too.
       agent.refreshRepos()
     }
-    const shown = shownPanels.find((tab) => tab.kind === panel)
+    setSidePanel({ open: true, view })
+  }
+  // A shortcut or a status bar chip: opens the side panel on that view; pressed again it closes
+  // it. The terminal's opens or hides a terminal tab (its shell keeps running).
+  const togglePanel = (panel: RightPanel) => {
     if (panel === "terminal") {
+      const shown = shownPanels.find((tab) => tab.kind === "terminal")
       if (shown) return setTabsState(hideTab(tabs, shown.id))
       const last = terminals.at(-1)
       return last ? setTabsState(showTab(tabs, last.id)) : newTerminal()
     }
-    if (shown) return setTabsState(closeTab(tabs, shown.id, "none"))
-    if (panel === "subagent") {
-      // The subagent tab opened last, else the newest subagent.
-      const open = tabs.tabs.findLast((tab) => tab.kind === "subagent" && tabAvailable(tab))
-      const tab = open ?? (newestSubagent ? subagentTab(newestSubagent.id) : null)
-      if (tab) setTabsState(openTab(tabs, tab))
-      return
-    }
-    setTabsState(openTab(tabs, panelTab(panel)))
+    if (sidePanelOpen && sideView === panel) return setSidePanel((p) => ({ ...p, open: false }))
+    openSideView(panel)
   }
   // The keys of the actions (lib/keybinds.ts, set in the settings) work everywhere, also in the
   // prompt box and the terminal: caught before they reach them. A panel that cannot open now (no
@@ -669,6 +709,11 @@ export function App() {
               style={barStyle(pane.rect)}
               className="absolute z-40 bg-background px-2 pt-1.5 pb-0.5 islands:px-1.5 islands:py-0"
               leading={place === 0 && !sidebarOpen ? sessionsToggle : undefined}
+              trailing={
+                !sidePanelOpen && sideViews.length > 0 && pane.rect.top === 0 && pane.rect.left + pane.rect.width > 0.999 ? (
+                  <SidePanelToggle open={false} onToggle={() => setSidePanel((p) => ({ ...p, open: true }))} />
+                ) : undefined
+              }
               chat={{
                 // The open session's name and agent; a double click renames it.
                 title: saved?.title || "New session",
@@ -945,88 +990,8 @@ export function App() {
             </div>
           </div>
           </div>
-          {/* The other tabs (Git, Files, Outline, subagents, terminals), each in its pane, over the
-              chat when it is in the same pane. */}
-              <div {...paneBox("git", "z-20 bg-background")}>
-              {agent.changes && (
-                <ChangesPanel
-                  tab={gitTab}
-                  onTab={setGitTab}
-                  // A new form after each commit: its message and ticks are used up.
-                  key={`${agent.changesRepo}-${agent.commit.count}-${agent.stashResult.count}`}
-                  changes={agent.changes}
-                  touched={agent.touched}
-                  diff={agent.diff}
-                  commit={agent.commit}
-                  locked={!connected || running}
-                  onRequestDiff={agent.requestDiff}
-                  discard={agent.discard}
-                  onDiscard={agent.discardFiles}
-                  onDiscardClear={agent.clearDiscard}
-                  sync={{
-                    info: agent.gitSync,
-                    result: agent.syncResult,
-                    disabled: !connected || running,
-                    onSync: agent.sync,
-                    onClear: agent.clearSync,
-                  }}
-                  writtenMessage={writtenMessage}
-                  writeState={writeState}
-                  onWriteMessage={writeCommitMessage}
-                  onCommit={commitFiles}
-                  onCommitEdit={agent.clearCommit}
-                  stashing={agent.stashResult.status === "working"}
-                  onStash={agent.stashFiles}
-                  stash={{
-                    stashes: agent.stashes,
-                    result: agent.stashResult,
-                    files: agent.commitFilesInfo,
-                    diff: agent.commitDiff,
-                    onRequestStashes: agent.requestStashes,
-                    onRequestCommit: agent.requestCommit,
-                    onRequestDiff: agent.requestCommitDiff,
-                    onAction: agent.stashAction,
-                    onClearResult: agent.clearStashResult,
-                  }}
-                  history={{
-                    log: agent.log,
-                    files: agent.commitFilesInfo,
-                    diff: agent.commitDiff,
-                    branch: agent.gitBranch,
-                    onRequestLog: agent.requestLog,
-                    onRequestCommit: agent.requestCommit,
-                    onRequestDiff: agent.requestCommitDiff,
-                  }}
-                  repo={
-                    agent.repos.length > 1 ? (
-                      <RepoSelect repos={agent.repos} selected={agent.selectedRepo} onSelect={agent.selectRepo} />
-                    ) : null
-                  }
-                />
-              )}
-              </div>
-              {shownAt.has("files") && (
-                <div {...paneBox("files", "z-20 bg-background")}>
-                <FilesPanel
-                  files={agent.workFiles}
-                  cwd={cwd}
-                  entries={entries}
-                  subagents={agent.subagents}
-                  running={running}
-                  seen={agent.seenChanges}
-                  contents={agent.fileContents}
-                  onRequestFile={agent.requestFile}
-                  onPin={agent.pinFile}
-                  pinResult={agent.pinResult}
-                  onMention={(text) => setPromptInsert((prev) => ({ text, count: (prev?.count ?? 0) + 1 }))}
-                />
-                </div>
-              )}
-              {shownAt.has("outline") && (
-                <div {...paneBox("outline", "z-20 bg-background")}>
-                <OutlinePanel nav={nav} />
-                </div>
-              )}
+          {/* The other tabs (subagents, terminals), each in its pane, over the chat when it is in the
+              same pane. */}
               {/* One per subagent tab that is shown: two panes may show two subagents. */}
               {shownPanels.map(
                 (tab) =>
@@ -1131,17 +1096,134 @@ export function App() {
               )}
         </div>
       </div>
-      <RightBar
-        active={shownKinds}
-        hasGit={hasRepo}
-        changed={changedCount}
-        filesWritten={filesWritten}
-        files={agent.workFiles.length}
-        subagents={subagentList.length}
-        subagentsWorking={subagentList.filter(isSubagentActive).length}
-        outline={hasPrompts}
-        onToggle={togglePanel}
-      />
+      {/* The side panel: Git, Files, Outline and Subagents, one at a time. Slides in and out like
+          the sessions; its left edge is dragged to resize it. */}
+      <div
+        inert={!sidePanelOpen}
+        style={{ width: sidePanelOpen ? sidePanelWidth : 0 }}
+        className={cn(
+          "relative shrink-0 overflow-hidden border-sidebar-border transition-[width,opacity] duration-200 ease-out motion-reduce:transition-none",
+          sidePanelOpen ? "border-l opacity-100 islands:border-l-0" : "opacity-0 islands:-ml-1.5",
+          resizingSide && "transition-none select-none"
+        )}
+      >
+        <div style={{ width: sidePanelWidth }} className="h-full islands:pb-1.5">
+          <SidePanel
+            views={sideViews}
+            view={sideView}
+            onView={(view) => openSideView(view)}
+            onClose={() => setSidePanel((p) => ({ ...p, open: false }))}
+          >
+            {sideView === "git" &&
+              (agent.changes ? (
+                      <ChangesPanel
+                        tab={gitTab}
+                        onTab={setGitTab}
+                        // A new form after each commit: its message and ticks are used up.
+                        key={`${agent.changesRepo}-${agent.commit.count}-${agent.stashResult.count}`}
+                        changes={agent.changes}
+                        touched={agent.touched}
+                        diff={agent.diff}
+                        commit={agent.commit}
+                        locked={!connected || running}
+                        onRequestDiff={agent.requestDiff}
+                        discard={agent.discard}
+                        onDiscard={agent.discardFiles}
+                        onDiscardClear={agent.clearDiscard}
+                        sync={{
+                          info: agent.gitSync,
+                          result: agent.syncResult,
+                          disabled: !connected || running,
+                          onSync: agent.sync,
+                          onClear: agent.clearSync,
+                        }}
+                        writtenMessage={writtenMessage}
+                        writeState={writeState}
+                        onWriteMessage={writeCommitMessage}
+                        onCommit={commitFiles}
+                        onCommitEdit={agent.clearCommit}
+                        stashing={agent.stashResult.status === "working"}
+                        onStash={agent.stashFiles}
+                        stash={{
+                          stashes: agent.stashes,
+                          result: agent.stashResult,
+                          files: agent.commitFilesInfo,
+                          diff: agent.commitDiff,
+                          onRequestStashes: agent.requestStashes,
+                          onRequestCommit: agent.requestCommit,
+                          onRequestDiff: agent.requestCommitDiff,
+                          onAction: agent.stashAction,
+                          onClearResult: agent.clearStashResult,
+                        }}
+                        history={{
+                          log: agent.log,
+                          files: agent.commitFilesInfo,
+                          diff: agent.commitDiff,
+                          branch: agent.gitBranch,
+                          onRequestLog: agent.requestLog,
+                          onRequestCommit: agent.requestCommit,
+                          onRequestDiff: agent.requestCommitDiff,
+                        }}
+                        repo={
+                          agent.repos.length > 1 ? (
+                            <RepoSelect repos={agent.repos} selected={agent.selectedRepo} onSelect={agent.selectRepo} />
+                          ) : null
+                        }
+                      />
+              ) : (
+                <p className="p-3 text-xs text-muted-foreground">No git repository in this folder.</p>
+              ))}
+            {sideView === "files" && (
+                    <FilesPanel
+                      files={agent.workFiles}
+                      cwd={cwd}
+                      entries={entries}
+                      subagents={agent.subagents}
+                      running={running}
+                      seen={agent.seenChanges}
+                      contents={agent.fileContents}
+                      onRequestFile={agent.requestFile}
+                      onPin={agent.pinFile}
+                      pinResult={agent.pinResult}
+                      onMention={(text) => setPromptInsert((prev) => ({ text, count: (prev?.count ?? 0) + 1 }))}
+                    />
+                )}
+            {sideView === "outline" && <OutlinePanel nav={nav} />}
+            {sideView === "subagent" && (
+              <SubagentList subagents={subagentList} selected={links.selected} onOpen={openSubagent} />
+            )}
+          </SidePanel>
+        </div>
+        {/* Its left edge: dragged, it resizes the panel. */}
+        {sidePanelOpen && (
+          <div
+            role="separator"
+            aria-label="Resize the side panel"
+            aria-orientation="vertical"
+            tabIndex={0}
+            onPointerDown={(event) => {
+              event.preventDefault()
+              event.currentTarget.setPointerCapture(event.pointerId)
+              setResizingSide(true)
+            }}
+            onPointerMove={(event) => {
+              if (resizingSide) setSidePanelWidth(clampSideWidth(window.innerWidth - event.clientX))
+            }}
+            onPointerUp={() => {
+              setResizingSide(false)
+              localStorage.setItem(SIDE_WIDTH_KEY, String(sidePanelWidth))
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+              event.preventDefault()
+              const next = clampSideWidth(sidePanelWidth + (event.key === "ArrowLeft" ? 20 : -20))
+              setSidePanelWidth(next)
+              localStorage.setItem(SIDE_WIDTH_KEY, String(next))
+            }}
+            className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize outline-none hover:bg-primary/40 focus-visible:bg-primary/60"
+          />
+        )}
+      </div>
       <SearchPalette
         open={searchOpen}
         onOpenChange={setSearchOpen}
@@ -1179,10 +1261,10 @@ export function App() {
             />
           )}
           {hasRepo && (
-            <RepoChip repos={agent.repos} open={shownKinds.includes("git")} onToggle={() => togglePanel("git")} />
+            <RepoChip repos={agent.repos} open={sidePanelOpen && sideView === "git"} onToggle={() => togglePanel("git")} />
           )}
           {filesWritten > 0 && (
-            <FilesChip files={agent.workFiles} open={shownKinds.includes("files")} onToggle={() => togglePanel("files")} />
+            <FilesChip files={agent.workFiles} open={sidePanelOpen && sideView === "files"} onToggle={() => togglePanel("files")} />
           )}
         </>
       }

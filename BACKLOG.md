@@ -35,7 +35,32 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-_Nothing in progress._
+**Side panel and file tabs** (user, 2026-12-18, VS Code's source control view as the model).
+(1) branch `feat/side-panel`: the right bar goes; a drawer icon (like the sessions toggle) opens
+a resizable panel on the right with views across its top (Git, Files, Outline, Subagents, with
+counts); Git, Files and Outline are no longer tabs; subagent tabs and terminals stay tabs.
+(2) next PR: the Git view as one column (commit box, changed files, Stash folded below them,
+then the history graph); a changed file, a file of a commit or stash, or a file of the Files
+view opens in a preview tab (italic, replaced by the next one; double click keeps it, user's
+choice); diffs kept per file; the block ticks of a partial commit shared by the Git view and the
+diff tab. The views stay in the panel, not draggable into the main area (user's choice).
+- Done so far: read the right bar, the Changes panel (diff and block picker inside it),
+  CommitView (History, Stash), Files panel, the diff messages (one `diff` and one `commitDiff`
+  at a time in `agent.ts`).
+- Next step: (1) the panel shell in `App.tsx`, a `side-panel.tsx`.
+- Done (1), not committed: `components/side-panel.tsx` (`SidePanel`: view icons with counts and
+  tooltips across the top, the drawer toggle; `SidePanelToggle`; `SubagentList`); `App.tsx`: the
+  right bar is gone (`right-bar.tsx` keeps only the `RightPanel` type); Git, Files and Outline
+  render in the panel, no longer as tabs; the panel slides in like the sessions, 360 px, resized
+  at its left edge (260 px to 60 % of the window), open state, view and width in localStorage
+  (`tango.sidePanel`, `tango.sidePanelWidth`); its toggle sits at the right end of the top right
+  pane's bar while it is closed (`trailing` on `TabBar`); the shortcuts and status bar chips open
+  it on their view and close it when pressed again; Cmd+J still opens a terminal tab. Typecheck,
+  eslint, build. Checked in web mode (DOM): closed with the toggle in the bar, opened at 360 px,
+  views switch, Cmd+G opens Git and closes it again, Cmd+J opens a terminal tab, no right bar, no
+  console errors. Not seen in a screenshot: screenshot files vanished right after being written
+  this session. Not checked: Rounded themes, light theme, Electron.
+- Next step: user review of (1); then (2).
 
 ## Next up
 

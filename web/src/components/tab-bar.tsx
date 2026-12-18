@@ -47,6 +47,8 @@ interface TabBarProps {
   onDrop: (id: string, index: number) => void
   /** Shown before the tabs (the sessions toggle). */
   leading?: ReactNode
+  /** Shown after them, at the bar's right end (the side panel's toggle). */
+  trailing?: ReactNode
   className?: string
   style?: CSSProperties
 }
@@ -69,7 +71,7 @@ const carriesTab = (event: DragEvent) => event.dataTransfer.types.includes(TAB_D
  * bar, or onto the content (App.tsx) to show it beside the other tabs. Left / Right move between
  * the tabs.
  */
-export function TabBar({ chat, ids, items, active, onSelect, onClose, onNewTerminal, onDrag, onDrop, leading, className, style }: TabBarProps) {
+export function TabBar({ chat, ids, items, active, onSelect, onClose, onNewTerminal, onDrag, onDrop, leading, trailing, className, style }: TabBarProps) {
   // The new name while the chat tab is being renamed.
   const [name, setName] = useState<string | null>(null)
   // Where a dragged tab would go: before the tab at this index; and the x of the line showing it.
@@ -241,6 +243,7 @@ export function TabBar({ chat, ids, items, active, onSelect, onClose, onNewTermi
           />
         )}
       </div>
+      {trailing}
     </div>
   )
 }
