@@ -130,7 +130,8 @@ import { ProjectError, type Project, type ProjectStore } from "./project-store.j
  *                                              open: true, then work in it (as set_cwd)
  *   { type: "rename_project", id, name }       its name; "projects"
  *   { type: "delete_project", id }             forget it (its folders stay); not while sessions
- *                                              start in its folder; "projects"
+ *                                              start in its folder; "projects". Worked in it: on
+ *                                              to the project of the newest session (as set_cwd)
  *   { type: "add_project_folder", id, path }   a folder the user trusts: its agents may work there
  *                                              too (ACP additionalDirectories); "projects", then
  *                                              the session on screen in it starts again with them
@@ -1786,6 +1787,13 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw new UserError("Delete or move the project's sessions first")
       }
       await changeProjects(() => projectStore.remove(id))
+      // Worked in it: on to the project used last (of the newest session), else the oldest one.
+      if (!project || project.root !== cwd) return
+      const left = await projectStore.list()
+      if (left.length === 0) return
+      const sessions = (await sessionStore.list()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      const next = sessions.map((s) => left.find((p) => p.root === s.cwd)).find((p) => p !== undefined) ?? left[0]
+      await handlers.set_cwd({ path: next.root })
     },
 
     async add_project_folder({ id, path: folder }) {

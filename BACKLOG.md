@@ -140,6 +140,8 @@ undone; a project cannot be deleted while sessions start in it.
   note, the block's reading (`reply-files.ts`) and the "read" marks it gave go. The chat still
   hides a ```files block (older sessions' replies). Tests: the three block cases removed, the
   note test expects the behaviour note only; 222 of 223 (known Kiro fork test).
+- Delete moves on (user): deleting the project worked in sets the working folder to the project
+  of the newest session, else the oldest project left (none left: it stays). Socket test.
 - Rename and delete in the UI (uncommitted): the project menu has "Rename <project>…" (a dialog
   with the name; only the name in Tango changes) and "Delete <project>…" (a confirmation: Tango
   forgets it, nothing is deleted from disk), for the current project. Delete is disabled, with
@@ -171,9 +173,9 @@ undone; a project cannot be deleted while sessions start in it.
   sessions) stay as they are; to decide later: convert them (own folder, the old root linked,
   sessions moved) or leave them.
 - The Git view's repo picker lists the project's repos (the root's and those in extra folders).
-- After a project is deleted the agent stays in its folder; a session saved there makes a project
-  of that folder again (`ensure`, an older-style one with the folder as its root). To decide: move
-  to another project on delete, or leave it.
+- Making a project ("New project…", "New project with a folder…") opens it with `set_cwd`, which
+  moves a saved session on screen into the new project, as picking a project does. To decide:
+  start a new session in a new project instead.
 - Moving a session to another project: the picker calls `set_cwd`, which moves an open session;
   not checked from the UI yet.
 - Later: snapshots of plain folders with a separate git dir under `~/.tango` (`--git-dir` /
