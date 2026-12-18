@@ -40,8 +40,8 @@ interface ProjectPickerProps {
   disabled: boolean
   /** Work in this project: its root becomes the working folder. */
   onOpen: (root: string) => void
-  /** A new project, empty or of an existing folder (root), worked in once made. */
-  onCreate: (name: string, root?: string) => void
+  /** A new project with a folder of its own, `folder` linked to it if given; worked in once made. */
+  onCreate: (name: string, folder?: string) => void
   /** A folder the user trusts joins a project, or leaves it. */
   onAddFolder: (id: string, path: string) => void
   onRemoveFolder: (id: string, path: string) => void
@@ -52,7 +52,7 @@ interface ProjectPickerProps {
 
 /**
  * Shows the project the agent works in; its menu lists the projects to switch to, and makes new
- * ones: empty (a folder of its own under ~/.tango/projects) or of an existing folder.
+ * ones, each with a folder of its own in the projects folder: empty, or with a folder linked.
  */
 export function ProjectPicker({
   cwd,
@@ -70,21 +70,21 @@ export function ProjectPicker({
   const sorted = [...projects].sort((a, b) => a.name.localeCompare(b.name))
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState("")
-  const projectsFolder = useSetting("projectsFolder") ?? DEFAULT_PROJECTS_FOLDER
   /** The id of the project whose folders are shown (its latest data comes from `projects`). */
   const [foldersOf, setFoldersOf] = useState<string | null>(null)
+  const projectsFolder = useSetting("projectsFolder") ?? DEFAULT_PROJECTS_FOLDER
   const folders = useFolderPicker({
-    title: "New project from a folder",
-    description: "The project works in this folder. Tango adds nothing to it.",
+    title: "New project with a folder",
+    description: `A new project in ${projectsFolder}, with this folder linked to it. Tango adds nothing to the folder.`,
     action: "Use this folder",
   })
 
   const fromFolder = () => {
-    folders.pick(cwd ?? "~", (root) => {
-      // One project per folder: that one is opened instead.
-      const taken = projects.find((p) => p.root === root)
-      if (taken) onOpen(taken.root)
-      else onCreate(folderName(root), root)
+    folders.pick(cwd ?? "~", (folder) => {
+      // A project of older sessions starts in that folder itself: it is opened instead.
+      const older = projects.find((p) => p.root === folder && !p.own)
+      if (older) onOpen(older.root)
+      else onCreate(folderName(folder), folder)
     })
   }
 
@@ -176,7 +176,7 @@ export function ProjectPicker({
           </DropdownMenuItem>
           <DropdownMenuItem onClick={fromFolder}>
             <FolderOpenIcon />
-            New project from a folder…
+            New project with a folder…
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

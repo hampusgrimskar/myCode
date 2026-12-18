@@ -1592,9 +1592,12 @@ export function useAgent() {
     post({ type: "set_cwd", path })
   }, [])
 
-  /** A new project, of an existing folder (root) or empty, which the agent then works in. */
-  const createProject = useCallback((name: string, root?: string) => {
-    post({ type: "create_project", name, ...(root ? { root } : {}), open: true })
+  /**
+   * A new project with a folder of its own, and `folder` linked to it if given; the agent then
+   * works in it.
+   */
+  const createProject = useCallback((name: string, folder?: string) => {
+    post({ type: "create_project", name, ...(folder ? { folder } : {}), open: true })
   }, [])
 
   /**

@@ -36,8 +36,11 @@ describe("ProjectStore", () => {
     assert.ok((await stat(a.root)).isDirectory())
   })
 
-  test("a project of an existing folder: one per folder, and only real folders", async () => {
-    await assert.rejects(store.create("Again", path.join(dir, "repo")), /already starts in this folder/)
+  test("a project with a folder: its own folder, the folder linked by its real path; only real folders", async () => {
+    const p = await store.create("Other", path.join(dir, "link"))
+    assert.equal(p.root, path.join(dir, "own", "other"))
+    assert.equal(p.own, true)
+    assert.deepEqual(p.folders, [path.join(dir, "other")])
     await assert.rejects(store.create("Nope", path.join(dir, "missing")), /Not a folder/)
     await assert.rejects(store.create("  "), /needs a name/)
   })

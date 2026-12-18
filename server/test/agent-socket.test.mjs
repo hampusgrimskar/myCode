@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { after, before, describe, test } from "node:test"
@@ -1600,6 +1600,18 @@ describe("agent socket", () => {
     send(c, { type: "create_project", name: "Opened", open: true })
     const opened = await c.until((m) => m.type === "cwd" && m.path?.endsWith("/opened"))
     assert.equal(opened.path, path.join(state, "projects", "opened"))
+    // With a folder: the folder is linked; a session there gets it, and the project's files.
+    const linked = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-linked-")))
+    await writeFile(path.join(linked, "AGENTS.md"), "Linked rules.\n")
+    send(c, { type: "create_project", name: "With repo", folder: linked, open: true })
+    const withRepo = await c.until((m) => m.type === "cwd" && m.path?.endsWith("/with-repo"))
+    c.messages.length = 0
+    c.prompt("linked", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`dirs ${linked.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+    assert.match(await readFile(path.join(withRepo.path, ".tango", "linked-instructions.md"), "utf8"), /Linked rules/)
+    assert.match(await readFile(path.join(withRepo.path, "CLAUDE.md"), "utf8"), /@\.tango\/linked-instructions\.md/)
+    await rm(linked, { recursive: true, force: true })
     c.socket.close()
     await rm(root, { recursive: true, force: true })
     await rm(extra, { recursive: true, force: true })

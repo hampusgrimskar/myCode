@@ -55,6 +55,7 @@ import type { SessionStore, WorkFile } from "./session-store.js"
 import type { ChoiceCache } from "./model-cache.js"
 import type { AppSettings, SettingsStore } from "./settings-store.js"
 import { compactTranscript, userTurns, type TranscriptStore } from "./transcript-store.js"
+import { writeProjectFiles } from "./project-files.js"
 import { ProjectError, type Project, type ProjectStore } from "./project-store.js"
 
 /**
@@ -124,9 +125,9 @@ import { ProjectError, type Project, type ProjectStore } from "./project-store.j
  *   { type: "discard", files }                 throw away the changes of these changed files
  *                                              (back to the last commit; new files are deleted);
  *                                              the answer is "discard_result", then "changes"
- *   { type: "create_project", name, root? }    a project of an existing folder (root, absolute), or
- *                                              empty with a folder of its own in the projects folder
- *                                              (app setting projectsFolder, else ~/TangoProjects);
+ *   { type: "create_project", name, folder? }   a project with a folder of its own in the
+ *                                              projects folder (app setting projectsFolder, else
+ *                                              ~/TangoProjects), `folder` linked to it if given;
  *                                              answered with "projects" (project-store.ts); with
  *                                              open: true, then work in it (as set_cwd)
  *   { type: "rename_project", id, name }       its name; "projects"
@@ -696,14 +697,19 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     return root
   }
 
-  /** The folder's own repository, then the ones in the folders under it, as git names their roots. */
+  /**
+   * The folder's own repository, then the ones in the folders under it, then the same for each
+   * folder linked to its project, as git names their roots.
+   */
   function scanWorkspace(force = false) {
     if (force || !workspaceRepos || workspaceRepos.folder !== cwd) {
       const folder = cwd
       const repos = (async () => {
-        const own = await gitRepoRoot(folder)
-        const below = await Promise.all((await findRepos(folder)).map(gitRepoRoot))
-        return [...new Set([own, ...below].filter((root): root is string => root !== null))]
+        const found: Array<string | null> = []
+        for (const dir of [folder, ...(await projectFolders(folder))]) {
+          found.push(await gitRepoRoot(dir), ...(await Promise.all((await findRepos(dir)).map(gitRepoRoot))))
+        }
+        return [...new Set(found.filter((root): root is string => root !== null))]
       })()
       workspaceRepos = { folder, repos }
     }
@@ -1222,6 +1228,17 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     return project.folders.filter((_, i) => exist[i])
   }
 
+  /** The files Tango keeps in the own folder of the project that starts in `folder`; a failure is logged. */
+  async function prepareProjectFolder(folder: string, folders: string[]) {
+    const project = await projectStore.forRoot(folder)
+    if (!project) return
+    try {
+      await writeProjectFiles(project, folders)
+    } catch (error) {
+      console.error(`Could not prepare the folder of the project "${project.name}":`, error)
+    }
+  }
+
   /** A project change; a refused one is the user's error. */
   async function changeProjects(work: () => Promise<unknown>) {
     try {
@@ -1231,6 +1248,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       throw error
     }
     await sendProjects()
+    // Its linked folders' repositories are the Git panel's.
+    void scanWorkspace(true)
+    void sendRepos(true)
   }
 
   /**
@@ -1392,6 +1412,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     slot.repos = readRepos(stored?.repos)
     slot.files = readWorkFiles(stored?.files)
     void sendFiles(true)
+    // The project's own folder is brought up to date for the agent first (project-files.ts).
+    slot.folders = await projectFolders(cwd)
+    await prepareProjectFolder(cwd, slot.folders)
     // Another conversation: the Git panel shows its default repository again.
     if (selectedRepo !== null) {
       selectedRepo = null
@@ -1455,7 +1478,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         openId,
         controller.signal,
         readMessageIds(stored?.messageIds),
-        (slot.folders = await projectFolders(cwd))
+        slot.folders
       )
     } catch (error) {
       if (view === slot) view = undefined
@@ -1745,16 +1768,16 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       }
     },
 
-    async create_project({ name, root, open }) {
-      if (typeof name !== "string" || (root !== undefined && typeof root !== "string")) {
-        throw new UserError("Expected { type: 'create_project', name, root?, open? }")
+    async create_project({ name, folder: linked, open }) {
+      if (typeof name !== "string" || (linked !== undefined && typeof linked !== "string")) {
+        throw new UserError("Expected { type: 'create_project', name, folder?, open? }")
       }
       let project: Project | undefined
       // An empty one goes to the projects folder of the app settings, if one is set.
       const folder = (await settingsStore.get()).projectsFolder
       const parent = folder === undefined ? undefined : folder.startsWith("~") ? path.join(os.homedir(), folder.slice(1)) : folder
       await changeProjects(async () => {
-        project = await projectStore.create(name, root, parent)
+        project = await projectStore.create(name, linked, parent)
       })
       // Then work in it, as set_cwd does.
       if (open === true && project) await handlers.set_cwd({ path: project.root })

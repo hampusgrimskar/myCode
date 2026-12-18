@@ -98,6 +98,23 @@ undone; a project cannot be deleted while sessions start in it.
   next prompt (hidden in replays and search like the other notes). Checked with real Kiro: after
   a restart it named both folders and the file's absolute path. New socket test with a fake
   connector marked like Kiro.
+- The new project model (uncommitted; decision "A project's own folder"): `create` always
+  makes a folder of its own (`own: true`) and links the folder given (`create_project {name,
+  folder?}`, was `root`); the menu item is "New project with a folder…"; a folder that is the
+  root of an older project opens that one. `server/src/project-files.ts` (`writeProjectFiles`,
+  called in `ensureSession` before the agent starts, so also after a folder change's restart):
+  `.tango/project.json`, `.tango/linked-instructions.md` (each linked folder's `AGENTS.md` and
+  `CLAUDE.md`, 32 KB each at most), `CLAUDE.md` (`@AGENTS.md`, `@.tango/linked-instructions.md`;
+  a CLAUDE.md without Tango's first line is the user's and is kept), links in `.claude/agents`
+  and `.claude/commands` (first name wins, the user's files kept, links to folders no longer
+  linked removed). Never `AGENTS.md`. The Git panel lists the linked folders' repos too
+  (`scanWorkspace`). Tests: `project-files.test.mjs` (3), store and socket tests changed; 229 of
+  230 (known Kiro fork test). Checked with real Kiro V3 and Claude Code through Tango's socket
+  (`.agent/project-model-real.mjs`): Kiro had the repo's `AGENTS.md` and steering, Claude Code
+  the repo's `AGENTS.md` and `CLAUDE.md` and its agent in the picker, both edited `pom.xml` in
+  the repo, nothing written into the repo. Browser (server with HOME in `/tmp`): the menu item,
+  the dialog text, the project in `~/TangoProjects/repo` with the folder linked, no console
+  errors.
 - Projects folder (uncommitted, user): empty projects no longer go to the hidden
   `~/.tango/projects` but to `~/TangoProjects/<slug>` (like JetBrains' `~/IdeaProjects`), or
   to the folder of the app setting `projectsFolder` (General tab: the path, Change… with the
@@ -114,10 +131,9 @@ undone; a project cannot be deleted while sessions start in it.
   the desktop app's folder dialog.
 
 *Left to do.*
-- The project model of the decision "A project's own folder" (not built yet): every project
-  in its own folder, repos linked; the generated `CLAUDE.md`, `.tango/linked-instructions.md`
-  and `.claude` symlinks, rebuilt at each start; what becomes of projects made from a folder and
-  their sessions.
+- Projects made before the new model (a user's folder as their root, from `ensure` for older
+  sessions) stay as they are; to decide later: convert them (own folder, the old root linked,
+  sessions moved) or leave them.
 - Step 4: the Files view becomes a file explorer of the project's folders, with the files the
   agent changed marked; drop the tracking of files outside the project (command paths, the
   "outside git" list).
