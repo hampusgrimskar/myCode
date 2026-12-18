@@ -13,7 +13,7 @@ export const DEFAULT_SETTINGS_FILE = path.join(DATA_DIR, "settings.json")
  * A setting that is not stored yet is missing.
  */
 export interface AppSettings {
-  theme?: "system" | "light" | "dark" | "rounded-dark" | "rounded-light"
+  theme?: "system" | "light" | "dark" | "rounded-dark" | "rounded-light" | "darcula" | "rounded-darcula"
   notifications?: "on" | "off"
   autoApprove?: AutoApprove
   /** Starred models by connector id. */
@@ -29,7 +29,7 @@ export interface AppSettings {
   codeSize?: number
 }
 
-const THEMES = new Set(["system", "light", "dark", "rounded-dark", "rounded-light"])
+const THEMES = new Set(["system", "light", "dark", "rounded-dark", "rounded-light", "darcula", "rounded-darcula"])
 const CODE_SIZES = new Set([8, 9, 10, 11, 12, 13, 14])
 
 /** The known settings of `value` that have the right shape; the rest is dropped. */

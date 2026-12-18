@@ -34,7 +34,6 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 | Tests | `npm test` runs 211 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
-
 _Nothing in progress._
 
 ## Next up
@@ -118,8 +117,13 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 - **Failing test: "fork at Kiro's message ids"** (found 2026-12-17): fails in the full `npm test`
   run, passes alone; fails on master too, so not caused by the Tango rename.
+- **Check that the Darcula theme is saved** (found 2026-12-18): after updating the installed app,
+  pick Darcula and check `~/.tango/settings.json` keeps "darcula" (it reverted to "dark" while the
+  older Tango.app ran).
 
 ## Done
+
+- 2026-12-18: Darcula themes (user): "Darcula" and "Rounded Darcula" in the theme list and Cmd+K. IntelliJ Darcula colours as a `darcula` class on top of `dark` (`index.css`; `baseOf` in `theme-provider.tsx`), and a Darcula Shiki theme (`lib/darcula-shiki-theme.ts`) as a third colour set of the highlighter (`--shiki-darcula`), for code blocks and diffs. The D key goes Darcula to Light to Dark. Typecheck, eslint, build pass; 210 of 211 tests (the known Kiro fork test). Screenshots of both themes with the class set by hand; a Javadoc token gets `#629755` italic. Not verified: saving the theme. The dev server stored and echoed "darcula", but `settings.json` was back to "dark" within seconds while the older installed Tango.app ran (likely it drops the unknown theme). PR #107.
 
 - 2026-12-18: Tabs, step 1. A tab bar at the top of the window: the chat tab (agent icon + session name, double click renames; the breadcrumb `session-title.tsx` is gone) is pinned first, then Git, Files, Outline, each subagent and each terminal (`lib/tabs.ts`, `components/tab-bar.tsx`; arrow keys, middle click closes, "+" opens a terminal). Each tab fills everything below the bar, prompt included; Chat brings the messages back; no side-by-side pane, resize handle or auto-opened Git tab any more. Panels lost their border and their own X. The selected tab is a rounded box with a purple border and fill. Logo + sessions toggle sit above the sessions (the toggle moves to the start of the tab bar when they are hidden). The folder picker moved to the status bar (folder name, full path on hover). New themes "Rounded Dark" / "Rounded Light" (`islands` class, `islands:` variant): the main area is a rounded box with 6 px gaps. Terminals belong to the window and keep their shells across conversations; closing a terminal tab ends its shell. Typecheck + lint pass; 210 of 211 server tests (the Kiro fork test fails on master too); checked in web mode, dark and light, sidebar open and closed. Not checked: subagent tabs, Electron, saving a rounded theme through a restarted server. PR #105.
 - 2026-12-17: Slim inline tool calls (user: tool calls looked bulky). Each call is one muted line like a thought (`tool-call-entry.tsx`: tool name or icon, title, chevron; status only while running or failed; paths relative to the folder); a bordered card only while it waits for permission. A run of calls with the thoughts next to it (`groupToolCalls`) shows its entries one by one with a left rule while it goes on, and folds into "Ran 3 commands, read 1 file" with a rule under it once text follows or the reply ends (`live` in `tool-group.tsx`, grid-rows fold animation, "N failed" in red). Verified with Claude Code on the dev server: live run and fold, open run and call output, dark and light, no console errors; typecheck and eslint. Not checked: a permission card inside a run, Kiro, the subagent panel. PR #104.

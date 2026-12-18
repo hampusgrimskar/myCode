@@ -125,6 +125,42 @@
     --sidebar-ring: oklch(0.606 0.219 292.7);
 }
 
+/* Darcula (IntelliJ): grey editor #2B2B2B, panels #3C3F41, blue accent #4A88C7. Set together with
+   `.dark` (components/theme-provider.tsx), so `dark:` styles still apply. */
+.darcula {
+    --background: #2b2b2b;
+    --foreground: #bbbbbb;
+    --card: #313335;
+    --card-foreground: #bbbbbb;
+    --popover: #3c3f41;
+    --popover-foreground: #bbbbbb;
+    --primary: #4a88c7;
+    --primary-foreground: #ffffff;
+    --secondary: #45494a;
+    --secondary-foreground: #bbbbbb;
+    --muted: #3c3f41;
+    --muted-foreground: #8c8c8c;
+    --accent: #4c5052;
+    --accent-foreground: #bbbbbb;
+    --destructive: #ff6b68;
+    --border: #4d4d4d;
+    --input: #5e6060;
+    --ring: #4a88c7;
+    --chart-1: #4a88c7;
+    --chart-2: #6a8759;
+    --chart-3: #cc7832;
+    --chart-4: #9876aa;
+    --chart-5: #ffc66d;
+    --sidebar: #3c3f41;
+    --sidebar-foreground: #bbbbbb;
+    --sidebar-primary: #4a88c7;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #4b6eaf;
+    --sidebar-accent-foreground: #ffffff;
+    --sidebar-border: #323232;
+    --sidebar-ring: #4a88c7;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -200,4 +236,8 @@
 }
 .dark .shiki-code span {
   color: var(--shiki-dark);
+}
+.darcula .shiki-code span {
+  color: var(--shiki-darcula);
+  font-style: var(--shiki-darcula-font-style, normal);
 }

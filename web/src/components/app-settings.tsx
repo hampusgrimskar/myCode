@@ -149,6 +149,8 @@ const THEMES = [
   { id: "dark", name: "Dark" },
   { id: "rounded-dark", name: "Rounded Dark" },
   { id: "rounded-light", name: "Rounded Light" },
+  { id: "darcula", name: "Darcula" },
+  { id: "rounded-darcula", name: "Rounded Darcula" },
 ]
 
 function GeneralSettings({ notifications }: { notifications: NotificationSetting }) {
