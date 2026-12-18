@@ -29,7 +29,7 @@ function shortPath(path: string) {
   return home ? `~${path.slice(home.length)}` : path
 }
 
-/** Where the last blank project's work folder was made: the next one starts there. */
+/** Where the last blank project's work folder was made: the next one starts there (else in the projects folder). */
 const LOCATION_KEY = "tango.blank-project-location"
 
 /** How long ago `iso` was, short: "now", "5 min ago", "2 h ago", "3 d ago", then the date. */
@@ -296,7 +296,7 @@ export function ProjectPicker({
             <span className="flex gap-2">
               <Button
                 variant="outline"
-                onClick={() => setCreating({ kind: "blank", name: "", location: localStorage.getItem(LOCATION_KEY) ?? "~" })}
+                onClick={() => setCreating({ kind: "blank", name: "", location: localStorage.getItem(LOCATION_KEY) ?? projectsFolder })}
               >
                 <PlusIcon />
                 New blank project…
@@ -328,7 +328,7 @@ export function ProjectPicker({
                 {creating.kind === "blank"
                   ? "Tango makes a work folder for it, named as the project, and links it."
                   : "The folder or repo is linked to the project. Tango adds nothing to it."}{" "}
-                The project's own folder is in {projectsFolder}. More folders can be linked later.
+                More folders can be linked later.
               </DialogDescription>
             </DialogHeader>
             <form onSubmit={create} className="flex flex-col gap-3">
@@ -363,7 +363,7 @@ export function ProjectPicker({
                   />
                   {creating.name.trim() && (
                     <p className="truncate font-mono text-xs text-muted-foreground">
-                      Makes {shortPath(creating.location).replace(/\/$/, "")}/{creating.name.trim().replace(/[/\\]+/g, "-")}
+                      Makes {shortPath(creating.location).replace(/\/$/, "")}/{creating.name.trim().replace(/[/\\:]+/g, "-").replace(/^\.+/, "-")}
                     </p>
                   )}
                 </>

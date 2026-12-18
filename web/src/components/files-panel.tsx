@@ -19,9 +19,15 @@ import { cn } from "@/lib/utils"
 export interface TreeRoot {
   path: string
   label: string
-  /** The project's own folder (sessions start in it). */
+  /**
+   * The project's own folder, Tango's (sessions start in it): shown as "Project files", without
+   * Tango's own files, and only when something else is in it (a file the agent wrote there).
+   */
   own: boolean
 }
+
+/** Tango's files in a project's own folder (server/src/project-files.ts): not shown. */
+const TANGO_FILES = new Set([".tango", "CLAUDE.md", ".claude"])
 
 interface FilesPanelProps {
   roots: TreeRoot[]
@@ -131,14 +137,26 @@ export function FilesPanel({ roots, listings, onList, files, repos, onOpen, show
     for (const dir of expanded) onList(dir)
   }
 
+  const ownKey = roots.filter((r) => r.own).map((r) => r.path).join("\n")
+  const ownRoots = useMemo(() => new Set(ownKey ? ownKey.split("\n") : []), [ownKey])
+  /** A folder's entries as the tree shows them: in a project's own folder, without Tango's files. */
+  const entriesOf = (dir: string) => {
+    const entries = listings[dir]?.entries ?? []
+    return ownRoots.has(dir) ? entries.filter((e) => !TANGO_FILES.has(e.name)) : entries
+  }
+  // A project's own folder is asked for (whether something is in it) even while it is not shown.
+  useEffect(() => {
+    for (const dir of ownRoots) if (!listings[dir]) onList(dir)
+  }, [ownRoots, listings, onList])
+
   const renderDir = (dir: string, depth: number): React.ReactNode => {
     const listing = listings[dir]
     if (!listing) return <Hint depth={depth}>Loading…</Hint>
     if (listing.error) return <Hint depth={depth} error>{listing.error}</Hint>
-    if (listing.entries.length === 0) return <Hint depth={depth}>Empty</Hint>
+    if (entriesOf(dir).length === 0) return <Hint depth={depth}>Empty</Hint>
     return (
       <>
-        {listing.entries.map((entry) => {
+        {entriesOf(dir).map((entry) => {
           const full = join(dir, entry.name)
           if (entry.dir) {
             const open = expanded.has(full)
@@ -187,13 +205,15 @@ export function FilesPanel({ roots, listings, onList, files, repos, onOpen, show
       </header>
       <ul role="tree" aria-label="Project files" className="min-h-0 flex-1 overflow-y-auto py-1 text-sm">
         {roots.map((root) => {
+          // The project's own folder: only with something of its own in it.
+          if (root.own && entriesOf(root.path).length === 0) return null
           const open = expanded.has(root.path)
           return (
             <li key={root.path} role="none">
               <Row
                 depth={0}
                 label={root.label}
-                title={root.own ? `${root.path} (the project's folder)` : `${root.path} (linked)`}
+                title={root.own ? `${root.path} (the project's own folder, Tango's: files written here)` : root.path}
                 folder={{ open, onToggle: () => toggle(root.path) }}
                 mark={marks.folders.has(root.path) ? "changed" : null}
                 dot

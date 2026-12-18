@@ -53,7 +53,7 @@ import type { ChoiceCache } from "./model-cache.js"
 import type { AppSettings, SettingsStore } from "./settings-store.js"
 import { compactTranscript, userTurns, type TranscriptStore } from "./transcript-store.js"
 import { writeProjectFiles } from "./project-files.js"
-import { ProjectError, type Project, type ProjectStore } from "./project-store.js"
+import { PROJECT_FILES_DIR, ProjectError, folderNameOf, type Project, type ProjectStore } from "./project-store.js"
 
 /**
  * Messages on /ws (JSON).
@@ -478,6 +478,9 @@ const INTERACTIVE_NOTE = readNote("interactive-replies.md")
 /** How the agent should behave (the writing rules), with every prompt; server/prompts/behaviour.md. */
 export const behaviourNote = readNote("behaviour.md") + "\n\n"
 
+/** A session in a project with a folder of its own: that folder is Tango's (server/prompts/project-note.md). */
+export const projectNote = readNote("project-note.md") + "\n\n"
+
 export function folderNote(folder: string) {
   return (
     `<tango-context>The working directory is now ${folder}. Use it as the workspace root; ` +
@@ -534,6 +537,8 @@ interface Slot {
   folders: string[]
   /** Its model does not know its extra folders (see foldersNote): told with the next prompt. */
   foldersNote: string[] | null
+  /** It starts in a project's own folder, Tango's: every prompt says so (projectNote). */
+  ownFolder?: boolean
   /** A reply is running. */
   busy: boolean
   /** Messages sent meanwhile, to send when it ends. */
@@ -1410,6 +1415,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     void sendFiles(true)
     // The project's own folder is brought up to date for the agent first (project-files.ts).
     slot.folders = await projectFolders(cwd)
+    slot.ownFolder = (await projectStore.forRoot(cwd))?.own === true
     await prepareProjectFolder(cwd, slot.folders)
     // Another conversation: the Git panel shows its default repository again.
     if (selectedRepo !== null) {
@@ -1574,7 +1580,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
               (folders ? foldersNote(folders) : "") +
               (commits.length > 0 ? commitNote(commits) : "") +
               // Not before a slash command, which must start the prompt.
-              (next.text.startsWith("/") ? "" : behaviourNote) +
+              (next.text.startsWith("/") ? "" : behaviourNote + (slot.ownFolder ? projectNote : "")) +
               next.text,
             next.images
           )
@@ -1772,16 +1778,23 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       ) {
         throw new UserError("Expected { type: 'create_project', name, folder?, location?, open? }")
       }
+      // An empty one goes to the projects folder of the app settings, if one is set.
+      const projectsFolder = (await settingsStore.get()).projectsFolder
+      const parent =
+        projectsFolder === undefined ? undefined : projectsFolder.startsWith("~") ? path.join(os.homedir(), projectsFolder.slice(1)) : projectsFolder
       // A blank project: its work folder is made in `location`, named as the project, and linked.
       let linked = folder
       let made: string | null = null
       if (location !== undefined) {
         const base = location === "~" || location.startsWith("~/") ? path.join(homeDir, location.slice(1)) : location
+        // The projects folder is made with the first project in it.
+        if (path.resolve(base) === path.resolve(parent ?? projectStore.folder)) await mkdir(base, { recursive: true })
         if (!path.isAbsolute(base) || !(await stat(base).then((s) => s.isDirectory(), () => false))) {
           throw new UserError(`Not a folder: ${location}`)
         }
-        const folderName = name.trim().replace(/[/\\]+/g, "-")
-        if (!folderName || folderName === "." || folderName === "..") throw new UserError("A project needs a name")
+        if (!name.trim()) throw new UserError("A project needs a name")
+        const folderName = folderNameOf(name)
+        if (folderName === PROJECT_FILES_DIR) throw new UserError(`"${PROJECT_FILES_DIR}" is the name of the folder of Tango's project files`)
         made = path.join(base, folderName)
         // Never a folder that is there already (it may hold the user's files).
         if (await stat(made).then(() => true, () => false)) throw new UserError(`${made} exists already`)
@@ -1789,10 +1802,6 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         linked = made
       }
       let project: Project | undefined
-      // An empty one goes to the projects folder of the app settings, if one is set.
-      const projectsFolder = (await settingsStore.get()).projectsFolder
-      const parent =
-        projectsFolder === undefined ? undefined : projectsFolder.startsWith("~") ? path.join(os.homedir(), projectsFolder.slice(1)) : projectsFolder
       try {
         await changeProjects(async () => {
           project = await projectStore.create(name, linked, parent)
