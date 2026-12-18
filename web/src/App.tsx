@@ -22,9 +22,9 @@ import { PromptInput } from "@/components/prompt-input"
 import { RepoChip, RepoSelect } from "@/components/repo-chip"
 import { FilesChip, FilesPanel } from "@/components/files-panel"
 import { RightBar, type RightPanel } from "@/components/right-bar"
-import { TabBar, type TabItem } from "@/components/tab-bar"
+import { TAB_DRAG_TYPE, TabBar, type TabItem } from "@/components/tab-bar"
 import { subagentTitle } from "@/components/subagent-card"
-import { closeTab, openTab, panelTab, showTab, subagentTab, terminalTab, type Tab, type TabsState } from "@/lib/tabs"
+import { CHAT, closeTab, evenSplit, focusPane, hideTab, layoutBoxes, moveTab, newTabs, openTab, paneIds, paneOf, panelTab, resizeSplit, showTab, splitTab, subagentTab, terminalTab, type Divider, type Rect, type Side, type Tab, type TabsState } from "@/lib/tabs"
 import { SessionSidebar } from "@/components/session-sidebar"
 import { SubagentPanel } from "@/components/subagent-panel"
 import { ToolGroup } from "@/components/tool-group"
@@ -50,6 +50,15 @@ import { actionForEvent, hasCommandModifier, isEditableTarget, useKeybinds } fro
 
 /** How far from the end of the conversation (px) the "Go to bottom" button shows. */
 const GO_TO_BOTTOM_DISTANCE = 200
+
+/** Where a dragged tab lands on the content: pane `pane`, or a new pane on one side of it. */
+type DropTarget = { pane: number; side: Side | null }
+
+/** The height of a pane's tab bar. */
+const BAR_HEIGHT = "2.5rem"
+
+/** The smallest width or height a pane can be resized to, in px. */
+const MIN_PANE_PX = 160
 
 
 
@@ -139,10 +148,25 @@ export function App() {
   )
   // Open by default on wide windows only.
   const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia("(min-width: 1024px)").matches)
-  // The tabs (lib/tabs.ts): each one takes the whole view, chat and prompt included, and the
-  // Chat tab brings the conversation back. Other tabs are per conversation; terminals belong to
-  // the window: they stay, with their shells, when another conversation is opened.
-  const [tabsState, setTabsState] = useState<TabsState | null>(null)
+  // The tabs (lib/tabs.ts) of each session, by connector and session id, as the user left them:
+  // opening a session again brings back its tabs and their layout. A conversation without a
+  // session yet keys on its number. Terminals belong to their session too; their shells keep
+  // running while another session is on screen.
+  const [tabsBySession, setTabsBySession] = useState<Record<string, TabsState>>({})
+  const sessionKey = session ? `${session.connectorId}:${session.sessionId}` : `new:${agent.conversation}`
+  const keysRef = useRef({ session: sessionKey, conversation: `new:${agent.conversation}` })
+  useEffect(() => {
+    keysRef.current = { session: sessionKey, conversation: `new:${agent.conversation}` }
+  })
+  // Stable: memoized callbacks (openSubagent) use it. Changes go to the session on screen; once
+  // it has its session, the tabs kept under the conversation's number are dropped.
+  const setTabsState = useCallback((next: TabsState) => {
+    setTabsBySession((all) => {
+      const { session: key, conversation } = keysRef.current
+      const rest = key === conversation ? all : Object.fromEntries(Object.entries(all).filter(([k]) => k !== conversation))
+      return { ...rest, [key]: next }
+    })
+  }, [])
   const hasRepo = Boolean(agent.changes) || agent.repos.length > 0
   const filesWritten = agent.workFiles.filter((f) => f.written).length
   // The newest subagent: the right bar's button opens it.
@@ -163,16 +187,9 @@ export function App() {
   const changedCount = agent.repos.reduce((sum, repo) => sum + repo.files, 0)
   // "Mention" in the Files panel: text for the prompt box.
   const [promptInsert, setPromptInsert] = useState<{ text: string; count: number } | undefined>(undefined)
-  // The tabs of this conversation as the user left them; a new one starts on the chat, with the
-  // window's terminals.
-  const tabs: TabsState =
-    tabsState?.conversation === agent.conversation
-      ? tabsState
-      : {
-          conversation: agent.conversation,
-          tabs: tabsState?.tabs.filter((tab) => tab.kind === "terminal") ?? [],
-          active: null,
-        }
+  // The tabs of the session on screen; a session without tabs yet starts on the chat alone (a new
+  // conversation that just got its session keeps the tabs it had before).
+  const tabs: TabsState = tabsBySession[sessionKey] ?? tabsBySession[`new:${agent.conversation}`] ?? newTabs()
   // The git tab needs a repository, the files tab files, a subagent tab its subagent, the outline
   // prompts.
   const tabAvailable = (tab: Tab) =>
@@ -185,53 +202,112 @@ export function App() {
           : tab.kind === "subagent"
             ? Boolean(tab.subagent && agent.subagents[tab.subagent])
             : true
-  const shownTabs = tabs.tabs.filter(tabAvailable)
-  const activeTab = shownTabs.find((tab) => tab.id === tabs.active) ?? null
-  const activePanel = activeTab?.kind ?? null
-  const panelOpen = activeTab !== null
-  const tabItems: TabItem[] = shownTabs.map((tab) => {
-    const subagent = tab.subagent ? agent.subagents[tab.subagent] : undefined
-    const terminalIndex = shownTabs.filter((t) => t.kind === "terminal").indexOf(tab)
-    const label =
-      tab.kind === "git"
-        ? "Git"
-        : tab.kind === "files"
-          ? "Files"
-          : tab.kind === "outline"
-            ? "Outline"
-            : subagent
-              ? subagentTitle(subagent)
-              : terminalIndex <= 0
-                ? "Terminal"
-                : `Terminal ${terminalIndex + 1}`
-    return { id: tab.id, kind: tab.kind, label, working: subagent ? isSubagentActive(subagent) : false }
+  const tabById = new Map(tabs.tabs.map((tab) => [tab.id, tab]))
+  const available = (id: string) => id === CHAT || Boolean(tabById.get(id) && tabAvailable(tabById.get(id)!))
+  // The panes in reading order (the first at the top left): their tabs that can show now, and the
+  // one each shows. A pane with none of them shows nothing until one can.
+  const { panes: paneBoxes, dividers } = layoutBoxes(tabs.layout)
+  const panes = paneIds(tabs.layout).map((id) => {
+    const pane = tabs.panes[id]
+    const ids = pane.tabs.filter(available)
+    const active = ids.includes(pane.active) ? pane.active : ids.includes(CHAT) ? CHAT : (ids[0] ?? "")
+    return { id, ids, active, rect: paneBoxes.get(id)! }
   })
-  // The tab last shown stays in place while the pane slides out.
-  const [shownTab, setShownTab] = useState(activeTab)
-  if (activeTab && activeTab.id !== shownTab?.id) setShownTab(activeTab)
+  // The pane of each shown tab.
+  const shownAt = new Map(panes.map((pane) => [pane.active, pane]))
+  const shownPanels = panes.flatMap((pane) => tabById.get(pane.active) ?? [])
+  const shownKinds = shownPanels.map((tab) => tab.kind)
+  // The chat's pane shows another tab: the chat stays mounted underneath (its scroll position kept).
+  const panelOpen = !shownAt.has(CHAT)
+  const terminals = tabs.tabs.filter((tab) => tab.kind === "terminal")
+  // The terminals of all sessions (each id once: a new conversation's tabs may also be stored
+  // under its session).
+  const allTerminals = [
+    ...new Map(
+      [...Object.values(tabsBySession), tabs].flatMap((state) => state.tabs.filter((tab) => tab.kind === "terminal")).map((tab) => [tab.id, tab])
+    ).values(),
+  ]
+  const tabItems = new Map<string, TabItem>(
+    tabs.tabs.map((tab) => {
+      const subagent = tab.subagent ? agent.subagents[tab.subagent] : undefined
+      const terminalIndex = terminals.indexOf(tab)
+      const label =
+        tab.kind === "git"
+          ? "Git"
+          : tab.kind === "files"
+            ? "Files"
+            : tab.kind === "outline"
+              ? "Outline"
+              : subagent
+                ? subagentTitle(subagent)
+                : terminalIndex <= 0
+                  ? "Terminal"
+                  : `Terminal ${terminalIndex + 1}`
+      return [tab.id, { id: tab.id, kind: tab.kind, label, working: subagent ? isSubagentActive(subagent) : false }]
+    })
+  )
+  const pct = (fraction: number) => `${fraction * 100}%`
+  // A pane's bar: at the top of its space.
+  const barStyle = (rect: Rect) => ({ left: pct(rect.left), top: pct(rect.top), width: pct(rect.width), height: BAR_HEIGHT })
+  // The box of a tab's content: its pane's space below the bar; hidden while the pane shows
+  // another tab (the chat stays, under the tab that covers it, to keep its scroll position). A
+  // click in it focuses the pane (new tabs open there).
+  const paneBox = (id: string, className?: string) => {
+    const pane = panes.find((p) => p.ids.includes(id))
+    const hidden = !pane || (pane.active !== id && id !== CHAT)
+    return {
+      style: pane
+        ? {
+            left: pct(pane.rect.left),
+            width: pct(pane.rect.width),
+            top: `calc(${pct(pane.rect.top)} + ${BAR_HEIGHT})`,
+            height: `calc(${pct(pane.rect.height)} - ${BAR_HEIGHT})`,
+          }
+        : undefined,
+      onPointerDownCapture: pane ? () => setTabsState(focusPane(tabs, pane.id)) : undefined,
+      className: cn("absolute", hidden && "hidden", className),
+    }
+  }
+  // Dragging a line between two parts of a split: the line follows the pointer; each part keeps
+  // at least MIN_PANE_PX.
+  const contentAreaRef = useRef<HTMLDivElement>(null)
+  const [resizing, setResizing] = useState<Divider | null>(null)
+  const resizeTo = (divider: Divider, event: React.PointerEvent) => {
+    const area = contentAreaRef.current?.getBoundingClientRect()
+    if (!area) return
+    const row = divider.dir === "row"
+    const length = row ? divider.box.width * area.width : divider.box.height * area.height
+    const offset = row ? event.clientX - area.left - divider.box.left * area.width : event.clientY - area.top - divider.box.top * area.height
+    setTabsState(resizeSplit(tabs, divider.split, divider.index, offset / length, MIN_PANE_PX / length))
+  }
+  // The tab being dragged (TabBar), while it is.
+  const [dragging, setDragging] = useState<string | null>(null)
+  // Where it would land on the content: a new pane on one side, or into a pane.
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
   // A terminal is started when its tab opens and kept (its shell runs while it is hidden).
   const terminalCount = useRef(0)
-  const newTerminal = () => {
+  const newTerminal = (state: TabsState = tabs) => {
     terminalCount.current += 1
-    setTabsState(openTab(tabs, terminalTab(terminalCount.current)))
+    setTabsState(openTab(state, terminalTab(terminalCount.current, cwd ?? "")))
   }
   // A right bar button or shortcut: shows its tab (opening it if needed); pressed again it closes
   // it (a terminal only hides: its shell keeps running).
   const togglePanel = (panel: RightPanel) => {
-    if (activePanel !== panel && panel === "git") {
+    if (!shownKinds.includes(panel) && panel === "git") {
       agent.refreshChanges()
       // New clones under the folder show up too.
       agent.refreshRepos()
     }
+    const shown = shownPanels.find((tab) => tab.kind === panel)
     if (panel === "terminal") {
-      if (activeTab?.kind === "terminal") return setTabsState(showTab(tabs, null))
-      const last = tabs.tabs.findLast((tab) => tab.kind === "terminal")
+      if (shown) return setTabsState(hideTab(tabs, shown.id))
+      const last = terminals.at(-1)
       return last ? setTabsState(showTab(tabs, last.id)) : newTerminal()
     }
-    if (activeTab?.kind === panel) return setTabsState(closeTab(tabs, activeTab.id, "none"))
+    if (shown) return setTabsState(closeTab(tabs, shown.id, "none"))
     if (panel === "subagent") {
       // The subagent tab opened last, else the newest subagent.
-      const open = shownTabs.findLast((tab) => tab.kind === "subagent")
+      const open = tabs.tabs.findLast((tab) => tab.kind === "subagent" && tabAvailable(tab))
       const tab = open ?? (newestSubagent ? subagentTab(newestSubagent.id) : null)
       if (tab) setTabsState(openTab(tabs, tab))
       return
@@ -287,7 +363,7 @@ export function App() {
   // sidebar opens; that matters in long conversations.
   const links: SubagentLinks = {
     subagents: agent.subagents,
-    selected: activeTab?.kind === "subagent" ? (activeTab.subagent ?? null) : null,
+    selected: shownPanels.find((tab) => tab.kind === "subagent")?.subagent ?? null,
     onOpen: openSubagent,
   }
   // The commit message: the button asks the agent in the chat, and its reply, once it holds a
@@ -499,27 +575,100 @@ export function App() {
       </div>
       {/* The tabs at the top, the chat or the open tab below. */}
       <div className="flex min-w-0 flex-1 flex-col bg-background islands:overflow-hidden islands:rounded-xl islands:border">
-        <div className="flex h-10 shrink-0 items-center gap-1 px-2 pt-1.5 pb-0.5 islands:px-1.5 islands:py-0">
-          {!sidebarOpen && sessionsToggle}
-          <TabBar
-            className="min-w-0 flex-1"
-            chat={{
-              // The open session's name and agent; a double click renames it.
-              title: saved?.title || "New session",
-              connectorId: saved?.connectorId ?? agent.connector?.id ?? null,
-              onRename: saved ? (title) => agent.renameSession(saved.connectorId, saved.id, title) : undefined,
-            }}
-            tabs={tabItems}
-            active={activeTab?.id ?? null}
-            chatShown={!panelOpen}
-            onSelect={(id) => setTabsState(showTab(tabs, id))}
-            onClose={(id) => setTabsState(closeTab(tabs, id, "neighbor"))}
-            onNewTerminal={newTerminal}
-          />
-        </div>
-        <div className="relative flex min-h-0 flex-1 flex-col">
-          {/* The chat: scrolls anywhere in the island, the scrollbar at its edge; its content and
+        <div ref={contentAreaRef} className={cn("relative flex min-h-0 flex-1 flex-col", resizing && "select-none")}>
+          {/* One bar per pane, at the top of its space. Above the drop layer: a tab dropped on a
+              bar goes into its row of tabs. */}
+          {panes.map((pane, place) => (
+            <TabBar
+              key={pane.id}
+              style={barStyle(pane.rect)}
+              className="absolute z-40 bg-background px-2 pt-1.5 pb-0.5 islands:px-1.5 islands:py-0"
+              leading={place === 0 && !sidebarOpen ? sessionsToggle : undefined}
+              chat={{
+                // The open session's name and agent; a double click renames it.
+                title: saved?.title || "New session",
+                connectorId: saved?.connectorId ?? agent.connector?.id ?? null,
+                onRename: saved ? (title) => agent.renameSession(saved.connectorId, saved.id, title) : undefined,
+              }}
+              ids={pane.ids}
+              items={tabItems}
+              active={pane.active}
+              onSelect={(id) => setTabsState(showTab(tabs, id))}
+              onClose={(id) => setTabsState(closeTab(tabs, id, "neighbor"))}
+              onNewTerminal={() => newTerminal(focusPane(tabs, pane.id))}
+              onDrag={(id) => {
+                setDragging(id)
+                setDropTarget(null)
+              }}
+              onDrop={(id, index) => {
+                // `index` counts the tabs that can show; place it among all of the pane's tabs.
+                const before = pane.ids[index]
+                const all = tabs.panes[pane.id].tabs
+                setTabsState(moveTab(tabs, id, pane.id, before === undefined ? all.length : all.indexOf(before)))
+                // The tab may now be in another bar: its old element is gone and sends no dragend.
+                setDragging(null)
+                setDropTarget(null)
+              }}
+            />
+          ))}
+          {/* The lines between the parts of each split; dragged (or arrow keys) they resize them. */}
+          {dividers.map((divider) => {
+            const row = divider.dir === "row"
+            const at = row
+              ? { left: pct(divider.box.left + divider.at * divider.box.width), top: pct(divider.box.top), height: pct(divider.box.height) }
+              : { top: pct(divider.box.top + divider.at * divider.box.height), left: pct(divider.box.left), width: pct(divider.box.width) }
+            const active = resizing?.split === divider.split && resizing.index === divider.index
+            return (
+              <div
+                key={`${divider.split}-${divider.index}`}
+                role="separator"
+                aria-label="Resize panes"
+                aria-orientation={row ? "vertical" : "horizontal"}
+                aria-valuenow={Math.round(divider.at * 100)}
+                tabIndex={0}
+                onPointerDown={(event) => {
+                  event.preventDefault()
+                  event.currentTarget.setPointerCapture(event.pointerId)
+                  setResizing(divider)
+                }}
+                onPointerMove={(event) => {
+                  if (active) resizeTo(divider, event)
+                }}
+                onPointerUp={() => setResizing(null)}
+                onPointerCancel={() => setResizing(null)}
+                onDoubleClick={() => setTabsState(evenSplit(tabs, divider.split))}
+                onKeyDown={(event) => {
+                  const back = row ? "ArrowLeft" : "ArrowUp"
+                  const forward = row ? "ArrowRight" : "ArrowDown"
+                  if (event.key !== back && event.key !== forward) return
+                  event.preventDefault()
+                  const area = contentAreaRef.current?.getBoundingClientRect()
+                  const length = area ? (row ? divider.box.width * area.width : divider.box.height * area.height) : 1000
+                  setTabsState(
+                    resizeSplit(tabs, divider.split, divider.index, divider.at + (event.key === forward ? 0.05 : -0.05), MIN_PANE_PX / length)
+                  )
+                }}
+                title="Drag to resize; double-click for equal sizes"
+                style={at}
+                className={cn(
+                  "group absolute z-40 flex items-center justify-center outline-none",
+                  row ? "w-2 -translate-x-1/2 cursor-col-resize" : "h-2 -translate-y-1/2 cursor-row-resize",
+                  dragging && "pointer-events-none"
+                )}
+              >
+                <span
+                  className={cn(
+                    "bg-border transition-colors group-hover:bg-primary/60 group-focus-visible:bg-primary",
+                    row ? "h-full w-px" : "h-px w-full",
+                    active && "bg-primary"
+                  )}
+                />
+              </div>
+            )
+          })}
+          {/* The chat: scrolls anywhere in its pane, the scrollbar at its edge; its content and
               the prompt stay a centred column. min-w-0: may shrink below its widest line. */}
+          <div {...paneBox(CHAT, "flex flex-col")}>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 pb-3 pl-6">
             {status === "no token" && (
               <p className={cn("mx-auto w-full max-w-3xl text-muted-foreground", "pr-6")}>
@@ -698,17 +847,10 @@ export function App() {
               </div>
             </div>
           </div>
-          {/* The open tab (Git, Files, Outline, a subagent, a terminal): the whole island below the
-              tabs, over the chat and its prompt, which come back with the Chat tab. */}
-          <div
-            inert={!panelOpen}
-            className={cn(
-              "absolute inset-0 z-20 bg-background transition-opacity duration-200 ease-out motion-reduce:transition-none",
-              !panelOpen && "pointer-events-none opacity-0"
-            )}
-          >
-            <div className="h-full w-full">
-              <div className={cn("h-full", shownTab?.kind !== "git" && "hidden")}>
+          </div>
+          {/* The other tabs (Git, Files, Outline, subagents, terminals), each in its pane, over the
+              chat when it is in the same pane. */}
+              <div {...paneBox("git", "z-20 bg-background")}>
               {agent.changes && (
                 <ChangesPanel
                   tab={gitTab}
@@ -766,7 +908,8 @@ export function App() {
                 />
               )}
               </div>
-              {shownTab?.kind === "files" && (
+              {shownAt.has("files") && (
+                <div {...paneBox("files", "z-20 bg-background")}>
                 <FilesPanel
                   files={agent.workFiles}
                   cwd={cwd}
@@ -780,37 +923,119 @@ export function App() {
                   pinResult={agent.pinResult}
                   onMention={(text) => setPromptInsert((prev) => ({ text, count: (prev?.count ?? 0) + 1 }))}
                 />
+                </div>
               )}
-              {shownTab?.kind === "outline" && (
+              {shownAt.has("outline") && (
+                <div {...paneBox("outline", "z-20 bg-background")}>
                 <OutlinePanel nav={nav} />
+                </div>
               )}
-              {shownTab?.kind === "subagent" && shownTab.subagent && agent.subagents[shownTab.subagent] && (
-                <SubagentPanel
-                  subagent={agent.subagents[shownTab.subagent]}
-                  links={links}
-                  onAnswerPermission={agent.answerPermission}
-                  onStop={agent.stopSubagent}
-                />
-              )}
-              {/* One per terminal tab, mounted as long as the tab is open (also when another tab
-                  or another conversation is shown): the shell runs meanwhile. */}
-              {tabs.tabs.map(
+              {/* One per subagent tab that is shown: two panes may show two subagents. */}
+              {shownPanels.map(
                 (tab) =>
-                  tab.kind === "terminal" && (
-                    <div key={tab.id} className={cn("h-full", activeTab?.id !== tab.id && "hidden")}>
-                      <TerminalPanel
-                        cwd={cwd ?? ""}
-                        visible={activeTab?.id === tab.id}
+                  tab.kind === "subagent" && tab.subagent && agent.subagents[tab.subagent] && (
+                    <div key={tab.id} {...paneBox(tab.id, "z-20 bg-background")}>
+                      <SubagentPanel
+                        subagent={agent.subagents[tab.subagent]}
+                        links={links}
+                        onAnswerPermission={agent.answerPermission}
+                        onStop={agent.stopSubagent}
                       />
                     </div>
                   )
               )}
-            </div>
-          </div>
+              {/* One per terminal tab of every session, mounted as long as the tab is open (also
+                  while another tab, another session or the other pane shows): the shell runs
+                  meanwhile. Only the session on screen places its terminals. */}
+              {allTerminals.map((tab) => (
+                <div key={tab.id} {...paneBox(tab.id, "z-20 bg-background")}>
+                  <TerminalPanel cwd={tab.cwd ?? cwd ?? ""} visible={shownAt.has(tab.id)} />
+                </div>
+              ))}
+              {/* While a tab is dragged: where it can be dropped on the content. Near an edge of a
+                  pane (within 25 % of it) a new pane opens on that side of it; elsewhere in another
+                  pane, that pane takes the tab. */}
+              {dragging && (
+                <div
+                  className="absolute inset-0 z-30"
+                  onDragOver={(event) => {
+                    if (!event.dataTransfer.types.includes(TAB_DRAG_TYPE)) return
+                    const box = event.currentTarget.getBoundingClientRect()
+                    const x = (event.clientX - box.left) / box.width
+                    const y = (event.clientY - box.top) / box.height
+                    const pane = panes.find(
+                      (p) => x >= p.rect.left && x <= p.rect.left + p.rect.width && y >= p.rect.top && y <= p.rect.top + p.rect.height
+                    )
+                    let target: DropTarget | null = null
+                    if (pane) {
+                      // The pointer in the pane, from 0 to 1 across it.
+                      const px = (x - pane.rect.left) / pane.rect.width
+                      const py = (y - pane.rect.top) / pane.rect.height
+                      const edges: [Side, number][] = [
+                        ["left", px],
+                        ["right", 1 - px],
+                        ["top", py],
+                        ["bottom", 1 - py],
+                      ]
+                      const [side, distance] = edges.reduce((a, b) => (b[1] < a[1] ? b : a))
+                      target = { pane: pane.id, side: distance < 0.25 ? side : null }
+                    }
+                    // Nothing to do: a pane onto itself, or the only tab of a pane next to itself.
+                    const from = paneOf(tabs, dragging)
+                    const useless =
+                      !target ||
+                      (target.pane === from && (target.side === null || tabs.panes[from].tabs.length < 2))
+                    setDropTarget(useless ? null : target)
+                    if (useless) return
+                    event.preventDefault()
+                    event.dataTransfer.dropEffect = "move"
+                  }}
+                  onDragLeave={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(null)
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault()
+                    const id = event.dataTransfer.getData(TAB_DRAG_TYPE)
+                    if (id && dropTarget) {
+                      setTabsState(
+                        dropTarget.side
+                          ? splitTab(tabs, id, dropTarget.pane, dropTarget.side)
+                          : moveTab(tabs, id, dropTarget.pane, tabs.panes[dropTarget.pane].tabs.length)
+                      )
+                    }
+                    setDragging(null)
+                    setDropTarget(null)
+                  }}
+                >
+                  {dropTarget && (
+                    <div
+                      aria-hidden
+                      className="pointer-events-none absolute rounded-lg border-2 border-primary/60 bg-primary/10 transition-[left,top,width,height] duration-100"
+                      style={(() => {
+                        // The half of the pane a new pane would take, or the whole pane.
+                        const pane = paneBoxes.get(dropTarget.pane)!
+                        const side = dropTarget.side
+                        const rect: Rect = {
+                          left: pane.left + (side === "right" ? pane.width / 2 : 0),
+                          top: pane.top + (side === "bottom" ? pane.height / 2 : 0),
+                          width: side === "left" || side === "right" ? pane.width / 2 : pane.width,
+                          height: side === "top" || side === "bottom" ? pane.height / 2 : pane.height,
+                        }
+                        return {
+                          left: `calc(${pct(rect.left)} + 0.5rem)`,
+                          top: `calc(${pct(rect.top)} + 0.5rem)`,
+                          width: `calc(${pct(rect.width)} - 1rem)`,
+                          height: `calc(${pct(rect.height)} - 1rem)`,
+                        }
+                      })()}
+                    />
+                  )}
+                </div>
+              )}
         </div>
       </div>
       <RightBar
-        active={activePanel}
+        active={shownKinds}
         hasGit={hasRepo}
         changed={changedCount}
         filesWritten={filesWritten}
@@ -857,10 +1082,10 @@ export function App() {
             />
           )}
           {hasRepo && (
-            <RepoChip repos={agent.repos} open={activePanel === "git"} onToggle={() => togglePanel("git")} />
+            <RepoChip repos={agent.repos} open={shownKinds.includes("git")} onToggle={() => togglePanel("git")} />
           )}
           {filesWritten > 0 && (
-            <FilesChip files={agent.workFiles} open={activePanel === "files"} onToggle={() => togglePanel("files")} />
+            <FilesChip files={agent.workFiles} open={shownKinds.includes("files")} onToggle={() => togglePanel("files")} />
           )}
         </>
       }
