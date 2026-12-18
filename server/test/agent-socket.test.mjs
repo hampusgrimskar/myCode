@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { after, before, describe, test } from "node:test"
@@ -85,6 +85,8 @@ describe("agent socket", () => {
       homeDir: state,
       settingsFile: path.join(state, "tango-settings.json"),
       transcriptsDir: path.join(state, "transcripts"),
+      projectsFile: path.join(state, "projects.json"),
+      projectsDir: path.join(state, "projects"),
       connectors: [
         { id: "fake", name: "Fake", command: process.execPath, args: [fakeAgent], agentOption: "mode" },
         { id: "missing", name: "Missing", command: "definitely-not-installed-xyz", args: [] },
@@ -101,6 +103,14 @@ describe("agent socket", () => {
           command: process.execPath,
           args: [fakeAgent, "--v3", `--store=${path.join(state, "sessions.json")}`],
           agentOption: "mode",
+        },
+        {
+          // Like Kiro: tells its model the folders only when a session is created.
+          id: "v3once",
+          name: "V3 once",
+          command: process.execPath,
+          args: [fakeAgent, "--v3", `--store=${path.join(state, "sessions.json")}`],
+          foldersOnlyAtStart: true,
         },
         {
           id: "env",
@@ -140,6 +150,7 @@ describe("agent socket", () => {
       { id: "plain", name: "Plain" },
       { id: "slowstart", name: "Slow start" },
       { id: "v3", name: "V3", agentOption: "mode" },
+      { id: "v3once", name: "V3 once" },
       { id: "env", name: "Env" },
       { id: "fork-cursors", name: "Fork at cursors" },
       { id: "fork-kiro", name: "Fork at Kiro ids" },
@@ -1514,6 +1525,147 @@ describe("agent socket", () => {
     e.socket.close()
   })
 
+  test("projects: the folders of sessions become projects; a project's folders reach its agents", async () => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-root-")))
+    const extra = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-extra-")))
+    const c = await open(server)
+    send(c, { type: "set_cwd", path: root })
+    await c.until((m) => m.type === "cwd")
+    send(c, { type: "start", connectorId: "v3" })
+    const { sessionId } = await c.until((m) => m.type === "session")
+    c.prompt("first", "v3")
+    await c.until((m) => m.type === "turn_end")
+    // The session's folder got a project, named after it, without extra folders.
+    const listed = await c.until((m) => m.type === "projects" && m.projects.some((p) => p.root === root))
+    const project = listed.projects.find((p) => p.root === root)
+    assert.equal(project.name, path.basename(root))
+    assert.match(textOf(c.messages), /echo: first \(.*effort [a-z]+\)/)
+    assert.doesNotMatch(textOf(c.messages), /dirs /)
+
+    // A trusted folder: the next start of a session in the project gets it.
+    c.messages.length = 0
+    send(c, { type: "add_project_folder", id: project.id, path: extra })
+    await c.until((m) => m.type === "projects" && m.projects.find((p) => p.id === project.id)?.folders.includes(extra))
+    // The session on screen, idle, starts again with it: the same conversation.
+    await c.until((m) => m.type === "session" && m.sessionId === sessionId)
+    c.messages.length = 0
+    c.prompt("after add", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /echo: after add .*dirs /)
+    send(c, { type: "new_session", connectorId: "v3" })
+    await c.until((m) => m.type === "session" && m.sessionId !== sessionId)
+    c.messages.length = 0
+    c.prompt("second", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`dirs ${extra.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+
+    // Opening the first session again sends them with session/load too.
+    c.messages.length = 0
+    send(c, { type: "open_session", connectorId: "v3", sessionId })
+    await c.until((m) => m.type === "session" && m.sessionId === sessionId)
+    c.messages.length = 0
+    c.prompt("third", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /echo: third .*dirs /)
+
+    // Taken out again: the session starts again without it.
+    send(c, { type: "remove_project_folder", id: project.id, path: extra })
+    await c.until((m) => m.type === "projects" && m.projects.find((p) => p.id === project.id)?.folders.length === 0)
+    await c.until((m) => m.type === "session" && m.sessionId === sessionId)
+    c.messages.length = 0
+    c.prompt("fourth", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /echo: fourth/)
+    assert.doesNotMatch(textOf(c.messages), /dirs /)
+
+    // Not deleted while sessions start in it; an empty project gets its own folder.
+    send(c, { type: "delete_project", id: project.id })
+    assert.match((await c.until((m) => m.type === "error")).message, /sessions first/)
+    send(c, { type: "create_project", name: "Scratch work" })
+    const made = await c.until((m) => m.type === "projects" && m.projects.some((p) => p.name === "Scratch work"))
+    const scratch = made.projects.find((p) => p.name === "Scratch work")
+    assert.equal(scratch.own, true)
+    assert.equal(scratch.root, path.join(state, "projects", "scratch-work"))
+    // With a projects folder in the app settings, an empty project goes there.
+    const chosen = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-folder-")))
+    send(c, { type: "set_settings", settings: { projectsFolder: chosen } })
+    await c.until((m) => m.type === "settings" && m.settings.projectsFolder === chosen)
+    send(c, { type: "create_project", name: "Elsewhere" })
+    const moved = await c.until((m) => m.type === "projects" && m.projects.some((p) => p.name === "Elsewhere"))
+    assert.equal(moved.projects.find((p) => p.name === "Elsewhere").root, path.join(chosen, "elsewhere"))
+    send(c, { type: "set_settings", settings: { projectsFolder: path.join(state, "projects") } })
+    await c.until((m) => m.type === "settings" && m.settings.projectsFolder === path.join(state, "projects"))
+    await rm(chosen, { recursive: true, force: true })
+    // With open: true the agent then works in the new project.
+    send(c, { type: "create_project", name: "Opened", open: true })
+    const opened = await c.until((m) => m.type === "cwd" && m.path?.endsWith("/opened"))
+    assert.equal(opened.path, path.join(state, "projects", "opened"))
+    // With a folder: the folder is linked; a session there gets it, and the project's files.
+    const linked = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-linked-")))
+    await writeFile(path.join(linked, "AGENTS.md"), "Linked rules.\n")
+    send(c, { type: "create_project", name: "With repo", folder: linked, open: true })
+    const withRepo = await c.until((m) => m.type === "cwd" && m.path?.endsWith("/with-repo"))
+    c.messages.length = 0
+    c.prompt("linked", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`dirs ${linked.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+    assert.match(await readFile(path.join(withRepo.path, ".tango", "linked-instructions.md"), "utf8"), /Linked rules/)
+    assert.match(await readFile(path.join(withRepo.path, "CLAUDE.md"), "utf8"), /@\.tango\/linked-instructions\.md/)
+    // A new project starts with a new session: the one on screen stays in its project.
+    const linkedSession = c.lastSession.sessionId
+    send(c, { type: "create_project", name: "Gone", open: true })
+    await c.until((m) => m.type === "cwd" && m.path?.endsWith("/gone"))
+    await c.until((m) => m.type === "session" && m.sessionId !== linkedSession)
+    // Deleting the project worked in: on to the one of the newest session.
+    const gone = (await c.until((m) => m.type === "projects" && m.projects.some((p) => p.name === "Gone"))).projects.find((p) => p.name === "Gone")
+    c.messages.length = 0
+    send(c, { type: "delete_project", id: gone.id })
+    assert.equal((await c.until((m) => m.type === "cwd")).path, withRepo.path)
+    await rm(linked, { recursive: true, force: true })
+    c.socket.close()
+    await rm(root, { recursive: true, force: true })
+    await rm(extra, { recursive: true, force: true })
+  })
+
+  test("projects: an agent that tells its model the folders only at the start is told after a restart", async () => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-once-root-")))
+    const extra = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-once-extra-")))
+    const c = await open(server)
+    send(c, { type: "set_cwd", path: root })
+    await c.until((m) => m.type === "cwd")
+    c.prompt("first", "v3once")
+    const { sessionId } = await c.until((m) => m.type === "session")
+    await c.until((m) => m.type === "turn_end")
+    const listed = await c.until((m) => m.type === "projects" && m.projects.some((p) => p.root === root))
+    const project = listed.projects.find((p) => p.root === root)
+    assert.doesNotMatch(textOf(c.messages), /this project has these folders/)
+
+    // Added: the restart has them, and the next prompt names them; the one after does not.
+    send(c, { type: "add_project_folder", id: project.id, path: extra })
+    const from = c.messages.length
+    await c.until((m, i) => m.type === "session" && m.sessionId === sessionId && c.messages.indexOf(m) >= from)
+    c.messages.length = 0
+    c.prompt("second", "v3once")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`this project has these folders.*${extra.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+    c.messages.length = 0
+    c.prompt("third", "v3once")
+    await c.until((m) => m.type === "turn_end")
+    assert.doesNotMatch(textOf(c.messages), /this project has these folders/)
+
+    // A new session is created with them: its model knows them, no note.
+    send(c, { type: "new_session", connectorId: "v3once" })
+    await c.until((m) => m.type === "session" && m.sessionId !== sessionId)
+    c.messages.length = 0
+    c.prompt("fresh", "v3once")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /echo: fresh/)
+    assert.doesNotMatch(textOf(c.messages), /this project has these folders/)
+    c.socket.close()
+    await rm(root, { recursive: true, force: true })
+    await rm(extra, { recursive: true, force: true })
+  })
+
   test("open_session: an unknown id, a missing folder or a bad message is an error", async () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "v3" })
@@ -1705,9 +1857,11 @@ describe("agent socket", () => {
     await rm(workspace, { recursive: true, force: true })
   })
 
-  test("repos: a repository anywhere else joins the conversation when the agent edits a file in it", async () => {
+  test("repos: a repository deep in the project joins the conversation when the agent edits a file in it", async () => {
     const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-plain-")))
-    const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-far-")))
+    // Deeper than the scan for repositories under the folder goes.
+    const far = path.join(folder, "a", "b", "c", "far")
+    await mkdir(far, { recursive: true })
     execFileSync("git", ["-C", far, "init", "--quiet", "--initial-branch=main"])
     const c = await open(server)
     await c.until((m) => m.type === "changes")
@@ -1729,97 +1883,92 @@ describe("agent socket", () => {
     assert.deepEqual(storedRepos(), [far])
     c.socket.close()
     await rm(folder, { recursive: true, force: true })
-    await rm(far, { recursive: true, force: true })
   })
 
-  test("files: what the agent wrote and read, pins, get_file; kept with the session", async () => {
+  test("files: what the agent wrote and read in the project, get_file, list_dir; kept with the session", async () => {
     const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-docs-")))
     const elsewhere = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-notes-")))
-    const source = path.join(elsewhere, "log.txt")
+    const source = path.join(folder, "log.txt")
     await writeFile(source, "error at 12:00\n")
     const c = await open(server)
     await c.until((m) => m.type === "changes")
     send(c, { type: "set_cwd", path: folder })
     await c.until((m) => m.type === "cwd" && m.path === folder)
-    send(c, { type: "start", connectorId: "fake" })
+    send(c, { type: "start", connectorId: "v3" })
     await c.until((m) => m.type === "session")
     const spec = path.join(folder, "spec.md")
     const byPath = (m) => Object.fromEntries((m.files ?? []).map((f) => [f.path, f]))
-    // A file in a repository is the Git panel's: it stays out of "files".
+    // A file in a repository has git's marks: it stays out of "files".
     const repo = path.join(folder, "repo")
     await mkdir(repo)
     execFileSync("git", ["-C", repo, "init", "--quiet", "--initial-branch=main"])
     c.messages.length = 0
-    c.prompt(`write-to ${path.join(repo, "code.ts")}`)
+    c.prompt(`write-to ${path.join(repo, "code.ts")}`, "v3")
     await c.until((m) => m.type === "repos" && m.repos.some((r) => r.root === repo && r.files === 1))
     await c.until((m) => m.type === "turn_end")
     assert.equal(c.messages.some((m) => m.type === "files" && m.files.length > 0), false)
     c.messages.length = 0
-    c.prompt(`write-to ${spec}`)
+    c.prompt(`write-to ${spec}`, "v3")
     const first = byPath(await c.until((m) => m.type === "files" && m.files.length === 1))
     assert.deepEqual(
       [first[spec].name, first[spec].exists, first[spec].size, first[spec].written, first[spec].created],
       ["spec.md", true, 4, true, true]
     )
     await c.until((m) => m.type === "turn_end")
-    // Read by a read tool call; written by a shell heredoc elsewhere.
+    // Read by a read tool call; written by a shell heredoc (seen by the folder's watch).
     c.messages.length = 0
-    c.prompt(`read-file ${source}`)
+    c.prompt(`read-file ${source}`, "v3")
     assert.equal(byPath(await c.until((m) => m.type === "files" && m.files.length === 2))[source].read, true)
     await c.until((m) => m.type === "turn_end")
-    const notes = path.join(elsewhere, "notes.md")
+    const notes = path.join(folder, "notes.md")
     c.messages.length = 0
-    c.prompt(`shell-write ${notes}`)
-    const third = byPath(await c.until((m) => m.type === "files" && m.files.length === 3))
-    // It did not exist when the command started: created.
-    assert.deepEqual([third[notes].written, third[notes].created], [true, true])
+    c.prompt(`shell-write ${notes}`, "v3")
+    assert.equal(byPath(await c.until((m) => m.type === "files" && m.files.length === 3))[notes].written, true)
     await c.until((m) => m.type === "turn_end")
-    // A file a command only names (written before this reply) is not listed.
-    const old = path.join(elsewhere, "old.md")
-    await writeFile(old, "old\n")
-    await utimes(old, new Date(2020, 0, 1), new Date(2020, 0, 1))
+    // Outside the project: not followed.
     c.messages.length = 0
-    c.prompt(`shell-look ${old}`)
+    c.prompt(`write-to ${path.join(elsewhere, "far.md")}`, "v3")
     await c.until((m) => m.type === "turn_end")
+    await new Promise((r) => setTimeout(r, 300))
     assert.equal(c.messages.some((m) => m.type === "files" && m.files.length > 3), false)
 
-    // Pins: a file the user keeps in the list; unpinned, it leaves (it was only pinned).
-    send(c, { type: "pin_file", path: old, pinned: true })
-    assert.equal((await c.until((m) => m.type === "pin_result")).path, old)
-    assert.equal(byPath(await c.until((m) => m.type === "files" && m.files.length === 4))[old].pinned, true)
-    send(c, { type: "pin_file", path: path.join(elsewhere, "missing.md"), pinned: true })
-    assert.match((await c.until((m) => m.type === "pin_result" && m.error)).error, /No file at/)
-    c.messages.length = 0
-    send(c, { type: "pin_file", path: old, pinned: false })
-    await c.until((m) => m.type === "files" && m.files.length === 3)
+    // The tree: a folder of the project, folders first; one elsewhere is refused.
+    send(c, { type: "list_dir", path: folder })
+    const listing = await c.until((m) => m.type === "dir_listing" && m.path === folder)
+    assert.deepEqual(listing.entries.map((e) => [e.name, e.dir]), [["repo", true], ["log.txt", false], ["notes.md", false], ["spec.md", false]])
+    send(c, { type: "list_dir", path: elsewhere })
+    assert.match((await c.until((m) => m.type === "dir_listing" && m.path === elsewhere)).error, /Not a folder of this project/)
 
+    // Any file of the project can be read, not one elsewhere.
     send(c, { type: "get_file", path: spec })
     const content = await c.until((m) => m.type === "file_content" && m.path === spec)
     assert.deepEqual([content.text, content.binary, content.truncated], ["far\n", false, false])
+    const code = path.join(repo, "code.ts")
+    send(c, { type: "get_file", path: code })
+    assert.equal((await c.until((m) => m.type === "file_content" && m.path === code)).error, undefined)
+    send(c, { type: "get_file", path: path.join(elsewhere, "far.md") })
+    assert.match((await c.until((m) => m.type === "file_content" && m.path === path.join(elsewhere, "far.md"))).error, /Not a file of this project/)
     send(c, { type: "get_file", path: "/etc/hosts" })
-    assert.match((await c.until((m) => m.type === "file_content" && m.path === "/etc/hosts")).error, /Not a file of this conversation/)
+    assert.match((await c.until((m) => m.type === "file_content" && m.path === "/etc/hosts")).error, /Not a file of this project/)
 
     // Opened again, the session brings its files back.
+    // (The fake agent's V3 sessions have ids of their own; its other ones repeat across tests.)
     const id = c.lastSession.sessionId
-    send(c, { type: "new_session", connectorId: "fake" })
+    send(c, { type: "new_session", connectorId: "v3" })
     await c.until((m) => m.type === "files" && m.files.length === 0)
     c.messages.length = 0
-    send(c, { type: "open_session", connectorId: "fake", sessionId: id })
+    send(c, { type: "open_session", connectorId: "v3", sessionId: id })
     await c.until((m) => m.type === "files" && m.files.length === 3)
     c.socket.close()
     for (const dir of [folder, elsewhere]) await rm(dir, { recursive: true, force: true })
   })
 
-  const listing = (file) => "Done.\n\n```files\n" + file + "\n```"
   for (const [name, run, flag] of [
     ["written in the folder by a relative path", () => ({ file: "notes.md", command: "echo x > notes.md" }), "written"],
     ["written in the folder by a script that does not name it", () => ({ file: "report.csv", command: "python3 report.py" }), "written"],
     ["written in a subfolder by a script", () => ({ file: "out/report.csv", command: "make report" }), "written"],
-    ["written by a command that then failed", (dir, far) => ({ file: path.join(far, "partial.md"), command: `echo x > ${path.join(far, "partial.md")}; false`, fail: true }), "written"],
-    ["written elsewhere by a script and listed by the agent", (dir, far) => ({ file: path.join(far, "dummy"), command: "python3 create.py", reply: listing(path.join(far, "dummy")) }), "written"],
-    ["that is older and listed by the agent", (dir, far) => ({ file: path.join(far, "old.md"), old: true, command: "true", reply: listing(path.join(far, "old.md")) }), "read"],
+    ["written by a command that then failed", () => ({ file: "partial.md", command: "echo x > partial.md; false", fail: true }), "written"],
     ["written elsewhere and not listed", (dir, far) => ({ file: path.join(far, "unlisted"), command: "python3 create.py" }), null],
-    ["listed by the agent that does not exist", (dir, far) => ({ file: path.join(far, "ghost"), missing: true, command: "true", reply: listing(path.join(far, "ghost")) }), null],
   ]) {
     test(`files: a file ${name} is ${flag ? `listed as ${flag}` : "not listed"}`, async () => {
       const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-ws-")))
@@ -1852,14 +2001,14 @@ describe("agent socket", () => {
     })
   }
 
-  test("files: with interactive replies off, prompts carry the behaviour and files notes; slash commands neither", async () => {
+  test("files: with interactive replies off, prompts carry the behaviour note; slash commands not", async () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "fake" })
     await c.until((m) => m.type === "session")
     c.messages.length = 0
     c.prompt("files-note")
     await c.until((m) => m.type === "turn_end")
-    assert.equal(textOf(c.messages), "behaviour files")
+    assert.equal(textOf(c.messages), "behaviour")
     c.messages.length = 0
     c.prompt("/files-note")
     await c.until((m) => m.type === "turn_end")
@@ -1867,7 +2016,7 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
-  test("repos: a shell command that changes files in a repository elsewhere adds it", async () => {
+  test("repos: a repository outside the project does not join, also when a shell command changes files in it", async () => {
     const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-plain-")))
     const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-shell-")))
     const quiet = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-read-")))
@@ -1880,17 +2029,14 @@ describe("agent socket", () => {
     await c.until((m) => m.type === "session")
     c.messages.length = 0
     c.prompt(`shell-in ${far}`)
-    const repos = await c.until((m) => m.type === "repos" && m.repos.some((r) => r.root === far))
-    assert.deepEqual(repos.repos.find((r) => r.root === far).changes.map((f) => f.path), ["shell.txt"])
     await c.until((m) => m.type === "turn_end")
-    // A repository the command only reads from (no changes in it) stays out.
     c.messages.length = 0
     c.prompt(`shell-look ${quiet}`)
     await c.until((m) => m.type === "turn_end")
     c.messages.length = 0
     send(c, { type: "refresh_repos" })
     const after = await c.until((m) => m.type === "repos")
-    assert.ok(after.repos.some((r) => r.root === far))
+    assert.ok(!after.repos.some((r) => r.root === far))
     assert.ok(!after.repos.some((r) => r.root === quiet))
     c.socket.close()
     for (const dir of [folder, far, quiet]) await rm(dir, { recursive: true, force: true, maxRetries: 5 })

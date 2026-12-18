@@ -4,6 +4,7 @@ import { RefreshCwIcon, SettingsIcon, StarIcon } from "lucide-react"
 import { AgentIcon } from "@/components/agent-icon"
 import { AutoApproveSettings } from "@/components/auto-approve-settings"
 import { ChoiceSelect } from "@/components/choice-select"
+import { useFolderPicker } from "@/components/folder-picker"
 import { KeybindSettings } from "@/components/keybind-settings"
 import { useTheme, type Theme } from "@/components/theme-provider"
 import { Button } from "@/components/ui/button"
@@ -13,7 +14,7 @@ import type { ChoiceList, ConnectorInfo, ListRefresh } from "@/lib/agent"
 import type { AutoApproveRules } from "@/lib/auto-approve"
 import { useFavourites, type FavouriteKind } from "@/lib/favourite-models"
 import type { NotificationSetting } from "@/lib/notifications"
-import { CODE_SIZES, setSetting, useSetting } from "@/lib/settings"
+import { CODE_SIZES, DEFAULT_PROJECTS_FOLDER, setSetting, useSetting } from "@/lib/settings"
 import { cn } from "@/lib/utils"
 
 const TABS = [
@@ -156,6 +157,12 @@ const THEMES = [
 function GeneralSettings({ notifications }: { notifications: NotificationSetting }) {
   const { theme, setTheme } = useTheme()
   const codeSize = useSetting("codeSize") ?? 12
+  const projectsFolder = useSetting("projectsFolder") ?? DEFAULT_PROJECTS_FOLDER
+  const folders = useFolderPicker({
+    title: "Projects folder",
+    description: "New empty projects get a folder of their own in this folder.",
+    action: "Use this folder",
+  })
   const notificationNote = !notifications.supported
     ? "This browser cannot show notifications."
     : notifications.blocked
@@ -185,6 +192,39 @@ function GeneralSettings({ notifications }: { notifications: NotificationSetting
           className="w-32 max-w-none shrink-0 justify-between"
         />
       </Row>
+      {/* Its own layout: the path needs the width that the description takes in a Row. */}
+      <div className="flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="font-medium">Projects folder</div>
+          <div className="text-xs text-muted-foreground">
+            Where a new empty project gets its folder. Projects of an existing folder stay in that folder.
+          </div>
+          <div className="mt-1 truncate font-mono text-xs" title={projectsFolder}>
+            {projectsFolder}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {projectsFolder !== DEFAULT_PROJECTS_FOLDER && (
+            <Button
+              variant="ghost"
+              size="sm"
+              title={`Back to ${DEFAULT_PROJECTS_FOLDER}`}
+              onClick={() => setSetting("projectsFolder", DEFAULT_PROJECTS_FOLDER)}
+            >
+              Reset
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            // The folder may not exist yet (it is made with the first project): start at home then.
+            onClick={() => folders.pick("~", (path) => setSetting("projectsFolder", path))}
+          >
+            Change…
+          </Button>
+        </div>
+        {folders.dialog}
+      </div>
       <Row name="Notifications" description={notificationNote}>
         <ChoiceSelect
           label="Notifications"

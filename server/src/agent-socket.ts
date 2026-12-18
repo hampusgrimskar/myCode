@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { open, stat } from "node:fs/promises"
+import { open, readdir, realpath, stat } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { WebSocket } from "ws"
@@ -16,8 +16,7 @@ import { autoApproveOption, NO_AUTO_APPROVE, parseAutoApprove } from "./auto-app
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
 import { layoutGraph } from "./graph.js"
-import { FILES_NOTE, filesFromReply } from "./reply-files.js"
-import { watchWrites, type WriteWatch } from "./write-watch.js"
+import { watchAll, type WriteWatch } from "./write-watch.js"
 import { titleFromReply } from "./reply-title.js"
 import { previewFromReply } from "./reply-preview.js"
 import {
@@ -36,7 +35,6 @@ import {
   gitPull,
   gitPush,
   gitRemoteBranches,
-  gitRepoAt,
   gitRepoOf,
   gitRepoRoot,
   gitRepoSummary,
@@ -50,11 +48,12 @@ import {
   type RepoSummary,
 } from "./git.js"
 import type { ToolCallInfo } from "./tool-calls.js"
-import { commandPaths } from "./command-paths.js"
 import type { SessionStore, WorkFile } from "./session-store.js"
 import type { ChoiceCache } from "./model-cache.js"
 import type { AppSettings, SettingsStore } from "./settings-store.js"
 import { compactTranscript, userTurns, type TranscriptStore } from "./transcript-store.js"
+import { writeProjectFiles } from "./project-files.js"
+import { ProjectError, type Project, type ProjectStore } from "./project-store.js"
 
 /**
  * Messages on /ws (JSON).
@@ -83,11 +82,12 @@ import { compactTranscript, userTurns, type TranscriptStore } from "./transcript
  *   { type: "get_diff", path, repo? }          the diff of a changed file of the panel's repository,
  *                                              or of `repo` (a root of "repos"; the answer names it
  *                                              too) (handled at once, also while a reply runs)
- *   { type: "get_file", path }                 the text of a file of "files" (at most 512 KB); the
- *                                              answer is "file_content" (at once)
- *   { type: "pin_file", path, pinned }         keep a file (absolute, ~/ or relative to the folder)
- *                                              in "files", or no longer; answered with "pin_result"
- *                                              { path } or { path, error }, then "files" (at once)
+ *   { type: "get_file", path }                 the text of a file of the project's folders or of
+ *                                              "files" (at most 512 KB); the answer is
+ *                                              "file_content" (at once)
+ *   { type: "list_dir", path }                 a folder of the project's folders (the working one
+ *                                              and the linked ones, also by real path): the answer
+ *                                              is "dir_listing" (at once)
  *   { type: "refresh_changes" }                send "changes" again (at once)
  *   { type: "select_repo", root }              point the Git panel (changes, diffs, history,
  *                                              stash, branch, commit, ...) at this repository of
@@ -123,6 +123,21 @@ import { compactTranscript, userTurns, type TranscriptStore } from "./transcript
  *   { type: "discard", files }                 throw away the changes of these changed files
  *                                              (back to the last commit; new files are deleted);
  *                                              the answer is "discard_result", then "changes"
+ *   { type: "create_project", name, folder? }   a project with a folder of its own in the
+ *                                              projects folder (app setting projectsFolder, else
+ *                                              ~/TangoProjects), `folder` linked to it if given;
+ *                                              answered with "projects" (project-store.ts); with
+ *                                              open: true, then work in it, in a new session of
+ *                                              the agent on screen ("conversation", "cwd")
+ *   { type: "rename_project", id, name }       its name; "projects"
+ *   { type: "delete_project", id }             forget it (its folders stay); not while sessions
+ *                                              start in its folder; "projects". Worked in it: on
+ *                                              to the project of the newest session (as set_cwd)
+ *   { type: "add_project_folder", id, path }   a folder the user trusts: its agents may work there
+ *                                              too (ACP additionalDirectories); "projects", then
+ *                                              the session on screen in it starts again with them
+ *                                              (not while it replies: from its next start)
+ *   { type: "remove_project_folder", id, path }   take it out again (nothing is deleted); the same
  *   { type: "open_session", connectorId, sessionId }   open a saved session from "sessions", in
  *                                              its folder ("cwd" first if that differs)
  *   { type: "fork", point }                    copy the conversation on screen up to and including
@@ -183,6 +198,9 @@ import { compactTranscript, userTurns, type TranscriptStore } from "./transcript
  *                                              waits for a permission answer, else null); after
  *                                              hello, the first prompt, each turn, permission
  *                                              request and answer, title change and move
+ *   { type: "projects", projects: [{ id, name, root, folders, own? }] }   all projects, after hello
+ *                                              and after each change; every folder with sessions
+ *                                              has one (made on the fly, named after the folder)
  *   { type: "commands", commands: [{ name, description, hint }] }   the agent's slash commands
  *                                              (sent in a prompt as "/name input")
  *   { type: "models", agents: { [connectorId]: { choices: [{ id, name, description? }], updatedAt } } }
@@ -256,16 +274,18 @@ import { compactTranscript, userTurns, type TranscriptStore } from "./transcript
  *                                              the root of the folder's own repository (null: the
  *                                              folder is in none). Sent when it
  *                                              differs, after each lookup of "changes"
- *   { type: "files", files }                   the conversation's files outside git (the Files panel;
- *                                              files in a repository are in "repos"):
+ *   { type: "files", files }                   the files of the project's folders outside git that
+ *                                              its agent wrote or read (the Files panel's marks;
+ *                                              files in a repository have git's, in "repos"):
  *                                              [{ path, name, dir, exists, size, mtime, written?,
- *                                              created?, read?, pinned? }]: files its agent wrote
- *                                              (edit tool calls; files a shell command names that
- *                                              were written during the reply) or read (read tool
- *                                              calls), and files the user pinned
+ *                                              created?, read? }]: edit and read tool calls, files
+ *                                              seen written in the folders during a reply
  *                                              (StoredSession.files). Sent when it differs: after
  *                                              each lookup of "changes", and when one is added
  *   { type: "file_content", path, text, binary, truncated }   answer to get_file; or { path, error }
+ *   { type: "dir_listing", path, entries: [{ name, dir, link? }], truncated }   answer to list_dir,
+ *                                              folders first; .git and .DS_Store left out; or
+ *                                              { path, error }
  *   { type: "git", branch, branches, remoteBranches, sync }   git branch of the directory
  *                                              (short hash when detached, null outside a repo),
  *                                              its local branches, the remote branches without a
@@ -337,7 +357,7 @@ export type ClientMessage =
   | { type: "push" }
   | { type: "get_diff"; path: string; repo?: string }
   | { type: "get_file"; path: string }
-  | { type: "pin_file"; path: string; pinned: boolean }
+  | { type: "list_dir"; path: string }
   | { type: "refresh_changes" }
   | { type: "select_repo"; root: string }
   | { type: "refresh_repos" }
@@ -373,6 +393,8 @@ export interface AgentSocketOptions {
   settingsStore: SettingsStore
   /** Copies of the sessions' conversations, shown at once when a session is opened. */
   transcriptStore: TranscriptStore
+  /** The projects: a session's extra folders are its project's. */
+  projectStore: ProjectStore
 }
 
 /** An agent that could not start; the UI shows it with that agent. */
@@ -460,8 +482,31 @@ export function folderNote(folder: string) {
   )
 }
 
+/**
+ * The project's extra folders changed since the session was created, and its agent does not tell
+ * its model (Connector.foldersOnlyAtStart): they are in its tools, by these paths.
+ */
+export function foldersNote(folders: string[]) {
+  return folders.length > 0
+    ? `<tango-context>Besides the working directory, this project has these folders, which are part ` +
+        `of your workspace (your search tools cover them): ${folders.join(", ")}. The workspace ` +
+        `folders in your session context are out of date.</tango-context>\n\n`
+    : `<tango-context>This project has no folders besides the working directory any more; the ` +
+        `workspace folders in your session context are out of date.</tango-context>\n\n`
+}
+
+/** The same folders, in any order. */
+function sameFolders(a: unknown, b: string[]) {
+  const known = Array.isArray(a) ? a.filter((f): f is string => typeof f === "string") : []
+  return known.length === b.length && b.every((f) => known.includes(f))
+}
+
 /** A conversation's Files panel lists at most this many files. */
 const MAX_WORK_FILES = 500
+/** The Files panel's tree lists at most this many entries of a folder. */
+const MAX_DIR_ENTRIES = 2000
+/** Left out of the tree, as in VS Code (everything else shows, git-ignored files too). */
+const HIDDEN_ENTRIES = new Set([".git", ".DS_Store"])
 /** The Files panel shows at most this much of a file. */
 const MAX_FILE_BYTES = 512 * 1024
 
@@ -482,6 +527,10 @@ interface Slot {
   asks: Map<string, (optionId: string | null) => void>
   /** The folder its context does not know yet (see folderNote), told with the next prompt. */
   folderNote: string | null
+  /** The extra folders it started with (ACP additionalDirectories). */
+  folders: string[]
+  /** Its model does not know its extra folders (see foldersNote): told with the next prompt. */
+  foldersNote: string[] | null
   /** A reply is running. */
   busy: boolean
   /** Messages sent meanwhile, to send when it ends. */
@@ -543,7 +592,6 @@ function readWorkFiles(value: unknown): Map<string, WorkFile> {
               ...(entry.written === true ? { written: true } : {}),
               ...(entry.created === true ? { created: true } : {}),
               ...(entry.read === true ? { read: true } : {}),
-              ...(entry.pinned === true ? { pinned: true } : {}),
             }
           : null
     if (file && path.isAbsolute(file.path) && files.size < MAX_WORK_FILES) files.set(file.path, file)
@@ -599,7 +647,7 @@ const MAX_QUEUED = 10
  * another agent, session or folder.
  */
 export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions) {
-  const { connectors, sessionStore, modelCache, agentCache, settingsStore, transcriptStore } = options
+  const { connectors, sessionStore, modelCache, agentCache, settingsStore, transcriptStore, projectStore } = options
   const homeDir = options.homeDir ?? os.homedir()
   let cwd = options.cwd
   /**
@@ -615,6 +663,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   let gitQueue = Promise.resolve()
   /** The agent start under way, to call it off when the user chooses something else. */
   let starting: { controller: AbortController; connectorId: string } | null = null
+  /** The socket closed: no agent may start for it any more. */
+  let closed = false
   /** The connector whose start a folder change called off: it starts again in the new folder. */
   let interruptedStart: string | null = null
   /** Unanswered permission requests by id; calling one answers it (null = cancel). */
@@ -652,14 +702,19 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     return root
   }
 
-  /** The folder's own repository, then the ones in the folders under it, as git names their roots. */
+  /**
+   * The folder's own repository, then the ones in the folders under it, then the same for each
+   * folder linked to its project, as git names their roots.
+   */
   function scanWorkspace(force = false) {
     if (force || !workspaceRepos || workspaceRepos.folder !== cwd) {
       const folder = cwd
       const repos = (async () => {
-        const own = await gitRepoRoot(folder)
-        const below = await Promise.all((await findRepos(folder)).map(gitRepoRoot))
-        return [...new Set([own, ...below].filter((root): root is string => root !== null))]
+        const found: Array<string | null> = []
+        for (const dir of [folder, ...(await projectFolders(folder))]) {
+          found.push(await gitRepoRoot(dir), ...(await Promise.all((await findRepos(dir)).map(gitRepoRoot))))
+        }
+        return [...new Set(found.filter((root): root is string => root !== null))]
       })()
       workspaceRepos = { folder, repos }
     }
@@ -710,31 +765,17 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       slot.files.set(file, next)
       filesChanged = true
     }
+    // Only the project's folders count: what the agent does elsewhere is not followed.
     for (const { file, created } of writtenPaths(call, base)) {
+      if (!(await inProject(file, slot))) continue
       const root = await rootOf(path.dirname(file), () => gitRepoOf(file))
       add(root)
-      // Files in a repository are the Git panel's; the Files panel has the others.
+      // Files in a repository have git's marks (the Git panel); the Files panel marks the others.
       if (!root) mark(file, { written: true, created: created || slot.missing.delete(file) })
     }
     for (const file of readPaths(call, base)) {
+      if (!(await inProject(file, slot))) continue
       if (!(await rootOf(path.dirname(file), () => gitRepoOf(file)))) mark(file, { read: true })
-    }
-    // A shell command may change files anywhere: the repositories of the absolute paths it names
-    // join when they have uncommitted changes (one it only read from would be noise); a file it
-    // names outside git joins the working set when it was written during this reply.
-    if (call.command) {
-      for (const target of commandPaths(call.command)) {
-        const root = await rootOf(target, gitRepoAt)
-        const info = await stat(target).catch(() => null)
-        if (!root && info?.isFile() && info.mtimeMs >= slot.turnStarted - 1000) {
-          // Created: missing when the command started, or born during this reply (where the file
-          // system keeps a birth time; the command may have run before that check).
-          const born = info.birthtimeMs > 0 && info.birthtimeMs >= slot.turnStarted - 1000
-          mark(target, { written: true, created: slot.missing.delete(target) || born })
-        }
-        if (!root || slot.repos.includes(root)) continue
-        if (((await gitRepoSummary(root))?.files ?? 0) > 0) add(root)
-      }
     }
     if (!reposAdded && !filesChanged) return
     await storeWork(slot)
@@ -744,44 +785,30 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   }
 
   /**
-   * Adds files that may have been written or matter to the user to the slot's working set: the
-   * ones seen written in its folder, or (`listed`) the ones the agent named in a ```files block.
-   * The file system decides: written means modified during this reply, a listed file that exists
-   * unmodified counts as read, and a path with no file is dropped.
+   * Adds the files seen written in the project's folders (scripts name none) to the slot's working
+   * set. The file system decides: written means modified during this reply.
    */
-  async function noteFiles(slot: Slot, paths: string[], listed = false) {
-    let reposAdded = false
+  async function noteFiles(slot: Slot, paths: string[]) {
     let filesChanged = false
     for (const file of paths) {
+      if (!(await inProject(file, slot))) continue
       const info = await stat(file).catch(() => null)
       if (!info?.isFile()) continue
       const written = info.mtimeMs >= slot.turnStarted - 1000
-      if (!written && !listed) continue
-      const root = await gitRepoOf(file)
-      if (root) {
-        // The Git panel's. A repository elsewhere joins when the agent changed a file in it.
-        if (listed && written && !slot.repos.includes(root) && ((await gitRepoSummary(root))?.files ?? 0) > 0) {
-          slot.repos.push(root)
-          reposAdded = true
-        }
-        continue
-      }
+      if (!written) continue
+      // A file in a repository has git's marks.
+      if (await gitRepoOf(file)) continue
       const known = slot.files.get(file)
       if (!known && slot.files.size >= MAX_WORK_FILES) continue
-      const next: WorkFile = { ...(known ?? { path: file }) }
-      if (written) {
-        next.written = true
-        if (!known?.written && info.birthtimeMs > 0 && info.birthtimeMs >= slot.turnStarted - 1000) next.created = true
-      } else next.read = true
+      const next: WorkFile = { ...(known ?? { path: file }), written: true }
+      if (!known?.written && info.birthtimeMs > 0 && info.birthtimeMs >= slot.turnStarted - 1000) next.created = true
       if (JSON.stringify(next) === JSON.stringify(known)) continue
       slot.files.set(file, next)
       filesChanged = true
     }
-    if (!reposAdded && !filesChanged) return
+    if (!filesChanged) return
     await storeWork(slot)
-    if (slot !== view) return
-    if (reposAdded) void sendRepos()
-    if (filesChanged) void sendFiles()
+    if (slot === view) void sendFiles()
   }
 
   /**
@@ -790,10 +817,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
    */
   async function noteMissing(slot: Slot, call: ToolCallInfo) {
     const base = slot.session?.cwd ?? cwd
-    const targets = [
-      ...(call.kind === "edit" && call.path ? [path.resolve(base, call.path)] : []),
-      ...(call.command ? commandPaths(call.command) : []),
-    ]
+    const targets = call.kind === "edit" && call.path ? [path.resolve(base, call.path)] : []
     for (const target of targets) {
       if (slot.missing.has(target) || slot.files.get(target)?.written) continue
       if (!(await stat(target).catch(() => null))) slot.missing.add(target)
@@ -839,9 +863,11 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       do {
         filesAgain = false
         const slot = view
-        // Older working sets may hold files in a repository: those stay out (unless pinned).
+        // Older working sets may hold files in a repository, or outside the project: those stay out.
         const kept = await Promise.all(
-          [...(slot?.files.values() ?? [])].map(async (f) => (f.pinned || !(await repoOfFile(f.path)) ? f : null))
+          [...(slot?.files.values() ?? [])].map(async (f) =>
+            slot && !(await repoOfFile(f.path)) && (await inProject(f.path, slot)) ? f : null
+          )
         )
         const files = await Promise.all(kept.filter((f): f is WorkFile => f !== null).map(workFile))
         if (slot !== view || socket.readyState !== socket.OPEN) continue
@@ -857,42 +883,59 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
   }
 
-  /** pin_file: the user keeps a file in the Files panel (or no longer does). */
-  async function pinFile(file: unknown, pinned: unknown) {
-    const slot = view
-    if (!slot || typeof file !== "string" || typeof pinned !== "boolean") {
-      send({ type: "pin_result", error: "Expected { type: 'pin_file', path, pinned }" })
-      return
-    }
-    const target = file.startsWith("~/") ? path.join(homeDir, file.slice(2)) : path.resolve(slot.session?.cwd ?? cwd, file)
-    const known = slot.files.get(target)
-    if (pinned) {
-      const info = await stat(target).catch(() => null)
-      if (!info?.isFile()) {
-        send({ type: "pin_result", path: file, error: `No file at ${target}` })
-        return
-      }
-      if (!known && slot.files.size >= MAX_WORK_FILES) {
-        send({ type: "pin_result", path: file, error: "Too many files in this conversation" })
-        return
-      }
-      slot.files.set(target, { ...(known ?? { path: target }), pinned: true })
-    } else if (known) {
-      const { pinned: _, ...rest } = known
-      // A file that is only pinned leaves the list.
-      if (rest.written || rest.read) slot.files.set(target, rest)
-      else slot.files.delete(target)
-    }
-    send({ type: "pin_result", path: target })
-    await storeWork(slot)
-    await sendFiles()
+  /** `file` is `root` or in it. */
+  const within = (file: string, root: string) => file === root || file.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
+
+  /**
+   * The file is in a folder of the slot's project: its working folder or a linked one. By its
+   * path as given or its real path (a lenient test, for the files the agent names).
+   */
+  async function inProject(file: string, slot: Slot) {
+    const roots = [slot.session?.cwd ?? cwd, ...slot.folders]
+    const real = await realpath(file).catch(() => file)
+    const realRoots = await Promise.all(roots.map((r) => realpath(r).catch(() => r)))
+    return [...roots, ...realRoots].some((root) => within(file, root) || within(real, root))
   }
 
-  /** A file of the working set as text, for the Files panel (only those: the path comes from the UI). */
+  /** The UI may see this path: it is in a folder of the project on screen, also by its real path (a link out is not). */
+  async function shownInProject(file: string) {
+    if (!path.isAbsolute(file)) return false
+    // Also before an agent started: the project of the working folder.
+    const roots = await Promise.all([cwd, ...(await projectFolders(cwd))].map((r) => realpath(r).catch(() => r)))
+    const real = await realpath(file).catch(() => null)
+    return real !== null && roots.some((root) => within(real, root))
+  }
+
+  /** list_dir: one folder of the project for the Files panel's tree, folders first. */
+  async function sendDirListing(dir: unknown) {
+    const base = { type: "dir_listing", path: dir }
+    try {
+      if (typeof dir !== "string" || !(await shownInProject(dir))) throw new Error("Not a folder of this project")
+      const all = await readdir(dir, { withFileTypes: true })
+      const shown = all.filter((e) => !HIDDEN_ENTRIES.has(e.name))
+      const entries = await Promise.all(
+        shown.slice(0, MAX_DIR_ENTRIES).map(async (entry) => {
+          // A link: what it points at (a folder opens like one).
+          const info = entry.isSymbolicLink() ? await stat(path.join(dir, entry.name)).catch(() => null) : null
+          const isDir = info ? info.isDirectory() : entry.isDirectory()
+          return { name: entry.name, dir: isDir, ...(entry.isSymbolicLink() ? { link: true } : {}) }
+        })
+      )
+      entries.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name))
+      send({ ...base, entries, truncated: shown.length > MAX_DIR_ENTRIES })
+    } catch (error) {
+      const missing = (error as NodeJS.ErrnoException)?.code === "ENOENT"
+      send({ ...base, error: missing ? "The folder no longer exists." : error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  /** A file of the project, or of the working set, as text for a file tab (the path comes from the UI). */
   async function sendFileContent(file: unknown) {
     const base = { type: "file_content", path: file }
     try {
-      if (typeof file !== "string" || !view?.files.has(file)) throw new Error("Not a file of this conversation")
+      if (typeof file !== "string" || !(view?.files.has(file) || (await shownInProject(file)))) {
+        throw new Error("Not a file of this project")
+      }
       const handle = await open(file, "r")
       try {
         const buffer = Buffer.alloc(MAX_FILE_BYTES + 1)
@@ -1143,7 +1186,11 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   /** Sends the sessions started in Tango, of all connectors (the sidebar). */
   async function sendSessions() {
     const live = [...(view ? [view] : []), ...background]
-    const sessions = (await sessionStore.list()).map((s) => {
+    const stored = await sessionStore.list()
+    // Every folder with sessions has a project (made named after the folder, e.g. for the sessions
+    // from before there were projects, or one moved to another folder).
+    if ((await projectStore.ensure(stored.map((s) => s.cwd))) > 0) await sendProjects()
+    const sessions = stored.map((s) => {
       const slot = live.find((l) => l.session?.connector.id === s.connectorId && l.session.id === s.sessionId)
       return {
         connectorId: s.connectorId,
@@ -1161,6 +1208,61 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     })
     send({ type: "sessions", sessions })
   }
+  /** Sends the projects. */
+  async function sendProjects() {
+    send({ type: "projects", projects: await projectStore.list() })
+  }
+
+  /** The extra folders of the project that starts in this folder, those that still exist. */
+  async function projectFolders(folder: string) {
+    const project = await projectStore.forRoot(folder)
+    if (!project) return []
+    const exist = await Promise.all(project.folders.map((f) => stat(f).then((s) => s.isDirectory(), () => false)))
+    return project.folders.filter((_, i) => exist[i])
+  }
+
+  /** The files Tango keeps in the own folder of the project that starts in `folder`; a failure is logged. */
+  async function prepareProjectFolder(folder: string, folders: string[]) {
+    const project = await projectStore.forRoot(folder)
+    if (!project) return
+    try {
+      await writeProjectFiles(project, folders)
+    } catch (error) {
+      console.error(`Could not prepare the folder of the project "${project.name}":`, error)
+    }
+  }
+
+  /** A project change; a refused one is the user's error. */
+  async function changeProjects(work: () => Promise<unknown>) {
+    try {
+      await work()
+    } catch (error) {
+      if (error instanceof ProjectError) throw new UserError(error.message)
+      throw error
+    }
+    await sendProjects()
+    // Its linked folders' repositories are the Git panel's.
+    void scanWorkspace(true)
+    void sendRepos(true)
+  }
+
+  /**
+   * A project's folders changed. The session on screen, if it works in that project and is not
+   * replying, starts again with them: the same conversation, like a folder change. A session that
+   * replies gets them when it starts again (the UI says so).
+   */
+  async function restartWithFolders(projectId: string) {
+    const previous = session
+    if (!previous || !previous.canLoad || view?.busy) return
+    const project = (await projectStore.list()).find((p) => p.id === projectId)
+    if (!project || project.root !== cwd) return
+    const log = view?.log ?? []
+    const next = await ensureSession(previous.connector.id, previous.id, true)
+    // The same conversation: what is on screen stays (it was not sent again).
+    if (view) view.log = log
+    await restoreSelection(previous, next)
+  }
+
   /** Sends a message of a session: on screen it goes to the UI; it is always kept for later. */
   function emit(slot: Slot, message: { type: string } & Record<string, unknown>) {
     if (LOGGED.has(message.type)) slot.log.push(message)
@@ -1293,15 +1395,19 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     if (openId === undefined && session?.connector.id === connector.id) return session
 
     endSession()
+    if (closed) throw new StartCancelled()
     let started: AgentSession | undefined
     const controller = new AbortController()
     starting = { controller, connectorId: connector.id }
-    const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, busy: false, queue: [], state: new Map(), repos: [], files: new Map(), missing: new Set(), turnStarted: 0 }
+    const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, folders: [], foldersNote: null, busy: false, queue: [], state: new Map(), repos: [], files: new Map(), missing: new Set(), turnStarted: 0 }
     view = slot
     const stored = openId === undefined ? undefined : await sessionStore.get(connector.id, openId)
     slot.repos = readRepos(stored?.repos)
     slot.files = readWorkFiles(stored?.files)
     void sendFiles(true)
+    // The project's own folder is brought up to date for the agent first (project-files.ts).
+    slot.folders = await projectFolders(cwd)
+    await prepareProjectFolder(cwd, slot.folders)
     // Another conversation: the Git panel shows its default repository again.
     if (selectedRepo !== null) {
       selectedRepo = null
@@ -1364,7 +1470,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         (request, signal) => askPermission(slot, connector.id, request, signal),
         openId,
         controller.signal,
-        readMessageIds(stored?.messageIds)
+        readMessageIds(stored?.messageIds),
+        slot.folders
       )
     } catch (error) {
       if (view === slot) view = undefined
@@ -1376,8 +1483,16 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
     slot.session = session
     started = session
+    // The socket closed while it started (after the last check of the signal).
+    if (closed) {
+      closeSlot(slot)
+      throw new StartCancelled()
+    }
     // Moved (now or earlier): its context names another folder, so tell it with the next prompt.
     if (stored && stored.createdIn !== cwd) slot.folderNote = cwd
+    if (stored && connector.foldersOnlyAtStart && !sameFolders(stored.createdWith ?? [], slot.folders)) {
+      slot.foldersNote = slot.folders
+    }
     await session.whenEffortsKnown() // so the first "session" message has them
     sendSession(session)
     // An opened session's replayed history: the copy to show it at once next time.
@@ -1430,7 +1545,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   async function reply(slot: Slot, active: AgentSession, first: { text: string; images: Image[] }) {
     /** The opening of the latest reply with prose, for the session list. */
     let preview: string | null = null
-    const watch = watchWrites(active.cwd)
+    // The project's folders: the working one and the linked ones.
+    const watch = watchAll([active.cwd, ...slot.folders])
     slot.watch = watch
     try {
       let next: { text: string; images: Image[] } | undefined = first
@@ -1443,6 +1559,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           stopReason = "end_turn"
         } else {
           const note = slot.folderNote
+          const folders = slot.foldersNote
           const logStart = slot.log.length
           // Commits of the user, told to this session only (a new one never saw those changes).
           const commits = pendingCommits?.session === active ? pendingCommits.commits : []
@@ -1451,13 +1568,15 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           stopReason = await active.prompt(
             (choices ? choicesNote(stored?.title) : "") +
               (note ? folderNote(note) : "") +
+              (folders ? foldersNote(folders) : "") +
               (commits.length > 0 ? commitNote(commits) : "") +
               // Not before a slash command, which must start the prompt.
-              (next.text.startsWith("/") ? "" : behaviourNote + FILES_NOTE) +
+              (next.text.startsWith("/") ? "" : behaviourNote) +
               next.text,
             next.images
           )
           if (slot.folderNote === note) slot.folderNote = null
+          if (slot.foldersNote === folders) slot.foldersNote = null
           // The agent may name the conversation in a ```title block of its reply.
           const reply = slot.log
             .slice(logStart)
@@ -1466,7 +1585,6 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             .join("")
           const title = titleFromReply(reply)
           if (title) await storeTitle(active.connector.id, active.id, title)
-          await noteFiles(slot, filesFromReply(reply, active.cwd), true)
           preview = previewFromReply(reply) ?? preview
         }
         emit(slot, { type: "turn_end", stopReason })
@@ -1559,6 +1677,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         sessionId: active.id,
         cwd: active.cwd,
         createdIn: active.cwd,
+        createdWith: slot.folders,
         title: null,
         updatedAt: new Date().toISOString(),
       })
@@ -1640,6 +1759,62 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       if (previous && previous.connector.id === next.connector.id) {
         await restoreSelection(previous, next)
       }
+    },
+
+    async create_project({ name, folder: linked, open }) {
+      if (typeof name !== "string" || (linked !== undefined && typeof linked !== "string")) {
+        throw new UserError("Expected { type: 'create_project', name, folder?, open? }")
+      }
+      let project: Project | undefined
+      // An empty one goes to the projects folder of the app settings, if one is set.
+      const folder = (await settingsStore.get()).projectsFolder
+      const parent = folder === undefined ? undefined : folder.startsWith("~") ? path.join(os.homedir(), folder.slice(1)) : folder
+      await changeProjects(async () => {
+        project = await projectStore.create(name, linked, parent)
+      })
+      // Then work in it, in a new session of the same agent: the one on screen stays in its
+      // project (picking a project moves it, set_cwd).
+      if (open !== true || !project) return
+      const previous = session
+      if (previous) {
+        endSession()
+        send({ type: "conversation", sessionId: null })
+      }
+      await handlers.set_cwd({ path: project.root })
+      if (previous) await restoreSelection(previous, await ensureSession(previous.connector.id))
+    },
+
+    async rename_project({ id, name }) {
+      if (typeof id !== "string" || typeof name !== "string") throw new UserError("Expected { type: 'rename_project', id, name }")
+      await changeProjects(() => projectStore.rename(id, name))
+    },
+
+    async delete_project({ id }) {
+      if (typeof id !== "string") throw new UserError("Expected { type: 'delete_project', id }")
+      const project = (await projectStore.list()).find((p) => p.id === id)
+      if (project && (await sessionStore.list()).some((s) => s.cwd === project.root)) {
+        throw new UserError("Delete or move the project's sessions first")
+      }
+      await changeProjects(() => projectStore.remove(id))
+      // Worked in it: on to the project used last (of the newest session), else the oldest one.
+      if (!project || project.root !== cwd) return
+      const left = await projectStore.list()
+      if (left.length === 0) return
+      const sessions = (await sessionStore.list()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      const next = sessions.map((s) => left.find((p) => p.root === s.cwd)).find((p) => p !== undefined) ?? left[0]
+      await handlers.set_cwd({ path: next.root })
+    },
+
+    async add_project_folder({ id, path: folder }) {
+      if (typeof id !== "string" || typeof folder !== "string") throw new UserError("Expected { type: 'add_project_folder', id, path }")
+      await changeProjects(() => projectStore.addFolder(id, folder))
+      await restartWithFolders(id)
+    },
+
+    async remove_project_folder({ id, path: folder }) {
+      if (typeof id !== "string" || typeof folder !== "string") throw new UserError("Expected { type: 'remove_project_folder', id, path }")
+      await changeProjects(() => projectStore.removeFolder(id, folder))
+      await restartWithFolders(id)
     },
 
     async rename_session({ connectorId, sessionId, title }) {
@@ -1773,6 +1948,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         sessionId,
         cwd: source.cwd,
         createdIn: stored?.createdIn ?? source.cwd,
+        // A fork copies the conversation, and with it the folders its context names.
+        ...(stored?.createdWith ? { createdWith: stored.createdWith } : {}),
         title: stored?.title ? `${stored.title} (fork)` : null,
         updatedAt: new Date().toISOString(),
         // Kiro keeps the messages' ids in the fork.
@@ -1910,7 +2087,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     send({ type: "hello", connectors: connectors.map(publicConnector), cwd, settings })
     void sendGit()
     void sendChanges()
-    void sendSessions()
+    void sendSessions().then(sendProjects)
     void sendModels()
     void sendAgents()
   })
@@ -1936,8 +2113,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       void sendFileContent(message.path)
       return
     }
-    if (message?.type === "pin_file") {
-      void pinFile(message.path, message.pinned)
+    if (message?.type === "list_dir") {
+      void sendDirListing(message.path)
       return
     }
     if (message?.type === "get_log") {
@@ -2086,6 +2263,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   })
 
   socket.on("close", () => {
+    closed = true
+    // An agent still starting would outlive the connection.
+    starting?.controller.abort()
     stopSettings()
     clearInterval(changesPoll)
     clearTimeout(changesDebounce)

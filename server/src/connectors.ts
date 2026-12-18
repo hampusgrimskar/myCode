@@ -19,6 +19,13 @@ export interface Connector {
    * "mode"; Claude Code: "agent", with custom agents only; its "mode" is the permission mode).
    */
   agentOption?: string
+  /**
+   * It tells its model the workspace folders only when a session is created: a session opened
+   * again with other folders (session/load) has them in its tools, but its model does not know
+   * them. Tango then tells it with the next prompt (foldersNote in agent-socket.ts). Kiro does
+   * this; Claude Code tells its model again on every start.
+   */
+  foldersOnlyAtStart?: boolean
 }
 
 // Claude Code has no ACP mode of its own: the official adapter (a dependency of this package)
@@ -35,7 +42,7 @@ const claudeAgentAcp = path.join(
 export const DEFAULT_CONNECTORS: Connector[] = [
   // The V3 engine explicitly: plain `acp` may start the V2 engine, which cannot fork a session
   // (no `sessionCapabilities.fork`) and never answers `session/fork`.
-  { id: "kiro", name: "Kiro CLI", command: "kiro-cli", args: ["acp", "--agent-engine=v3"], agentOption: "mode" },
+  { id: "kiro", name: "Kiro CLI", command: "kiro-cli", args: ["acp", "--agent-engine=v3"], agentOption: "mode", foldersOnlyAtStart: true },
   {
     id: "claude",
     name: "Claude Code",

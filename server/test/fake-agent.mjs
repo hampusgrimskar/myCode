@@ -72,6 +72,8 @@ let cancelled = false // set by session/cancel for the running prompt
 let subagentsDeclared = false // the client declared clientCapabilities.subagents
 const cancelledChildren = new Set() // child sessions stopped with session/cancel
 let nextChild = 1
+/** The extra folders a session was started or loaded with (ACP additionalDirectories). */
+const extraDirs = new Map()
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function metadata(sessionId) {
@@ -143,6 +145,7 @@ const app = acp
   })
   .onRequest(acp.methods.agent.session.new, async ({ params, client }) => {
     const sessionId = v3 ? `v3-${process.pid}-${nextSession++}` : `s${nextSession++}`
+    if (params.additionalDirectories?.length) extraDirs.set(sessionId, params.additionalDirectories)
     if (v3) {
       const now = new Date().toISOString()
       saveSession({ id: sessionId, cwd: params.cwd, title: "New Session", updatedAt: now, history: [] })
@@ -193,6 +196,7 @@ const app = acp
   .onRequest(acp.methods.agent.session.load, async ({ params, client }) => {
     const saved = loadStore()[params.sessionId]
     if (!saved) throw new Error(`Session ${params.sessionId} not found`)
+    if (params.additionalDirectories?.length) extraDirs.set(saved.id, params.additionalDirectories)
     // Like Kiro: the history is replayed as session updates before the answer, starting with
     // its startup tool call.
     const update = (u) => client.notify(acp.methods.client.session.update, { sessionId: saved.id, update: u })
@@ -688,7 +692,8 @@ const app = acp
       return { stopReason: "end_turn" }
     }
 
-    const details = `session ${params.sessionId}, cwd ${process.cwd()}, agent ${agent}, model ${model}, effort ${EFFORTS[model].length ? effort : "none"}`
+    const dirs = extraDirs.get(params.sessionId)
+    const details = `session ${params.sessionId}, cwd ${process.cwd()}, agent ${agent}, model ${model}, effort ${EFFORTS[model].length ? effort : "none"}${dirs ? `, dirs ${dirs.join("|")}` : ""}`
     const reply = ["echo: ", `${text} (${details})`]
     const saved = v3 && loadStore()[params.sessionId]
     const userId = `u${process.pid}-${nextMessage++}`

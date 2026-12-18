@@ -19,8 +19,8 @@ interface AgentChoiceProps {
   startErrors: Record<string, string>
   disabled: boolean
   onSelect: (id: string) => void
-  /** The folder picker, below the agents: both are chosen here before the first prompt. */
-  folderPicker: React.ReactNode
+  /** The project picker, below the agents: both are chosen here before the first prompt. */
+  projectPicker: React.ReactNode
 }
 
 /**
@@ -34,7 +34,7 @@ export function AgentChoice({
   startErrors,
   disabled,
   onSelect,
-  folderPicker,
+  projectPicker,
 }: AgentChoiceProps) {
   return (
     <div className="flex flex-col items-center gap-6 py-8 text-center">
@@ -99,7 +99,7 @@ export function AgentChoice({
           )
         })}
       </div>
-      <div className="w-full max-w-md">{folderPicker}</div>
+      <div className="w-full max-w-md">{projectPicker}</div>
     </div>
   )
 }

@@ -12,7 +12,7 @@ import { DiffTab } from "@/components/diff-tab"
 import { FileTab } from "@/components/file-tab"
 import { FolderContext } from "@/components/image-thumb"
 import { AutoApproveContext } from "@/lib/auto-approve"
-import { DirectoryPicker } from "@/components/directory-picker"
+import { ProjectPicker } from "@/components/project-picker"
 import { ForkButton } from "@/components/fork-button"
 import { Logo } from "@/components/logo"
 import { NotificationPrompt } from "@/components/notification-controls"
@@ -22,7 +22,7 @@ import { AgentIcon } from "@/components/agent-icon"
 import { highestLimit } from "@/lib/quota"
 import { PromptInput } from "@/components/prompt-input"
 import { RepoChip, RepoSelect } from "@/components/repo-chip"
-import { FilesChip, FilesPanel } from "@/components/files-panel"
+import { FilesPanel, type TreeRoot } from "@/components/files-panel"
 import type { RightPanel } from "@/components/right-bar"
 import { SidePanel, SidePanelToggle, SubagentList, type SideView, type SideViewInfo } from "@/components/side-panel"
 import { TAB_DRAG_TYPE, TabBar, type TabItem } from "@/components/tab-bar"
@@ -166,13 +166,20 @@ export function App() {
   const [appSettingsTab, setAppSettingsTab] = useState<SettingsTab>("general")
   /** The prompt bar's settings dialog (Settings2): its button and the context ring open it. */
   const [settingsOpen, setSettingsOpen] = useState(false)
-  // While an agent starts (pending) the folder, the sessions and git stay usable: the server
+  // While an agent starts (pending) the project, the sessions and git stay usable: the server
   // calls the start off when something else is chosen. Only a running reply locks them.
-  const folderPicker = (variant: "status" | "outline") => (
-    <DirectoryPicker
+  const projectPicker = (variant: "status" | "outline") => (
+    <ProjectPicker
       cwd={cwd}
+      projects={agent.projects}
       disabled={!connected || running}
-      onChange={setCwd}
+      onOpen={setCwd}
+      onCreate={agent.createProject}
+      onAddFolder={agent.addProjectFolder}
+      onRemoveFolder={agent.removeProjectFolder}
+      onRename={agent.renameProject}
+      onDelete={agent.deleteProject}
+      sessionCount={agent.sessions.filter((s) => s.cwd === cwd).length}
       variant={variant}
       className={variant === "outline" ? "w-full" : undefined}
     />
@@ -200,6 +207,14 @@ export function App() {
   }, [])
   const hasRepo = Boolean(agent.changes) || agent.repos.length > 0
   const filesWritten = agent.workFiles.filter((f) => f.written).length
+  // The Files panel's tree: the project's folder (the working one), then the folders linked to it.
+  const project = cwd ? agent.projects.find((p) => p.root === cwd) : undefined
+  const treeRoots: TreeRoot[] = cwd
+    ? [
+        { path: cwd, label: project?.name ?? (cwd.split("/").filter(Boolean).pop() || cwd), own: true },
+        ...(project?.folders ?? []).map((folder) => ({ path: folder, label: folder.split("/").filter(Boolean).pop() || folder, own: false })),
+      ]
+    : []
   // The newest subagent: the right bar's button opens it.
   const newestSubagent = subagentList.at(-1)
   const hasPrompts = entries.some((entry) => entry.role === "user" && !entry.choice)
@@ -231,7 +246,7 @@ export function App() {
     tab.kind === "git"
       ? hasRepo
       : tab.kind === "files"
-        ? agent.workFiles.length > 0
+        ? cwd !== null
         : tab.kind === "outline"
           ? hasPrompts
           : tab.kind === "subagent"
@@ -371,8 +386,8 @@ export function App() {
     ...(hasRepo
       ? [{ id: "git" as const, hint: changedCount > 0 ? `${changedCount} changed file${changedCount === 1 ? "" : "s"} · history · stash` : "Changes, history and stash", badge: changedCount }]
       : []),
-    ...(agent.workFiles.length > 0
-      ? [{ id: "files" as const, hint: `${filesWritten} written · ${agent.workFiles.length - filesWritten} read or pinned`, badge: filesWritten }]
+    ...(cwd !== null
+      ? [{ id: "files" as const, hint: filesWritten > 0 ? `The project's files · ${filesWritten} written by the agent` : "The project's files", badge: filesWritten }]
       : []),
     ...(hasPrompts ? [{ id: "outline" as const, hint: "The prompts of this conversation (Alt+↑ / ↓)" }] : []),
     ...(subagentList.length > 0
@@ -439,7 +454,7 @@ export function App() {
     const available =
       action === "terminal" ||
       (action === "git" && hasRepo) ||
-      (action === "files" && agent.workFiles.length > 0) ||
+      (action === "files" && cwd !== null) ||
       (action === "outline" && hasPrompts) ||
       (action === "subagent" && Boolean(newestSubagent))
     if (!available) return
@@ -704,6 +719,7 @@ export function App() {
           <div className="min-h-0 flex-1">
             <SessionSidebar
               sessions={agent.sessions}
+              projects={agent.projects}
               connectors={agent.connectors}
               current={session}
               cwd={cwd}
@@ -901,7 +917,7 @@ export function App() {
                     startErrors={agent.startErrors}
                     disabled={!connected}
                     onSelect={agent.selectConnector}
-                    folderPicker={folderPicker("outline")}
+                    projectPicker={projectPicker("outline")}
                   />
                 </div>
               )}
@@ -1256,16 +1272,16 @@ export function App() {
               ))}
             {sideView === "files" && (
                     <FilesPanel
+                      // Another project: the tree starts over.
+                      key={cwd ?? ""}
+                      roots={treeRoots}
+                      listings={agent.dirListings}
+                      onList={agent.requestDir}
                       files={agent.workFiles}
+                      repos={agent.repos}
                       cwd={cwd}
-                      entries={entries}
-                      subagents={agent.subagents}
-                      running={running}
-                      seen={agent.seenChanges}
                       onOpen={openFile}
                       shown={shownFile}
-                      onPin={agent.pinFile}
-                      pinResult={agent.pinResult}
                       onMention={(text) => setPromptInsert((prev) => ({ text, count: (prev?.count ?? 0) + 1 }))}
                     />
                 )}
@@ -1327,7 +1343,7 @@ export function App() {
     <StatusBar
       left={
         <>
-          {!isNew && folderPicker("status")}
+          {!isNew && projectPicker("status")}
           {/* The folder's own repository only: elsewhere a branch would belong to another folder. */}
           {agent.gitBranch && agent.folderRepo !== null && agent.selectedRepo === agent.folderRepo && (
             <BranchPicker
@@ -1343,9 +1359,6 @@ export function App() {
           )}
           {hasRepo && (
             <RepoChip repos={agent.repos} open={sidePanelOpen && sideView === "git"} onToggle={() => togglePanel("git")} />
-          )}
-          {filesWritten > 0 && (
-            <FilesChip files={agent.workFiles} open={sidePanelOpen && sideView === "files"} onToggle={() => togglePanel("files")} />
           )}
         </>
       }

@@ -26,7 +26,12 @@ export interface AppSettings {
   keybinds?: StoredKeybinds
   /** The font size of code (diffs and code blocks), in px. */
   codeSize?: number
+  /** Where new empty projects get their folder (absolute or "~/..."); DEFAULT_PROJECTS_FOLDER if unset. */
+  projectsFolder?: string
 }
+
+/** Where new empty projects get their folder without the setting (server: DEFAULT_PROJECTS_DIR). */
+export const DEFAULT_PROJECTS_FOLDER = "~/TangoProjects"
 
 type Key = keyof AppSettings
 
@@ -80,6 +85,11 @@ const CACHE: { [K in Key]-?: { storageKey: string; read: (text: string) => AppSe
     storageKey: "tango.keybinds",
     read: (text) => readStrings(parseJson(text)),
     write: (value) => JSON.stringify(value),
+  },
+  projectsFolder: {
+    storageKey: "tango.projects-folder",
+    read: (text) => (text.startsWith("/") || text === "~" || text.startsWith("~/") ? text : undefined),
+    write: (value) => value,
   },
   codeSize: {
     storageKey: "tango.code-size",
