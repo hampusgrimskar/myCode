@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import {
   ChevronRightIcon,
   ClockIcon,
@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import { ScrollThumb } from "@/components/scroll-thumb"
 import { TangoSpinner } from "@/components/tango-spinner"
 import type { ConnectorInfo, SavedSession } from "@/lib/agent"
 import { cn } from "@/lib/utils"
@@ -115,6 +116,7 @@ export function SessionSidebar({
   onDelete,
 }: SessionSidebarProps) {
   const [search, setSearch] = useState("")
+  const listRef = useRef<HTMLDivElement>(null)
   const now = useNow()
   /** Folders whose sessions are hidden; a search shows them all. */
   const [folded, setFolded] = useState<string[]>(loadFolded)
@@ -178,12 +180,12 @@ export function SessionSidebar({
   return (
     <nav
       aria-label="Sessions"
-      className="flex h-full w-full shrink-0 flex-col gap-3 pr-1"
+      className="flex h-full w-full shrink-0 flex-col gap-3 islands:pr-2"
     >
       {/* Search on the left, New session as a square-pen icon on the right; without saved
-          sessions only the icon shows. It stays put: only the list below scrolls (pr-6 keeps
-          it as wide as the rows, the scrollbar sits at the pane's edge). */}
-      <div className="flex shrink-0 items-center gap-1 pb-1 pr-6">
+          sessions only the icon shows. It stays put: only the list below scrolls. As far from
+          the right edge as the logo is from the left one. */}
+      <div className="flex shrink-0 items-center gap-1 pb-1 pr-4 islands:pr-0">
         {sessions.length > 0 && (
           <Input
             type="search"
@@ -206,10 +208,18 @@ export function SessionSidebar({
           <SquarePenIcon />
         </Button>
       </div>
-      {/* The list scrolls; the theme switch below it stays at the bottom. */}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-6">
+      {/* The list scrolls; the settings below it stay at the bottom. The flat themes: rows across
+          the whole panel, square, the text in line with the logo. The Rounded themes: rounded
+          rows with the same gap on both sides, the scrollbar in the right one. */}
+      <div className="group/scroll relative -ml-4 flex min-h-0 flex-1 flex-col islands:-mr-2 islands:ml-0">
+      <div
+        ref={listRef}
+        // The flat themes draw their own scrollbar over the rows (ScrollThumb): a native one
+        // takes a strip of its own, and the rows' backgrounds would stop short of the edge.
+        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto [scrollbar-width:none] islands:pr-2 islands:[scrollbar-width:thin]"
+      >
         {matching.length === 0 && (
-          <p className="px-2 text-xs text-muted-foreground">
+          <p className="px-4 text-xs text-muted-foreground islands:px-2">
             {sessions.length === 0 ? "No saved sessions." : "No session matches."}
           </p>
         )}
@@ -223,7 +233,7 @@ export function SessionSidebar({
                   title={hint}
                   aria-expanded={!isFolded}
                   onClick={() => toggleFolder(id)}
-                  className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-left outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                  className="flex w-full min-w-0 items-center gap-1.5 px-4 py-0.5 text-left outline-none islands:rounded-md islands:px-2 hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
                 >
                   <ChevronRightIcon
                     className={cn(
@@ -262,7 +272,7 @@ export function SessionSidebar({
                           disabled={disabled}
                           onClick={() => onOpen(session.connectorId, session.id)}
                           className={cn(
-                            "flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-2 text-left outline-none group-hover:bg-sidebar-accent group-focus-within:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+                            "flex w-full min-w-0 items-start gap-2 px-4 py-2 text-left outline-none islands:rounded-md islands:px-2 group-hover:bg-sidebar-accent group-focus-within:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
                             (isCurrent || menuFor === key) && "bg-sidebar-accent"
                           )}
                         >
@@ -344,7 +354,7 @@ export function SessionSidebar({
                         {!disabled && (
                           <span
                             className={cn(
-                              "absolute top-1.5 right-1 hidden group-focus-within:flex group-hover:flex",
+                              "absolute top-1.5 right-3 hidden group-focus-within:flex group-hover:flex islands:right-1",
                               menuFor === key && "flex"
                             )}
                           >
@@ -396,6 +406,8 @@ export function SessionSidebar({
             </section>
           )
         })}
+      </div>
+      <ScrollThumb target={listRef} className="islands:hidden" />
       </div>
       <div className="flex items-center gap-1">{footer}</div>
       <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
