@@ -1,0 +1,185 @@
+import { useState, type FormEvent } from "react"
+import { ChevronDownIcon, FolderIcon, FolderOpenIcon, PlusIcon } from "lucide-react"
+
+import { useFolderPicker } from "@/components/folder-picker"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
+import type { Project } from "@/lib/agent"
+import { cn } from "@/lib/utils"
+
+/** The last part of a path ("/a/b/" → "b"). */
+function folderName(path: string) {
+  return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path
+}
+
+interface ProjectPickerProps {
+  /** The agent's working folder: the root of the project shown. */
+  cwd: string | null
+  projects: Project[]
+  disabled: boolean
+  /** Work in this project: its root becomes the working folder. */
+  onOpen: (root: string) => void
+  /** A new project, empty or of an existing folder (root), worked in once made. */
+  onCreate: (name: string, root?: string) => void
+  /** "outline" on the new-session screen; "status": a small text button for the status bar. */
+  variant: "outline" | "status"
+  className?: string
+}
+
+/**
+ * Shows the project the agent works in; its menu lists the projects to switch to, and makes new
+ * ones: empty (a folder of its own under ~/.tango/projects) or of an existing folder.
+ */
+export function ProjectPicker({ cwd, projects, disabled, onOpen, onCreate, variant, className }: ProjectPickerProps) {
+  const current = cwd ? projects.find((p) => p.root === cwd) : undefined
+  const label = current?.name ?? (cwd ? folderName(cwd) : "…")
+  const sorted = [...projects].sort((a, b) => a.name.localeCompare(b.name))
+  const [naming, setNaming] = useState(false)
+  const [name, setName] = useState("")
+  const folders = useFolderPicker({
+    title: "New project from a folder",
+    description: "The project works in this folder. Tango adds nothing to it.",
+    action: "Use this folder",
+  })
+
+  const fromFolder = () => {
+    folders.pick(cwd ?? "~", (root) => {
+      // One project per folder: that one is opened instead.
+      const taken = projects.find((p) => p.root === root)
+      if (taken) onOpen(taken.root)
+      else onCreate(folderName(root), root)
+    })
+  }
+
+  const createEmpty = (event?: FormEvent) => {
+    event?.preventDefault()
+    if (!name.trim()) return
+    onCreate(name.trim())
+    setNaming(false)
+  }
+
+  const triggerLabel = `Project: ${label}. Change`
+  return (
+    <>
+      <DropdownMenu>
+        {variant === "status" ? (
+          <DropdownMenuTrigger
+            className={cn(
+              "inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-md px-1 text-xs text-muted-foreground outline-none hover:text-foreground aria-expanded:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+              className
+            )}
+            disabled={disabled || !cwd}
+            title={cwd ?? undefined}
+            aria-label={triggerLabel}
+          >
+            <FolderIcon className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate">{label}</span>
+          </DropdownMenuTrigger>
+        ) : (
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="outline"
+                size="sm"
+                className={cn("max-w-full min-w-0 justify-start font-normal", className)}
+              />
+            }
+            disabled={disabled || !cwd}
+            title={cwd ?? undefined}
+            aria-label={triggerLabel}
+          >
+            <FolderIcon />
+            <span className="shrink-0">{label}</span>
+            {cwd && <span className="min-w-0 flex-1 truncate text-left font-mono text-xs text-muted-foreground">{cwd}</span>}
+            <ChevronDownIcon className="ml-auto text-muted-foreground" />
+          </DropdownMenuTrigger>
+        )}
+        <DropdownMenuContent align="start" className="max-h-96 w-auto min-w-64 max-w-96">
+          {sorted.length > 0 && (
+            <>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Projects</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={current?.id ?? ""}
+                  onValueChange={(id: string) => {
+                    const project = projects.find((p) => p.id === id)
+                    if (project && project.root !== cwd) onOpen(project.root)
+                  }}
+                >
+                  {sorted.map((p) => (
+                    <DropdownMenuRadioItem key={p.id} value={p.id} title={p.root} closeOnClick>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate">{p.name}</span>
+                        <span className="truncate font-mono text-xs text-muted-foreground">{p.root}</span>
+                      </span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+            </>
+          )}
+          <DropdownMenuItem
+            onClick={() => {
+              setName("")
+              setNaming(true)
+            }}
+          >
+            <PlusIcon />
+            New project…
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={fromFolder}>
+            <FolderOpenIcon />
+            New project from a folder…
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <Dialog open={naming} onOpenChange={setNaming}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>New project</DialogTitle>
+            <DialogDescription>An empty project, with a folder of its own under ~/.tango/projects.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={createEmpty}>
+            <Input
+              aria-label="Project name"
+              placeholder="Name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              autoFocus
+            />
+          </form>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setNaming(false)}>
+              Cancel
+            </Button>
+            <Button onClick={() => createEmpty()} disabled={!name.trim()}>
+              Create
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {folders.dialog}
+    </>
+  )
+}

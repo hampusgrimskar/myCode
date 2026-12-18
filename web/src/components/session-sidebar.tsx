@@ -29,16 +29,18 @@ import {
 import { Input } from "@/components/ui/input"
 import { ScrollThumb } from "@/components/scroll-thumb"
 import { TangoSpinner } from "@/components/tango-spinner"
-import type { ConnectorInfo, SavedSession } from "@/lib/agent"
+import type { ConnectorInfo, Project, SavedSession } from "@/lib/agent"
 import { cn } from "@/lib/utils"
 
 interface SessionSidebarProps {
   sessions: SavedSession[]
+  /** For the names of the groups: a session belongs to the project whose root is its folder. */
+  projects: Project[]
   /** For the agent's name next to each session. */
   connectors: ConnectorInfo[]
   /** The open session, highlighted. */
   current: { connectorId: string; sessionId: string } | null
-  /** The current folder; its sessions come first. */
+  /** The current folder (a project's root); its sessions come first. */
   cwd: string | null
   /** True without a connection to the server. */
   disabled: boolean
@@ -99,12 +101,13 @@ const DEFAULT_BRANCHES = new Set(["main", "master"])
 const CONTEXT_SHOWN_FROM = 70
 
 /**
- * The sessions started in Tango, of all agents and folders: Recents (the newest of all folders)
- * first, then grouped by folder: the current folder first, then the folder with the newest
- * session; newest first within each.
+ * The sessions started in Tango, of all agents and projects: Recents (the newest of all projects)
+ * first, then grouped by project: the current one first, then the one with the newest session;
+ * newest first within each.
  */
 export function SessionSidebar({
   sessions,
+  projects,
   connectors,
   current,
   cwd,
@@ -139,9 +142,11 @@ export function SessionSidebar({
     }
     setRenaming(null)
   }
+  /** The name of the project that starts in `folder`; the folder's name without one. */
+  const placeName = (folder: string) => projects.find((p) => p.root === folder)?.name ?? folderName(folder)
   const query = search.trim().toLowerCase()
   const matching = sessions.filter((s) =>
-    [s.title ?? "", folderName(s.cwd), connectors.find((c) => c.id === s.connectorId)?.name ?? ""]
+    [s.title ?? "", placeName(s.cwd), connectors.find((c) => c.id === s.connectorId)?.name ?? ""]
       .join(" ")
       .toLowerCase()
       .includes(query)
@@ -155,15 +160,15 @@ export function SessionSidebar({
   for (const session of sorted) {
     groups.set(session.cwd, [...(groups.get(session.cwd) ?? []), session])
   }
-  /** Recents (the newest of all folders, also listed in their own) when there is more than
-      one folder and no search, then the folders. */
+  /** Recents (the newest of all projects, also listed in their own) when there is more than
+      one project and no search, then the projects. */
   const sections = [
     ...(!query && groups.size > 1
       ? [
           {
             id: RECENT_ID,
             label: "Recent",
-            hint: "The latest sessions of all folders",
+            hint: "The latest sessions of all projects",
             recent: true,
             items: sorted.slice(0, RECENT_COUNT),
           },
@@ -171,7 +176,7 @@ export function SessionSidebar({
       : []),
     ...[...groups].map(([folder, items]) => ({
       id: folder,
-      label: folderName(folder),
+      label: placeName(folder),
       hint: folder,
       recent: false,
       items,
@@ -318,7 +323,7 @@ export function SessionSidebar({
                               ) : (
                                 <span className="shrink-0">{timeAgo(session.updatedAt, now)}</span>
                               )}
-                              {/* Recents mixes folders: say which one. */}
+                              {/* Recents mixes projects: say which one. */}
                               {recent && (
                                 <span
                                   title={session.cwd}
@@ -326,8 +331,8 @@ export function SessionSidebar({
                                 >
                                   <span aria-hidden>·</span>
                                   <FolderIcon className="ml-1 size-3 shrink-0" aria-hidden />
-                                  <span className="sr-only">folder</span>
-                                  <span className="truncate">{folderName(session.cwd)}</span>
+                                  <span className="sr-only">project</span>
+                                  <span className="truncate">{placeName(session.cwd)}</span>
                                 </span>
                               )}
                               {session.branch && !DEFAULT_BRANCHES.has(session.branch) && (

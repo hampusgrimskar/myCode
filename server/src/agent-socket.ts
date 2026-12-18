@@ -55,7 +55,7 @@ import type { SessionStore, WorkFile } from "./session-store.js"
 import type { ChoiceCache } from "./model-cache.js"
 import type { AppSettings, SettingsStore } from "./settings-store.js"
 import { compactTranscript, userTurns, type TranscriptStore } from "./transcript-store.js"
-import { ProjectError, type ProjectStore } from "./project-store.js"
+import { ProjectError, type Project, type ProjectStore } from "./project-store.js"
 
 /**
  * Messages on /ws (JSON).
@@ -126,7 +126,8 @@ import { ProjectError, type ProjectStore } from "./project-store.js"
  *                                              the answer is "discard_result", then "changes"
  *   { type: "create_project", name, root? }    a project of an existing folder (root, absolute), or
  *                                              empty with a folder of its own under ~/.tango/projects;
- *                                              answered with "projects" (project-store.ts)
+ *                                              answered with "projects" (project-store.ts); with
+ *                                              open: true, then work in it (as set_cwd)
  *   { type: "rename_project", id, name }       its name; "projects"
  *   { type: "delete_project", id }             forget it (its folders stay); not while sessions
  *                                              start in its folder; "projects"
@@ -631,6 +632,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   let gitQueue = Promise.resolve()
   /** The agent start under way, to call it off when the user chooses something else. */
   let starting: { controller: AbortController; connectorId: string } | null = null
+  /** The socket closed: no agent may start for it any more. */
+  let closed = false
   /** The connector whose start a folder change called off: it starts again in the new folder. */
   let interruptedStart: string | null = null
   /** Unanswered permission requests by id; calling one answers it (null = cancel). */
@@ -1337,6 +1340,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     if (openId === undefined && session?.connector.id === connector.id) return session
 
     endSession()
+    if (closed) throw new StartCancelled()
     let started: AgentSession | undefined
     const controller = new AbortController()
     starting = { controller, connectorId: connector.id }
@@ -1421,6 +1425,11 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
     slot.session = session
     started = session
+    // The socket closed while it started (after the last check of the signal).
+    if (closed) {
+      closeSlot(slot)
+      throw new StartCancelled()
+    }
     // Moved (now or earlier): its context names another folder, so tell it with the next prompt.
     if (stored && stored.createdIn !== cwd) slot.folderNote = cwd
     await session.whenEffortsKnown() // so the first "session" message has them
@@ -1687,11 +1696,16 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       }
     },
 
-    async create_project({ name, root }) {
+    async create_project({ name, root, open }) {
       if (typeof name !== "string" || (root !== undefined && typeof root !== "string")) {
-        throw new UserError("Expected { type: 'create_project', name, root? }")
+        throw new UserError("Expected { type: 'create_project', name, root?, open? }")
       }
-      await changeProjects(() => projectStore.create(name, root))
+      let project: Project | undefined
+      await changeProjects(async () => {
+        project = await projectStore.create(name, root)
+      })
+      // Then work in it, as set_cwd does.
+      if (open === true && project) await handlers.set_cwd({ path: project.root })
     },
 
     async rename_project({ id, name }) {
@@ -2162,6 +2176,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   })
 
   socket.on("close", () => {
+    closed = true
+    // An agent still starting would outlive the connection.
+    starting?.controller.abort()
     stopSettings()
     clearInterval(changesPoll)
     clearTimeout(changesDebounce)

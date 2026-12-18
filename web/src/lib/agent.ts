@@ -59,6 +59,19 @@ export function describeOption(option: ConfigOption) {
   return isMainOption(option) ? value : `${option.name}: ${value}`
 }
 
+/** A project: its sessions start in its root; its folders are open to its agents too. */
+export interface Project {
+  id: string
+  name: string
+  /** Absolute; the agent's working folder. One project per root. */
+  root: string
+  /** More folders the user trusts (absolute). */
+  folders: string[]
+  /** Tango made the root folder (an empty project, under ~/.tango/projects). */
+  own?: boolean
+  createdAt: string
+}
+
 /** A session started in Tango, of any connector (for the sidebar). */
 export interface SavedSession {
   connectorId: string
@@ -421,6 +434,7 @@ type ServerMessage =
   | { type: "settings"; settings: unknown }
   | ({ type: "session" } & SessionInfo)
   | { type: "sessions"; sessions: SavedSession[] }
+  | { type: "projects"; projects: Project[] }
   | { type: "conversation"; sessionId: string | null }
   | { type: "history"; messages: ServerMessage[] }
   | { type: "history_shown" }
@@ -702,6 +716,8 @@ export function useAgent() {
   const [subagents, setSubagents] = useState<Record<string, Subagent>>({})
   /** The sessions started in Tango, of all connectors, newest first. */
   const [sessions, setSessions] = useState<SavedSession[]>([])
+  /** The projects (server: project-store.ts), oldest first. */
+  const [projects, setProjects] = useState<Project[]>([])
   const [running, setRunning] = useState(false)
   /** For the socket handler below, which outlives renders. */
   const runningRef = useRef(false)
@@ -1050,6 +1066,9 @@ export function useAgent() {
         case "sessions":
           saved = message.sessions
           setSessions(message.sessions)
+          break
+        case "projects":
+          setProjects(message.projects)
           break
         case "conversation":
           // A new or opened session follows; an opened one replays its history first.
@@ -1573,6 +1592,11 @@ export function useAgent() {
     post({ type: "set_cwd", path })
   }, [])
 
+  /** A new project, of an existing folder (root) or empty, which the agent then works in. */
+  const createProject = useCallback((name: string, root?: string) => {
+    post({ type: "create_project", name, ...(root ? { root } : {}), open: true })
+  }, [])
+
   return {
     status,
     connectors,
@@ -1586,6 +1610,8 @@ export function useAgent() {
     answerPermission,
     cwd,
     setCwd,
+    projects,
+    createProject,
     gitBranch,
     gitBranches,
     gitRemoteBranches,

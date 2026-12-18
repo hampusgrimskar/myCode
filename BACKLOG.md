@@ -56,7 +56,22 @@ is a later step, and the Files watcher stays until then.
   load get the folders, delete refused, empty project's folder); 225 of 226 (known Kiro fork
   test; one other failure in one of three runs, not seen again). Not checked: real agents through
   Tango (the ACP test earlier used the same field), the web app (no UI yet).
-- Next step: step 2, the project picker, the new session flow and the sidebar grouped by project.
+- Done so far, step 2 (same branch, committed): `components/project-picker.tsx` replaces the
+  folder picker under the agent cards and in the status bar: a menu of the projects (name and
+  root, the current one checked), "New project…" (a name; an empty project) and "New project
+  from a folder…" (folder name as the name; a folder that already has a project opens it).
+  `components/folder-picker.tsx` (was `directory-picker.tsx`) is now `useFolderPicker`, the
+  folder dialog alone (the system dialog in the desktop app). `create_project` takes
+  `open: true` and then works in the new project, as `set_cwd`. The sidebar groups and names
+  sessions by project (the folder name without one). `agent.ts`: `projects`, `createProject`.
+  Fix: closing the socket while an agent started left the agent running (the test suite hung);
+  the start is now aborted, and a start that ends after the close is closed. 225 of 226 tests
+  (known Kiro fork test). Checked in the browser (:5173, real `~/.tango`): sidebar groups, the
+  menu with 8 projects, both dialogs open and cancel, ".." in the folder dialog, no console
+  errors. Not checked: creating a project in the UI (would write to the real `~/.tango`; the
+  socket test covers it), the status bar picker in an open session, the desktop folder dialog.
+- Next step: step 3, adding and removing a project's folders in the UI ("Do you trust this
+  folder?"), with a restart notice for running sessions.
 
 ## Next up
 

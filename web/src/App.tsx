@@ -12,7 +12,7 @@ import { DiffTab } from "@/components/diff-tab"
 import { FileTab } from "@/components/file-tab"
 import { FolderContext } from "@/components/image-thumb"
 import { AutoApproveContext } from "@/lib/auto-approve"
-import { DirectoryPicker } from "@/components/directory-picker"
+import { ProjectPicker } from "@/components/project-picker"
 import { ForkButton } from "@/components/fork-button"
 import { Logo } from "@/components/logo"
 import { NotificationPrompt } from "@/components/notification-controls"
@@ -166,13 +166,15 @@ export function App() {
   const [appSettingsTab, setAppSettingsTab] = useState<SettingsTab>("general")
   /** The prompt bar's settings dialog (Settings2): its button and the context ring open it. */
   const [settingsOpen, setSettingsOpen] = useState(false)
-  // While an agent starts (pending) the folder, the sessions and git stay usable: the server
+  // While an agent starts (pending) the project, the sessions and git stay usable: the server
   // calls the start off when something else is chosen. Only a running reply locks them.
-  const folderPicker = (variant: "status" | "outline") => (
-    <DirectoryPicker
+  const projectPicker = (variant: "status" | "outline") => (
+    <ProjectPicker
       cwd={cwd}
+      projects={agent.projects}
       disabled={!connected || running}
-      onChange={setCwd}
+      onOpen={setCwd}
+      onCreate={agent.createProject}
       variant={variant}
       className={variant === "outline" ? "w-full" : undefined}
     />
@@ -704,6 +706,7 @@ export function App() {
           <div className="min-h-0 flex-1">
             <SessionSidebar
               sessions={agent.sessions}
+              projects={agent.projects}
               connectors={agent.connectors}
               current={session}
               cwd={cwd}
@@ -901,7 +904,7 @@ export function App() {
                     startErrors={agent.startErrors}
                     disabled={!connected}
                     onSelect={agent.selectConnector}
-                    folderPicker={folderPicker("outline")}
+                    projectPicker={projectPicker("outline")}
                   />
                 </div>
               )}
@@ -1327,7 +1330,7 @@ export function App() {
     <StatusBar
       left={
         <>
-          {!isNew && folderPicker("status")}
+          {!isNew && projectPicker("status")}
           {/* The folder's own repository only: elsewhere a branch would belong to another folder. */}
           {agent.gitBranch && agent.folderRepo !== null && agent.selectedRepo === agent.folderRepo && (
             <BranchPicker

@@ -1561,6 +1561,10 @@ describe("agent socket", () => {
     const scratch = made.projects.find((p) => p.name === "Scratch work")
     assert.equal(scratch.own, true)
     assert.equal(scratch.root, path.join(state, "projects", "scratch-work"))
+    // With open: true the agent then works in the new project.
+    send(c, { type: "create_project", name: "Opened", open: true })
+    const opened = await c.until((m) => m.type === "cwd" && m.path?.endsWith("/opened"))
+    assert.equal(opened.path, path.join(state, "projects", "opened"))
     c.socket.close()
     await rm(root, { recursive: true, force: true })
     await rm(extra, { recursive: true, force: true })
