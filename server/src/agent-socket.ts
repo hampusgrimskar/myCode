@@ -16,7 +16,6 @@ import { autoApproveOption, NO_AUTO_APPROVE, parseAutoApprove } from "./auto-app
 import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
 import { layoutGraph } from "./graph.js"
-import { FILES_NOTE, filesFromReply } from "./reply-files.js"
 import { watchAll, type WriteWatch } from "./write-watch.js"
 import { titleFromReply } from "./reply-title.js"
 import { previewFromReply } from "./reply-preview.js"
@@ -278,8 +277,7 @@ import { ProjectError, type Project, type ProjectStore } from "./project-store.j
  *                                              files in a repository have git's, in "repos"):
  *                                              [{ path, name, dir, exists, size, mtime, written?,
  *                                              created?, read? }]: edit and read tool calls, files
- *                                              seen written in the folders during a reply, and
- *                                              those listed in a ```files block
+ *                                              seen written in the folders during a reply
  *                                              (StoredSession.files). Sent when it differs: after
  *                                              each lookup of "changes", and when one is added
  *   { type: "file_content", path, text, binary, truncated }   answer to get_file; or { path, error }
@@ -785,28 +783,23 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   }
 
   /**
-   * Adds files that may have been written or matter to the user to the slot's working set: the
-   * ones seen written in its folder, or (`listed`) the ones the agent named in a ```files block.
-   * The file system decides: written means modified during this reply, a listed file that exists
-   * unmodified counts as read, and a path with no file is dropped.
+   * Adds the files seen written in the project's folders (scripts name none) to the slot's working
+   * set. The file system decides: written means modified during this reply.
    */
-  async function noteFiles(slot: Slot, paths: string[], listed = false) {
+  async function noteFiles(slot: Slot, paths: string[]) {
     let filesChanged = false
     for (const file of paths) {
       if (!(await inProject(file, slot))) continue
       const info = await stat(file).catch(() => null)
       if (!info?.isFile()) continue
       const written = info.mtimeMs >= slot.turnStarted - 1000
-      if (!written && !listed) continue
+      if (!written) continue
       // A file in a repository has git's marks.
       if (await gitRepoOf(file)) continue
       const known = slot.files.get(file)
       if (!known && slot.files.size >= MAX_WORK_FILES) continue
-      const next: WorkFile = { ...(known ?? { path: file }) }
-      if (written) {
-        next.written = true
-        if (!known?.written && info.birthtimeMs > 0 && info.birthtimeMs >= slot.turnStarted - 1000) next.created = true
-      } else next.read = true
+      const next: WorkFile = { ...(known ?? { path: file }), written: true }
+      if (!known?.written && info.birthtimeMs > 0 && info.birthtimeMs >= slot.turnStarted - 1000) next.created = true
       if (JSON.stringify(next) === JSON.stringify(known)) continue
       slot.files.set(file, next)
       filesChanged = true
@@ -1576,7 +1569,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
               (folders ? foldersNote(folders) : "") +
               (commits.length > 0 ? commitNote(commits) : "") +
               // Not before a slash command, which must start the prompt.
-              (next.text.startsWith("/") ? "" : behaviourNote + FILES_NOTE) +
+              (next.text.startsWith("/") ? "" : behaviourNote) +
               next.text,
             next.images
           )
@@ -1590,7 +1583,6 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             .join("")
           const title = titleFromReply(reply)
           if (title) await storeTitle(active.connector.id, active.id, title)
-          await noteFiles(slot, filesFromReply(reply, active.cwd), true)
           preview = previewFromReply(reply) ?? preview
         }
         emit(slot, { type: "turn_end", stopReason })

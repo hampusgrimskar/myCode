@@ -4,7 +4,7 @@
 //   ```input    a value the agent needs: one text field (components/input-card.tsx)
 //   ```replies  short likely answers, as buttons that send that text (components/quick-replies.tsx)
 //   ```title    the conversation's name; hidden here, the server stores it (server/src/reply-title.ts)
-//   ```files    paths for the Files panel; hidden here, the server checks them (server/src/reply-files.ts)
+//   ```files    paths an older files note asked for; still hidden here, in the replies of older sessions
 
 export interface ChoiceOption {
   label: string

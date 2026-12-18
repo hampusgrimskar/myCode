@@ -1953,16 +1953,12 @@ describe("agent socket", () => {
     for (const dir of [folder, elsewhere]) await rm(dir, { recursive: true, force: true })
   })
 
-  const listing = (file) => "Done.\n\n```files\n" + file + "\n```"
   for (const [name, run, flag] of [
     ["written in the folder by a relative path", () => ({ file: "notes.md", command: "echo x > notes.md" }), "written"],
     ["written in the folder by a script that does not name it", () => ({ file: "report.csv", command: "python3 report.py" }), "written"],
     ["written in a subfolder by a script", () => ({ file: "out/report.csv", command: "make report" }), "written"],
     ["written by a command that then failed", () => ({ file: "partial.md", command: "echo x > partial.md; false", fail: true }), "written"],
-    ["written outside the project, also when listed by the agent,", (dir, far) => ({ file: path.join(far, "dummy"), command: "python3 create.py", reply: listing(path.join(far, "dummy")) }), null],
-    ["that is older and listed by the agent", (dir) => ({ file: "old.md", old: true, command: "true", reply: listing(path.join(dir, "old.md")) }), "read"],
     ["written elsewhere and not listed", (dir, far) => ({ file: path.join(far, "unlisted"), command: "python3 create.py" }), null],
-    ["listed by the agent that does not exist", (dir, far) => ({ file: path.join(far, "ghost"), missing: true, command: "true", reply: listing(path.join(far, "ghost")) }), null],
   ]) {
     test(`files: a file ${name} is ${flag ? `listed as ${flag}` : "not listed"}`, async () => {
       const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-ws-")))
@@ -1995,14 +1991,14 @@ describe("agent socket", () => {
     })
   }
 
-  test("files: with interactive replies off, prompts carry the behaviour and files notes; slash commands neither", async () => {
+  test("files: with interactive replies off, prompts carry the behaviour note; slash commands not", async () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "fake" })
     await c.until((m) => m.type === "session")
     c.messages.length = 0
     c.prompt("files-note")
     await c.until((m) => m.type === "turn_end")
-    assert.equal(textOf(c.messages), "behaviour files")
+    assert.equal(textOf(c.messages), "behaviour")
     c.messages.length = 0
     c.prompt("/files-note")
     await c.until((m) => m.type === "turn_end")

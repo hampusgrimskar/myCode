@@ -134,6 +134,12 @@ undone; a project cannot be deleted while sessions start in it.
   (known Kiro fork test). Browser (server with HOME in `/tmp`): a project with a repo linked, the
   tree with both roots, `node_modules` listed, `src/main.ts` M and `src/new.ts` A, a click opened
   the file in a tab, no console errors.
+- The files note dropped (uncommitted): `server/prompts/files-note.md` asked the agent to list
+  files written outside the working folder in a ```files block, which step 4 no longer shows;
+  the write watch covers all the project's folders and edit/read tool calls are followed, so the
+  note, the block's reading (`reply-files.ts`) and the "read" marks it gave go. The chat still
+  hides a ```files block (older sessions' replies). Tests: the three block cases removed, the
+  note test expects the behaviour note only; 222 of 223 (known Kiro fork test).
 - A folder of many repos (user: link repos one by one): only a linked folder's own
   `AGENTS.md`, `CLAUDE.md` and `.claude` are used, not those of the repos inside it, though the
   agents can work in all of them. A warning in the trust prompt was built and removed again
@@ -157,9 +163,6 @@ undone; a project cannot be deleted while sessions start in it.
 - Projects made before the new model (a user's folder as their root, from `ensure` for older
   sessions) stay as they are; to decide later: convert them (own folder, the old root linked,
   sessions moved) or leave them.
-- The files note (`server/prompts/files-note.md`) still asks the agent to list files written
-  outside the working folder in a ```files block; those are no longer shown (step 4). Reword it
-  for the project's folders, or drop it with the block, since the watch covers them all.
 - The Git view's repo picker lists the project's repos (the root's and those in extra folders).
 - Rename and delete a project in the UI (the server has `rename_project` and `delete_project`).
 - Moving a session to another project: the picker calls `set_cwd`, which moves an open session;
