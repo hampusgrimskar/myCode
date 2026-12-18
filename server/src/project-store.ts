@@ -1,18 +1,22 @@
 import { randomUUID } from "node:crypto"
 import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
 
 import { DATA_DIR } from "./data-dir.js"
 
 /** Where the projects are kept. */
 export const DEFAULT_PROJECTS_FILE = path.join(DATA_DIR, "projects.json")
-/** Where an empty project's own folder is made. */
-export const DEFAULT_PROJECTS_DIR = path.join(DATA_DIR, "projects")
+/**
+ * Where an empty project's own folder is made, unless the app settings name another
+ * (`projectsFolder`). Visible, like JetBrains' ~/IdeaProjects: the user's work is in it.
+ */
+export const DEFAULT_PROJECTS_DIR = path.join(os.homedir(), "TangoProjects")
 
 /**
  * A project: the folder its sessions start in (root) and more folders its agents may work in,
  * passed to them as ACP additionalDirectories. Nothing is written into those folders; a project
- * made empty gets its own root folder under ~/.tango/projects (`own`).
+ * made empty gets its own root folder under the projects folder, ~/TangoProjects (`own`).
  */
 export interface Project {
   id: string
@@ -121,10 +125,11 @@ export class ProjectStore {
   }
 
   /**
-   * A new project: of an existing folder (`root`), or empty, with a folder of its own under the
-   * projects folder (named after it; "-2", "-3", ... if taken).
+   * A new project: of an existing folder (`root`), or empty, with a folder of its own under
+   * `parent` (absolute; the store's projects folder by default), named after it ("-2", "-3", ...
+   * if taken).
    */
-  create(name: string, root?: string) {
+  create(name: string, root?: string, parent: string = this.dir) {
     const trimmed = name.trim()
     if (!trimmed) return Promise.reject(new ProjectError("A project needs a name"))
     return this.change(async (projects) => {
@@ -136,10 +141,12 @@ export class ProjectStore {
         const taken = projects.find((p) => p.root === folder)
         if (taken) throw new ProjectError(`The project "${taken.name}" already starts in this folder`)
       } else {
-        const base = path.join(this.dir, slug(trimmed))
+        if (!path.isAbsolute(parent)) throw new ProjectError(`Not an absolute path: ${parent}`)
+        const base = path.join(parent, slug(trimmed))
         folder = base
         for (let n = 2; projects.some((p) => p.root === folder) || (await isDirectory(folder)); n++) folder = `${base}-${n}`
-        await mkdir(folder, { recursive: true, mode: 0o700 })
+        // The user's own work: the usual permissions, not those of Tango's data.
+        await mkdir(folder, { recursive: true })
         own = true
       }
       const project: Project = { id: randomUUID(), name: trimmed, root: folder, folders: [], ...(own ? { own } : {}), createdAt: new Date().toISOString() }

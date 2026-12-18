@@ -125,7 +125,8 @@ import { ProjectError, type Project, type ProjectStore } from "./project-store.j
  *                                              (back to the last commit; new files are deleted);
  *                                              the answer is "discard_result", then "changes"
  *   { type: "create_project", name, root? }    a project of an existing folder (root, absolute), or
- *                                              empty with a folder of its own under ~/.tango/projects;
+ *                                              empty with a folder of its own in the projects folder
+ *                                              (app setting projectsFolder, else ~/TangoProjects);
  *                                              answered with "projects" (project-store.ts); with
  *                                              open: true, then work in it (as set_cwd)
  *   { type: "rename_project", id, name }       its name; "projects"
@@ -1749,8 +1750,11 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         throw new UserError("Expected { type: 'create_project', name, root?, open? }")
       }
       let project: Project | undefined
+      // An empty one goes to the projects folder of the app settings, if one is set.
+      const folder = (await settingsStore.get()).projectsFolder
+      const parent = folder === undefined ? undefined : folder.startsWith("~") ? path.join(os.homedir(), folder.slice(1)) : folder
       await changeProjects(async () => {
-        project = await projectStore.create(name, root)
+        project = await projectStore.create(name, root, parent)
       })
       // Then work in it, as set_cwd does.
       if (open === true && project) await handlers.set_cwd({ path: project.root })

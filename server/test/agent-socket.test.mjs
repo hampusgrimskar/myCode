@@ -1586,6 +1586,16 @@ describe("agent socket", () => {
     const scratch = made.projects.find((p) => p.name === "Scratch work")
     assert.equal(scratch.own, true)
     assert.equal(scratch.root, path.join(state, "projects", "scratch-work"))
+    // With a projects folder in the app settings, an empty project goes there.
+    const chosen = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-folder-")))
+    send(c, { type: "set_settings", settings: { projectsFolder: chosen } })
+    await c.until((m) => m.type === "settings" && m.settings.projectsFolder === chosen)
+    send(c, { type: "create_project", name: "Elsewhere" })
+    const moved = await c.until((m) => m.type === "projects" && m.projects.some((p) => p.name === "Elsewhere"))
+    assert.equal(moved.projects.find((p) => p.name === "Elsewhere").root, path.join(chosen, "elsewhere"))
+    send(c, { type: "set_settings", settings: { projectsFolder: path.join(state, "projects") } })
+    await c.until((m) => m.type === "settings" && m.settings.projectsFolder === path.join(state, "projects"))
+    await rm(chosen, { recursive: true, force: true })
     // With open: true the agent then works in the new project.
     send(c, { type: "create_project", name: "Opened", open: true })
     const opened = await c.until((m) => m.type === "cwd" && m.path?.endsWith("/opened"))

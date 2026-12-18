@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import type { Project } from "@/lib/agent"
+import { DEFAULT_PROJECTS_FOLDER, useSetting } from "@/lib/settings"
 import { cn } from "@/lib/utils"
 
 /** The last part of a path ("/a/b/" → "b"). */
@@ -69,6 +70,7 @@ export function ProjectPicker({
   const sorted = [...projects].sort((a, b) => a.name.localeCompare(b.name))
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState("")
+  const projectsFolder = useSetting("projectsFolder") ?? DEFAULT_PROJECTS_FOLDER
   /** The id of the project whose folders are shown (its latest data comes from `projects`). */
   const [foldersOf, setFoldersOf] = useState<string | null>(null)
   const folders = useFolderPicker({
@@ -183,7 +185,10 @@ export function ProjectPicker({
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>New project</DialogTitle>
-            <DialogDescription>An empty project, with a folder of its own under ~/.tango/projects.</DialogDescription>
+            <DialogDescription>
+              An empty project, with a folder of its own in {projectsFolder}. The projects folder can be
+              changed in the app settings.
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={createEmpty}>
             <Input

@@ -41,8 +41,8 @@ be merged yet). Built in steps, no design doc (user).
 
 *Intended design.* A session belongs to a project instead of a folder. A project has a root
 folder, where its sessions start, and extra folders the user trusts, which its agents may work in
-too. A project is empty, with its own root under `~/.tango/projects/<slug>`, or made from an
-existing folder or repo, which is then its root. Nothing is written into the user's folders or
+too. A project is empty, with its own root in the projects folder (`~/TangoProjects/<slug>`
+by default, set in App settings, General), or made from an existing folder or repo, which is then its root. Nothing is written into the user's folders or
 repos, and no symlinks are used (see Decisions). The extra folders reach the agents by their real
 paths as ACP `additionalDirectories`. New sessions pick a project, the sidebar groups sessions by
 project, the Files view becomes a file explorer of the project's folders with the agent's changes
@@ -98,6 +98,13 @@ undone; a project cannot be deleted while sessions start in it.
   next prompt (hidden in replays and search like the other notes). Checked with real Kiro: after
   a restart it named both folders and the file's absolute path. New socket test with a fake
   connector marked like Kiro.
+- Projects folder (uncommitted, user): empty projects no longer go to the hidden
+  `~/.tango/projects` but to `~/TangoProjects/<slug>` (like JetBrains' `~/IdeaProjects`), or
+  to the folder of the app setting `projectsFolder` (General tab: the path, Change… with the
+  folder dialog, Reset). `projects.json` stays in `~/.tango`. The New project dialog names the
+  folder. Projects made earlier in `~/.tango/projects` stay there. Socket test: with the
+  setting an empty project goes to that folder. Checked in the browser on a server with HOME in
+  `/tmp`: the row, Change… to another folder, the setting stored, a new project made there.
 - Tests: 225 of 226 (the known Kiro fork test fails, on master too). Checked in the browser: the
   sidebar groups, the menu and both new-project dialogs (on the real `~/.tango`, cancelled), and
   on a second server with HOME in `/tmp`: create a project from a folder, add a folder through

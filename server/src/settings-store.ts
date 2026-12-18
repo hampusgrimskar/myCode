@@ -27,6 +27,8 @@ export interface AppSettings {
   keybinds?: Record<string, string>
   /** The font size of code (diffs and code blocks), in px. */
   codeSize?: number
+  /** Where new empty projects get their folder: absolute, or "~/..."; ~/TangoProjects if unset. */
+  projectsFolder?: string
 }
 
 const THEMES = new Set(["system", "light", "dark", "rounded-dark", "rounded-light", "darcula", "rounded-darcula"])
@@ -53,6 +55,13 @@ export function readSettings(value: unknown): AppSettings {
   if (typeof v.interactiveReplies === "boolean") settings.interactiveReplies = v.interactiveReplies
   if (typeof v.lastConnector === "string" && v.lastConnector) settings.lastConnector = v.lastConnector
   if (typeof v.codeSize === "number" && CODE_SIZES.has(v.codeSize)) settings.codeSize = v.codeSize
+  if (
+    typeof v.projectsFolder === "string" &&
+    v.projectsFolder.length <= 1024 &&
+    (v.projectsFolder.startsWith("/") || v.projectsFolder === "~" || v.projectsFolder.startsWith("~/"))
+  ) {
+    settings.projectsFolder = v.projectsFolder
+  }
   const keybinds = v.keybinds
   if (keybinds && typeof keybinds === "object" && !Array.isArray(keybinds)) {
     settings.keybinds = Object.fromEntries(
