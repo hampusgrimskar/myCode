@@ -105,6 +105,14 @@ describe("agent socket", () => {
           agentOption: "mode",
         },
         {
+          // Like Kiro: tells its model the folders only when a session is created.
+          id: "v3once",
+          name: "V3 once",
+          command: process.execPath,
+          args: [fakeAgent, "--v3", `--store=${path.join(state, "sessions.json")}`],
+          foldersOnlyAtStart: true,
+        },
+        {
           id: "env",
           name: "Env",
           command: process.execPath,
@@ -142,6 +150,7 @@ describe("agent socket", () => {
       { id: "plain", name: "Plain" },
       { id: "slowstart", name: "Slow start" },
       { id: "v3", name: "V3", agentOption: "mode" },
+      { id: "v3once", name: "V3 once" },
       { id: "env", name: "Env" },
       { id: "fork-cursors", name: "Fork at cursors" },
       { id: "fork-kiro", name: "Fork at Kiro ids" },
@@ -1581,6 +1590,45 @@ describe("agent socket", () => {
     send(c, { type: "create_project", name: "Opened", open: true })
     const opened = await c.until((m) => m.type === "cwd" && m.path?.endsWith("/opened"))
     assert.equal(opened.path, path.join(state, "projects", "opened"))
+    c.socket.close()
+    await rm(root, { recursive: true, force: true })
+    await rm(extra, { recursive: true, force: true })
+  })
+
+  test("projects: an agent that tells its model the folders only at the start is told after a restart", async () => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-once-root-")))
+    const extra = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-once-extra-")))
+    const c = await open(server)
+    send(c, { type: "set_cwd", path: root })
+    await c.until((m) => m.type === "cwd")
+    c.prompt("first", "v3once")
+    const { sessionId } = await c.until((m) => m.type === "session")
+    await c.until((m) => m.type === "turn_end")
+    const listed = await c.until((m) => m.type === "projects" && m.projects.some((p) => p.root === root))
+    const project = listed.projects.find((p) => p.root === root)
+    assert.doesNotMatch(textOf(c.messages), /this project has these folders/)
+
+    // Added: the restart has them, and the next prompt names them; the one after does not.
+    send(c, { type: "add_project_folder", id: project.id, path: extra })
+    const from = c.messages.length
+    await c.until((m, i) => m.type === "session" && m.sessionId === sessionId && c.messages.indexOf(m) >= from)
+    c.messages.length = 0
+    c.prompt("second", "v3once")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`this project has these folders.*${extra.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+    c.messages.length = 0
+    c.prompt("third", "v3once")
+    await c.until((m) => m.type === "turn_end")
+    assert.doesNotMatch(textOf(c.messages), /this project has these folders/)
+
+    // A new session is created with them: its model knows them, no note.
+    send(c, { type: "new_session", connectorId: "v3once" })
+    await c.until((m) => m.type === "session" && m.sessionId !== sessionId)
+    c.messages.length = 0
+    c.prompt("fresh", "v3once")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /echo: fresh/)
+    assert.doesNotMatch(textOf(c.messages), /this project has these folders/)
     c.socket.close()
     await rm(root, { recursive: true, force: true })
     await rm(extra, { recursive: true, force: true })

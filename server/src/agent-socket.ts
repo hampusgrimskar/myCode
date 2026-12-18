@@ -478,6 +478,25 @@ export function folderNote(folder: string) {
   )
 }
 
+/**
+ * The project's extra folders changed since the session was created, and its agent does not tell
+ * its model (Connector.foldersOnlyAtStart): they are in its tools, by these paths.
+ */
+export function foldersNote(folders: string[]) {
+  return folders.length > 0
+    ? `<tango-context>Besides the working directory, this project has these folders, which are part ` +
+        `of your workspace (your search tools cover them): ${folders.join(", ")}. The workspace ` +
+        `folders in your session context are out of date.</tango-context>\n\n`
+    : `<tango-context>This project has no folders besides the working directory any more; the ` +
+        `workspace folders in your session context are out of date.</tango-context>\n\n`
+}
+
+/** The same folders, in any order. */
+function sameFolders(a: unknown, b: string[]) {
+  const known = Array.isArray(a) ? a.filter((f): f is string => typeof f === "string") : []
+  return known.length === b.length && b.every((f) => known.includes(f))
+}
+
 /** A conversation's Files panel lists at most this many files. */
 const MAX_WORK_FILES = 500
 /** The Files panel shows at most this much of a file. */
@@ -500,6 +519,10 @@ interface Slot {
   asks: Map<string, (optionId: string | null) => void>
   /** The folder its context does not know yet (see folderNote), told with the next prompt. */
   folderNote: string | null
+  /** The extra folders it started with (ACP additionalDirectories). */
+  folders: string[]
+  /** Its model does not know its extra folders (see foldersNote): told with the next prompt. */
+  foldersNote: string[] | null
   /** A reply is running. */
   busy: boolean
   /** Messages sent meanwhile, to send when it ends. */
@@ -1362,7 +1385,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     let started: AgentSession | undefined
     const controller = new AbortController()
     starting = { controller, connectorId: connector.id }
-    const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, busy: false, queue: [], state: new Map(), repos: [], files: new Map(), missing: new Set(), turnStarted: 0 }
+    const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, folders: [], foldersNote: null, busy: false, queue: [], state: new Map(), repos: [], files: new Map(), missing: new Set(), turnStarted: 0 }
     view = slot
     const stored = openId === undefined ? undefined : await sessionStore.get(connector.id, openId)
     slot.repos = readRepos(stored?.repos)
@@ -1431,7 +1454,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         openId,
         controller.signal,
         readMessageIds(stored?.messageIds),
-        await projectFolders(cwd)
+        (slot.folders = await projectFolders(cwd))
       )
     } catch (error) {
       if (view === slot) view = undefined
@@ -1450,6 +1473,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
     // Moved (now or earlier): its context names another folder, so tell it with the next prompt.
     if (stored && stored.createdIn !== cwd) slot.folderNote = cwd
+    if (stored && connector.foldersOnlyAtStart && !sameFolders(stored.createdWith ?? [], slot.folders)) {
+      slot.foldersNote = slot.folders
+    }
     await session.whenEffortsKnown() // so the first "session" message has them
     sendSession(session)
     // An opened session's replayed history: the copy to show it at once next time.
@@ -1515,6 +1541,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           stopReason = "end_turn"
         } else {
           const note = slot.folderNote
+          const folders = slot.foldersNote
           const logStart = slot.log.length
           // Commits of the user, told to this session only (a new one never saw those changes).
           const commits = pendingCommits?.session === active ? pendingCommits.commits : []
@@ -1523,6 +1550,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           stopReason = await active.prompt(
             (choices ? choicesNote(stored?.title) : "") +
               (note ? folderNote(note) : "") +
+              (folders ? foldersNote(folders) : "") +
               (commits.length > 0 ? commitNote(commits) : "") +
               // Not before a slash command, which must start the prompt.
               (next.text.startsWith("/") ? "" : behaviourNote + FILES_NOTE) +
@@ -1530,6 +1558,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
             next.images
           )
           if (slot.folderNote === note) slot.folderNote = null
+          if (slot.foldersNote === folders) slot.foldersNote = null
           // The agent may name the conversation in a ```title block of its reply.
           const reply = slot.log
             .slice(logStart)
@@ -1631,6 +1660,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         sessionId: active.id,
         cwd: active.cwd,
         createdIn: active.cwd,
+        createdWith: slot.folders,
         title: null,
         updatedAt: new Date().toISOString(),
       })
@@ -1883,6 +1913,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         sessionId,
         cwd: source.cwd,
         createdIn: stored?.createdIn ?? source.cwd,
+        // A fork copies the conversation, and with it the folders its context names.
+        ...(stored?.createdWith ? { createdWith: stored.createdWith } : {}),
         title: stored?.title ? `${stored.title} (fork)` : null,
         updatedAt: new Date().toISOString(),
         // Kiro keeps the messages' ids in the fork.

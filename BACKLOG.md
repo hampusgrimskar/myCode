@@ -87,6 +87,17 @@ undone; a project cannot be deleted while sessions start in it.
   start is now aborted, and a start that ends after the close is closed.
 - Step 3: the folders dialog with the trust prompt, and the restart of the idle session on
   screen. The socket test checks that adding and removing a folder reach the open session.
+- The folders note for Kiro (uncommitted). Tested with real Kiro V3 and Claude Code (scripts
+  `.agent/kiro-search.mjs`, `kiro-fork.mjs`, `claude-search.mjs`, `kiro-note.mjs`; Tango's
+  files in `/tmp`): Kiro puts `additionalDirectories` in its session's `rootPaths`, and its
+  search tools cover them, but it tells its model the workspace folders only when a session is
+  created. After a `session/load` (a restart or a move) the model does not know them; a
+  `session/fork` copies the old list too. Claude Code tells its model again on every start. So
+  `Connector.foldersOnlyAtStart` (Kiro) and `StoredSession.createdWith` (the extra folders at
+  creation, copied to forks); a session opened with other folders gets `foldersNote` with its
+  next prompt (hidden in replays and search like the other notes). Checked with real Kiro: after
+  a restart it named both folders and the file's absolute path. New socket test with a fake
+  connector marked like Kiro.
 - Tests: 225 of 226 (the known Kiro fork test fails, on master too). Checked in the browser: the
   sidebar groups, the menu and both new-project dialogs (on the real `~/.tango`, cancelled), and
   on a second server with HOME in `/tmp`: create a project from a folder, add a folder through

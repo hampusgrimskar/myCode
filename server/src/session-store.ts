@@ -18,6 +18,8 @@ export interface StoredSession {
   cwd: string
   /** Where it was created. The agent's context names this folder (see folderNote). */
   createdIn: string
+  /** The project's extra folders when it was created: its agent's context names these. */
+  createdWith?: string[]
   /** From a ```title block of a reply, or the user's own; null until one of them names it. */
   title: string | null
   /** ISO 8601 time of the last turn. */
