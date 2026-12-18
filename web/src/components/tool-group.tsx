@@ -12,6 +12,9 @@ interface ToolGroupProps {
   entries: GroupEntry[]
   /** The run is still going: the reply runs and nothing but tool calls and thoughts came after it. */
   live: boolean
+  /** Entries that arrive while the group is on screen rise and fade in (.chat-enter), as other
+   * messages do; not while a history is replayed. */
+  animate?: boolean
   onAnswerPermission: (id: string, optionId: string | null) => void
 }
 
@@ -24,12 +27,13 @@ export const ToolGroup = memo(
   ToolGroupView,
   (a, b) =>
     a.live === b.live &&
+    a.animate === b.animate &&
     a.onAnswerPermission === b.onAnswerPermission &&
     a.entries.length === b.entries.length &&
     a.entries.every((entry, i) => entry === b.entries[i])
 )
 
-function ToolGroupView({ entries, live, onAnswerPermission }: ToolGroupProps) {
+function ToolGroupView({ entries, live, animate = false, onAnswerPermission }: ToolGroupProps) {
   const calls = entries.flatMap((e) => (e.role === "tool" ? [e.call] : []))
   const failed = calls.filter(callFailed).length
   const running = calls.findLast(callRunning)
@@ -39,6 +43,8 @@ function ToolGroupView({ entries, live, onAnswerPermission }: ToolGroupProps) {
   // The calls stay in the page while they fold (the height animates to 0), then leave it.
   const [rendered, setRendered] = useState(open)
   if (open && !rendered) setRendered(true)
+  // The entries the group had when it appeared (it fades in as a whole); later ones fade in alone.
+  const [initial] = useState(entries.length)
 
   return (
     <div role="group" aria-label={calls.length === 1 ? "1 tool call" : `${calls.length} tool calls`} className="flex flex-col">
@@ -89,25 +95,21 @@ function ToolGroupView({ entries, live, onAnswerPermission }: ToolGroupProps) {
         >
           <div className="min-h-0 overflow-hidden">
             <div className={cn("flex flex-col gap-1.5 border-l-2 pl-3", !live && "mt-1.5")}>
-              {entries.map((entry, i) =>
-                entry.role === "tool" ? (
-                  <ToolCallEntry
-                    key={entry.call.id}
-                    call={entry.call}
-                    permission={entry.permission}
-                    onAnswer={onAnswerPermission}
-                  />
-                ) : (
-                  <ThoughtEntry
-                    key={`thought-${i}`}
-                    text={entry.text}
-                    started={entry.started}
-                    updated={entry.updated}
-                    // The newest entry of a live run may still be thought.
-                    active={live && i === entries.length - 1}
-                  />
-                )
-              )}
+              {entries.map((entry, i) => (
+                <div key={entry.role === "tool" ? entry.call.id : `thought-${i}`} className={cn(animate && i >= initial && "chat-enter")}>
+                  {entry.role === "tool" ? (
+                    <ToolCallEntry call={entry.call} permission={entry.permission} onAnswer={onAnswerPermission} />
+                  ) : (
+                    <ThoughtEntry
+                      text={entry.text}
+                      started={entry.started}
+                      updated={entry.updated}
+                      // The newest entry of a live run may still be thought.
+                      active={live && i === entries.length - 1}
+                    />
+                  )}
+                </div>
+              ))}
             </div>
           </div>
         </div>
