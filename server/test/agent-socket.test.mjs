@@ -1391,6 +1391,29 @@ describe("agent socket", () => {
       c.socket.close()
     })
 
+    test("a session whose reply ends in the background is unread until it is opened", async () => {
+      const c = await open(server)
+      const first = await started(c, "slow")
+      await c.until((m) => m.type === "agent_text")
+      send(c, { type: "new_session", connectorId: "v3" })
+      await c.until((m) => m.type === "session" && m.sessionId !== first)
+      const unread = (list) => list.sessions.find((s) => s.id === first)?.unread
+      const done = await c.until((m) => m.type === "sessions" && unread(m) === true, 5000)
+      assert.equal(state(done, first), null)
+      // Opened: seen.
+      c.messages.length = 0
+      send(c, { type: "open_session", connectorId: "v3", sessionId: first })
+      await c.until((m) => m.type === "sessions" && unread(m) === false)
+      // A turn that ends on screen leaves it read.
+      await c.until((m) => m.type === "session" && m.sessionId === first)
+      c.messages.length = 0
+      c.prompt("again", "v3")
+      await c.until((m) => m.type === "turn_end")
+      const after = await c.until((m) => m.type === "sessions" && m.sessions.some((s) => s.id === first) && state(m, first) === null)
+      assert.equal(unread(after), false)
+      c.socket.close()
+    })
+
     test("coming back while it replies shows what happened and goes on live", async () => {
       const c = await open(server)
       const first = await started(c, "slow")

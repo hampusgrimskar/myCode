@@ -76,6 +76,8 @@ export interface SavedSession {
   contextPercent?: number | null
   /** Live: replying, or waiting for an answer to a permission request (also in the background). */
   state?: "running" | "waiting" | null
+  /** A turn ended while another session was on screen, and it has not been opened since. */
+  unread?: boolean
 }
 
 /** A tool call as the server reports it (server/src/tool-calls.ts). */

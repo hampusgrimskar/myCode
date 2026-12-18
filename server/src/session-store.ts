@@ -36,6 +36,8 @@ export interface StoredSession {
   repos?: string[]
   /** The files of its Files panel: what its agent wrote or read, and what the user pinned. */
   files?: WorkFile[]
+  /** A turn ended while the user was in another session, and it has not been opened since. */
+  unread?: boolean
 }
 
 /** A file of a session's working set (absolute path). Older entries are plain paths: written. */
@@ -108,7 +110,7 @@ export class SessionStore {
     connectorId: string,
     sessionId: string,
     changes: Partial<
-      Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "usage" | "preview" | "branch" | "messageIds" | "repos" | "files">
+      Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "usage" | "preview" | "branch" | "messageIds" | "repos" | "files" | "unread">
     >
   ) {
     const sessions = await this.load()
