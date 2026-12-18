@@ -9,8 +9,8 @@ import { cn } from "@/lib/utils"
 export type RightPanel = "git" | "files" | "terminal" | "subagent" | "outline"
 
 interface RightBarProps {
-  /** The panel that is open, if any. */
-  active: RightPanel | null
+  /** The panels that are shown (one per pane at most). */
+  active: RightPanel[]
   /** The git panel needs a repository: without one its button is left out. */
   hasGit: boolean
   /** Files changed since the last commit, shown on the git button. */
@@ -89,10 +89,10 @@ export function RightBar({ active, hasGit, changed, filesWritten, files, subagen
       {hasGit && (
         <BarButton
           panel="git"
-          label={active === "git" ? "Hide git" : "Show git"}
+          label={active.includes("git") ? "Hide git" : "Show git"}
           name="Git"
           hint={changed > 0 ? `${changed} changed file${changed === 1 ? "" : "s"} · history · stash` : "Changes, history and stash"}
-          active={active === "git"}
+          active={active.includes("git")}
           onClick={() => onToggle("git")}
         >
           <GitBranchIcon />
@@ -106,10 +106,10 @@ export function RightBar({ active, hasGit, changed, filesWritten, files, subagen
       {files > 0 && (
         <BarButton
           panel="files"
-          label={active === "files" ? "Hide files" : "Show files"}
+          label={active.includes("files") ? "Hide files" : "Show files"}
           name="Files"
           hint={`${filesWritten} written · ${files - filesWritten} read or pinned`}
-          active={active === "files"}
+          active={active.includes("files")}
           onClick={() => onToggle("files")}
         >
           <FilesIcon />
@@ -122,10 +122,10 @@ export function RightBar({ active, hasGit, changed, filesWritten, files, subagen
       )}
       <BarButton
         panel="terminal"
-        label={active === "terminal" ? "Hide terminal" : "Show terminal"}
+        label={active.includes("terminal") ? "Hide terminal" : "Show terminal"}
         name="Terminal"
         hint="A shell in the conversation's folder"
-        active={active === "terminal"}
+        active={active.includes("terminal")}
         onClick={() => onToggle("terminal")}
       >
         <SquareTerminalIcon />
@@ -133,10 +133,10 @@ export function RightBar({ active, hasGit, changed, filesWritten, files, subagen
       {outline && (
         <BarButton
           panel="outline"
-          label={active === "outline" ? "Hide outline" : "Show outline"}
+          label={active.includes("outline") ? "Hide outline" : "Show outline"}
           name="Outline"
           hint="The prompts of this conversation (Alt+↑ / ↓)"
-          active={active === "outline"}
+          active={active.includes("outline")}
           onClick={() => onToggle("outline")}
         >
           <TableOfContentsIcon />
@@ -145,10 +145,10 @@ export function RightBar({ active, hasGit, changed, filesWritten, files, subagen
       {subagents > 0 && (
         <BarButton
           panel="subagent"
-          label={active === "subagent" ? "Hide subagents" : "Show subagents"}
+          label={active.includes("subagent") ? "Hide subagents" : "Show subagents"}
           name="Subagents"
           hint={subagentsWorking > 0 ? `${subagentsWorking} of ${subagents} working` : `${subagents} started by the agent`}
-          active={active === "subagent"}
+          active={active.includes("subagent")}
           onClick={() => onToggle("subagent")}
         >
           <BotIcon />

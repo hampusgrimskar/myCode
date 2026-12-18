@@ -34,13 +34,14 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 | Tests | `npm test` runs 211 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
+
 _Nothing in progress._
 
 ## Next up
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Tabs, step 2 and diffs as tabs** (user, 2026-12-17): drag a tab to a side to show two tabs side by side (any two, with or without the chat; a bar per pane); diffs and files as tabs of their own. The diff view is bound to the Changes panel's file list and `agent.diff` holds one diff at a time, so a diff tab needs diffs kept per file (server `get_diff` replies are keyed by path already).
+1. **Diffs as tabs** (user, 2026-12-17; the split view part is done, PR #108): diffs and files as tabs of their own. The diff view is bound to the Changes panel's file list and `agent.diff` holds one diff at a time, so a diff tab needs diffs kept per file (server `get_diff` replies are keyed by path already).
 2. **Agent-set views** (user, 2026-12-16): the agent switches the UI to fit the work, with a
    ```view block like the ```title one (e.g. `{"type": "spec", "path": "docs/auth-spec.md"}`),
    described in a note in `server/prompts/`. Ideas: `spec` (chat left, rendered doc right, comments
@@ -123,6 +124,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Done
 
+- 2026-12-18: Tabs, step 2 (user): drag tabs and split panes. A tab is dragged along its bar to reorder it (a line shows where), into another pane, or near an edge of any pane (25 %) to open a new pane on that side, left, right, top or bottom, as often as wanted. The layout is a tree of splits (`Layout` in `lib/tabs.ts`; `splitTab`, `moveTab`, `resizeSplit`, `evenSplit`, `layoutBoxes`); a split in the same direction gets another part; a pane without tabs goes away and its neighbour takes the space. Each pane has its own bar and "+"; new tabs open in the pane clicked last; the chat tab moves like the others (not closable). Every line between panes can be dragged (each part at least 160 px), moved with the arrow keys, double clicked for equal sizes. Contents keep their elements when they move, so terminals and the chat are not restarted. Tabs belong to their session (see Decisions). The right bar marks every shown panel. Typecheck, eslint, build pass; checked in web mode with real mouse drags (reorder, between bars, three panes side by side with the right one split, both kinds of line, closing a pane, two sessions with their own terminals). Not checked: Electron, light and Rounded themes, subagent tabs side by side. PR #108.
 - 2026-12-18: Darcula themes (user): "Darcula" and "Rounded Darcula" in the theme list and Cmd+K. IntelliJ Darcula colours as a `darcula` class on top of `dark` (`index.css`; `baseOf` in `theme-provider.tsx`), and a Darcula Shiki theme (`lib/darcula-shiki-theme.ts`) as a third colour set of the highlighter (`--shiki-darcula`), for code blocks and diffs. The D key goes Darcula to Light to Dark. Typecheck, eslint, build pass; 210 of 211 tests (the known Kiro fork test). Screenshots of both themes with the class set by hand; a Javadoc token gets `#629755` italic. Not verified: saving the theme. The dev server stored and echoed "darcula", but `settings.json` was back to "dark" within seconds while the older installed Tango.app ran (likely it drops the unknown theme). PR #107.
 
 - 2026-12-18: Tabs, step 1. A tab bar at the top of the window: the chat tab (agent icon + session name, double click renames; the breadcrumb `session-title.tsx` is gone) is pinned first, then Git, Files, Outline, each subagent and each terminal (`lib/tabs.ts`, `components/tab-bar.tsx`; arrow keys, middle click closes, "+" opens a terminal). Each tab fills everything below the bar, prompt included; Chat brings the messages back; no side-by-side pane, resize handle or auto-opened Git tab any more. Panels lost their border and their own X. The selected tab is a rounded box with a purple border and fill. Logo + sessions toggle sit above the sessions (the toggle moves to the start of the tab bar when they are hidden). The folder picker moved to the status bar (folder name, full path on hover). New themes "Rounded Dark" / "Rounded Light" (`islands` class, `islands:` variant): the main area is a rounded box with 6 px gaps. Terminals belong to the window and keep their shells across conversations; closing a terminal tab ends its shell. Typecheck + lint pass; 210 of 211 server tests (the Kiro fork test fails on master too); checked in web mode, dark and light, sidebar open and closed. Not checked: subagent tabs, Electron, saving a rounded theme through a restarted server. PR #105.
@@ -228,6 +230,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Decisions
 
+- **Tabs belong to their session, terminals too** (user, 2026-12-18: "tabs dont seem to be unique to their session"): each session keeps its own tabs and layout in memory (`tabsBySession` in `App.tsx`, keyed by connector and session id; a new conversation keys on its number until it has a session). Terminals stay mounted while another session is on screen, so their shells keep running; a terminal starts in the folder of its session (`Tab.cwd`). This supersedes "terminals belong to the window" in the tabs step 1 decision. Not kept across a page reload.
 - **The repo is called `tango`, not `tango-ide`** (user, 2026-12-17): it matches the app, package and data folder names; Tango has no editor.
 - **Old data is copied, not moved, on the rename to Tango** (2026-12-17): an installed MyCode can
   run next to Tango and keeps using `~/.my-code` (moving it broke the running app once). Only
