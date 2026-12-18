@@ -36,49 +36,7 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-**Project dialog** (user: the project menu had too many entries), branch `feat/project-dialog`,
-committed, no PR yet.
-- Done so far: `components/project-picker.tsx` opens a dialog ("Choose a project") instead of a
-  menu, from both buttons (under the agent cards and in the status bar). A search field (every
-  word must match name, folder or linked folders; arrows and Enter), the projects used last first
-  with their folder, linked folders, number of sessions and last use, and a "⋯" per row with
-  Folders…, Rename… and Delete… (disabled while it has sessions) for any project. One "New
-  project…" button: a form with a name and an optional folder to link ("Choose…"; without one
-  the project is empty; the name defaults to the folder's). The older special case (a folder
-  that is an older project's root opened that project) is gone. Web typecheck and lint clean;
-  221 of 223 server tests (the known Kiro fork test, and the flaky "changes: live while a reply
-  runs", which passed alone before; this change touches no server code). Browser (server with HOME in `/tmp`): an empty
-  project and one with a folder made, the list, search and Enter, rename from the row menu (the
-  chooser comes back after it), no console errors.
-- Two ways to make a project (user), replacing the one form: "New blank project…" (a name and a
-  Location, the last one used, else home: Tango makes `<location>/<name>` and links it, refused
-  if it exists; server `create_project {name, location}`, the folder removed again if the project
-  is refused) and "New project from existing…" (the folder picker first, then the form with the
-  folder and a name, the folder's by default). Both are the same project afterwards: a folder of
-  its own in the projects folder, folders linked to it, more can be linked. The agent starts in
-  the project's own folder (where `CLAUDE.md` and the `.claude` links are). Socket test (made and
-  linked; refused when it exists); 222 of 223 (known Kiro fork test). Browser (HOME in `/tmp`):
-  both kinds made, `projects.json` right, the location remembered, nothing written into the
-  linked repo, no console errors.
-- Later, if it gets in the way: the terminal and the agent's shell start in the project's own
-  folder, so commands in a linked repo need a `cd`; a "main" linked folder for the terminal
-  could fix that.
-- Layout (user): the projects' own folders, Tango's (`.tango/`, `CLAUDE.md`, `.claude`), are in
-  `<projects folder>/_projects/<name>`; a blank project's work folder starts in the projects
-  folder (Location: the last used, else the projects folder), so `~/TangoProjects` shows
-  `myProject/` (the work) and `_projects/myProject/`. Folder names are the project's name (slashes
-  and leading dots become dashes), the same for both; a blank project cannot be named
-  `_projects`; the projects folder is made with the first blank project in it. The Files tree
-  shows the project's own folder only when something else than Tango's files is in it, as
-  "Project files" (older projects, whose root is the user's folder, show as before). Every prompt
-  of a session in such a project says the folder it starts in is Tango's and to work and create
-  files in the other workspace folders (`server/prompts/project-note.md`, `projectNote`). User's
-  rules go in the work folder's or repo's own `AGENTS.md`. Tests changed (paths) and new (the
-  note, the reserved name); 222 of 223 (known Kiro fork test). Browser (HOME in `/tmp`): the form,
-  the folders on disk, the tree with only the work folder. Real Kiro V3 (`.agent/kiro-project-
-  note.mjs`): asked to make `notes.md` without a path, it wrote it in the work folder, not in
-  `_projects/Notes`.
-- Next step: PR and merge when the user says so.
+_Nothing in progress._
 
 ## Next up
 
@@ -168,6 +126,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Done
 
+- 2026-12-18: Project dialog and project layout (user: the project menu had too many entries; Tango's project folders should not sit among the user's work). The project buttons (under the agent cards, in the status bar) open "Choose a project": a search field (arrows and Enter), the projects used last first with folder, linked folders, sessions and last use, a "⋯" per row with Folders…, Rename… and Delete… (disabled while it has sessions). "New blank project…" (a name and a Location, the last one used, else the projects folder: Tango makes `<location>/<name>` and links it, refused if it exists) and "New project from existing…" (the folder first, then a name, the folder's by default); afterwards both are the same kind of project. Tango's project folders are in `<projects folder>/_projects/<name>` (the agent starts there; folder names are the project's name; `_projects` is no project name); the Files tree hides that folder unless something besides Tango's files is in it ("Project files"); every prompt tells the agent the folder is Tango's and to work in the other workspace folders (`server/prompts/project-note.md`). Real Kiro V3 wrote a file asked for without a path into the work folder. 222 of 223 server tests (known Kiro fork test); browser checks on servers with HOME in `/tmp`. Not checked: the note with Claude Code. PR #119.
 - 2026-12-18: Projects (user; Decisions: "Projects use extra folders, not symlinks", "A project's own folder"). A session belongs to the project whose folder is its `cwd`. Data: `~/.tango/projects.json` (`server/src/project-store.ts`, `Project {id, name, root, folders, own?, createdAt}`), read again on each change, written atomically; one project per root. A new project always gets a folder of its own in the projects folder (`~/TangoProjects/<slug>`, app setting `projectsFolder` in General); "New project with a folder…" links the folder picked. Older sessions' folders become projects with that folder as their root (`ensure` in `sendSessions`; kept as they are). Linked folders (by real path, after "Do you trust this folder?" in "Folders of <project>…") reach the agents as `additionalDirectories` on `session/new` and `session/load`; adding or removing one restarts the idle session on screen with the same conversation. Kiro tells its model the workspace folders only at creation, so a session opened with other folders gets `foldersNote` with its next prompt (`Connector.foldersOnlyAtStart`, `StoredSession.createdWith`). Before an agent starts, `project-files.ts` writes into the project's own folder: `.tango/project.json`, `.tango/linked-instructions.md` (the linked folders' `AGENTS.md` and `CLAUDE.md`), `CLAUDE.md` importing `AGENTS.md` and that file (a user's own `CLAUDE.md` is kept), and links in `.claude/agents` and `.claude/commands`; never `AGENTS.md` (Kiro loads the linked folders' `AGENTS.md`, steering, skills and agents itself). UI: `project-picker.tsx` (projects, Folders of, Rename, Delete, New project, New project with a folder), `project-folders-dialog.tsx`, `folder-picker.tsx` (`useFolderPicker`); the sidebar groups by project. A new project starts a new session; picking a project moves the open one; deleting the project worked in moves on to the project of the newest session (refused while sessions start in it; nothing is deleted from disk). The Files panel is a tree of the project's folders (`list_dir`, on demand, everything but `.git` and `.DS_Store`), with git's marks in a repository and the agent's outside git; `get_file` and `list_dir` take only paths in the project by real path. Files outside the project are no longer followed: command paths, repositories elsewhere, pins, the "written outside git" chip and the files note with its ```files block are gone; the write watch covers the linked folders. The Git panel lists the linked folders' repositories. Also fixed: closing the socket while an agent started left the agent running. Tested with real Kiro V3 and Claude Code (scripts in `.agent/`: `kiro-*.mjs`, `claude-search.mjs`, `linked-config*.mjs`, `project-model-real.mjs`) and in the browser on servers with HOME in `/tmp`. 222 of 223 server tests (known Kiro fork test). Not checked: see Next up item 1. PR #117.
 - 2026-12-18: Unread sessions (user: see when a session left working needs attention again). A turn that ends while another session is on screen marks it `unread` (`StoredSession.unread` in `sessions.json`, sent in "sessions"); opening it clears the mark and sends the list at once. The sidebar puts unread sessions first, in Recents and their folder, with a bold title and a blue dot with "Done · <time>". Fixed on the way: an agent that replays nothing on open replaced the stored transcript with an empty one; the copy now stays. New server test; 219 of 220 tests (known Kiro fork test). Checked live with Claude Code: "Working…", then "Done · now" with the dot at the top, gone once opened. PR #116.
 - 2026-12-18: App icon rim (user: the icon looked smaller than the others in the dock). Measured: the plate was already Apple's size (824 of 1024 px with 100 px margin, the same as Spotify's); the near-black plate (#121218) blended into macOS 26's dark dock. `desktop/assets/icon.svg` got a light inner rim (12 px, white at 35 % at the top to 10 % at the bottom) and a sheen on the top half (10 %); `icon.png`, `icon.icns` (10 sizes), `icon.ico` (16 to 256 px) and `linux/*.png` rendered again with rsvg-convert and iconutil. The brand kit's copy (`brand/kit-aurora/icons/app`) is unchanged. Not checked: the icon in the packaged app's dock. PR #115.
