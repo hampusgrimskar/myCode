@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent, type KeyboardEvent } from "react"
-import { ChevronDownIcon, FolderIcon, FoldersIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
+import { ChevronDownIcon, FolderIcon, FolderOpenIcon, FoldersIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
 import { useFolderPicker } from "@/components/folder-picker"
 import { ProjectFoldersDialog } from "@/components/project-folders-dialog"
@@ -29,6 +29,9 @@ function shortPath(path: string) {
   return home ? `~${path.slice(home.length)}` : path
 }
 
+/** Where the last blank project's work folder was made: the next one starts there. */
+const LOCATION_KEY = "tango.blank-project-location"
+
 /** How long ago `iso` was, short: "now", "5 min ago", "2 h ago", "3 d ago", then the date. */
 function timeAgo(iso: string, now: number) {
   const minutes = Math.floor((now - Date.parse(iso)) / 60_000)
@@ -48,8 +51,11 @@ interface ProjectPickerProps {
   disabled: boolean
   /** Work in this project: its root becomes the working folder. */
   onOpen: (root: string) => void
-  /** A new project with a folder of its own, `folder` linked to it if given; worked in once made. */
-  onCreate: (name: string, folder?: string) => void
+  /**
+   * A new project with a folder of its own, worked in once made: from an existing folder (linked),
+   * or blank (a work folder made in `location` and linked).
+   */
+  onCreate: (name: string, link: { folder: string } | { location: string }) => void
   /** A folder the user trusts joins a project, or leaves it. */
   onAddFolder: (id: string, path: string) => void
   onRemoveFolder: (id: string, path: string) => void
@@ -84,17 +90,27 @@ export function ProjectPicker({
   const [choosing, setChoosing] = useState(false)
   const [query, setQuery] = useState("")
   const [highlight, setHighlight] = useState(0)
-  /** The New project form: open, its name, and the folder to link. */
-  const [creating, setCreating] = useState<{ name: string; folder: string | null } | null>(null)
+  /**
+   * The new-project form: blank (a work folder made in `location`) or from an existing folder,
+   * with its name.
+   */
+  const [creating, setCreating] = useState<
+    { kind: "blank"; name: string; location: string } | { kind: "existing"; name: string; folder: string | null } | null
+  >(null)
   /** The project being renamed (with its new name), or asked to be deleted. */
   const [renaming, setRenaming] = useState<{ project: Project; name: string } | null>(null)
   const [deleting, setDeleting] = useState<Project | null>(null)
   /** The id of the project whose folders are shown (its latest data comes from `projects`). */
   const [foldersOf, setFoldersOf] = useState<string | null>(null)
   const projectsFolder = useSetting("projectsFolder") ?? DEFAULT_PROJECTS_FOLDER
-  const folderPicker = useFolderPicker({
+  const existingPicker = useFolderPicker({
     title: "Folder to link",
     description: "The project's agents may work in this folder. Tango adds nothing to it.",
+    action: "Use this folder",
+  })
+  const locationPicker = useFolderPicker({
+    title: "Location",
+    description: "The project's work folder is made in this folder, named as the project.",
     action: "Use this folder",
   })
   const [now] = useState(() => Date.now())
@@ -142,12 +158,18 @@ export function ProjectPicker({
     }
   }
 
+  /** The name it gets: the one typed, or (from an existing folder) the folder's. */
+  const nameOf = (form: NonNullable<typeof creating>) =>
+    form.name.trim() || (form.kind === "existing" && form.folder ? folderName(form.folder) : "")
+  const canCreate = creating !== null && nameOf(creating) !== "" && (creating.kind === "blank" || creating.folder !== null)
   const create = (event?: FormEvent) => {
     event?.preventDefault()
-    if (!creating) return
-    const name = creating.name.trim() || (creating.folder ? folderName(creating.folder) : "")
-    if (!name) return
-    onCreate(name, creating.folder ?? undefined)
+    if (!creating || !canCreate) return
+    const name = nameOf(creating)
+    if (creating.kind === "blank") {
+      localStorage.setItem(LOCATION_KEY, creating.location)
+      onCreate(name, { location: creating.location })
+    } else onCreate(name, { folder: creating.folder! })
     setCreating(null)
     setChoosing(false)
   }
@@ -271,10 +293,25 @@ export function ProjectPicker({
             })}
           </ul>
           <DialogFooter className="sm:justify-between">
-            <Button variant="outline" onClick={() => setCreating({ name: "", folder: null })}>
-              <PlusIcon />
-              New project…
-            </Button>
+            <span className="flex gap-2">
+              <Button
+                variant="outline"
+                onClick={() => setCreating({ kind: "blank", name: "", location: localStorage.getItem(LOCATION_KEY) ?? "~" })}
+              >
+                <PlusIcon />
+                New blank project…
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() =>
+                  // The folder first, then the form with it.
+                  existingPicker.pick(cwd ?? "~", (folder) => setCreating({ kind: "existing", name: "", folder }))
+                }
+              >
+                <FolderOpenIcon />
+                New project from existing…
+              </Button>
+            </span>
             <Button disabled={!shown[active]} onClick={() => shown[active] && choose(shown[active])}>
               Open
             </Button>
@@ -286,46 +323,51 @@ export function ProjectPicker({
         {creating && (
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
-              <DialogTitle>New project</DialogTitle>
+              <DialogTitle>{creating.kind === "blank" ? "New blank project" : "New project from existing"}</DialogTitle>
               <DialogDescription>
-                A project with a folder of its own in {projectsFolder}. Link a folder or repo to work in it, or leave it
-                empty. More folders can be linked later.
+                {creating.kind === "blank"
+                  ? "Tango makes a work folder for it, named as the project, and links it."
+                  : "The folder or repo is linked to the project. Tango adds nothing to it."}{" "}
+                The project's own folder is in {projectsFolder}. More folders can be linked later.
               </DialogDescription>
             </DialogHeader>
             <form onSubmit={create} className="flex flex-col gap-3">
+              {creating.kind === "existing" && (
+                <PathField
+                  label="Folder"
+                  value={creating.folder}
+                  empty="Choose a folder or repo"
+                  onChoose={() =>
+                    existingPicker.pick(creating.folder ?? cwd ?? "~", (folder) => setCreating((c) => (c?.kind === "existing" ? { ...c, folder } : c)))
+                  }
+                />
+              )}
               <label className="flex flex-col gap-1 text-sm">
                 <span className="font-medium">Name</span>
                 <Input
                   aria-label="Project name"
-                  placeholder={creating.folder ? folderName(creating.folder) : "Name"}
+                  placeholder={creating.kind === "existing" && creating.folder ? folderName(creating.folder) : "Name"}
                   value={creating.name}
                   onChange={(event) => setCreating({ ...creating, name: event.target.value })}
                   autoFocus
                 />
               </label>
-              <div className="flex flex-col gap-1 text-sm">
-                <span className="font-medium">Folder to link</span>
-                <div className="flex items-center gap-2">
-                  <span
-                    className={cn("min-w-0 flex-1 truncate font-mono text-xs", !creating.folder && "text-muted-foreground")}
-                    title={creating.folder ?? undefined}
-                  >
-                    {creating.folder ? shortPath(creating.folder) : "None: an empty project"}
-                  </span>
-                  {creating.folder && (
-                    <Button variant="ghost" size="icon-sm" aria-label="No folder" title="No folder" onClick={() => setCreating({ ...creating, folder: null })}>
-                      <XIcon />
-                    </Button>
+              {creating.kind === "blank" && (
+                <>
+                  <PathField
+                    label="Location"
+                    value={creating.location}
+                    onChoose={() =>
+                      locationPicker.pick(creating.location, (location) => setCreating((c) => (c?.kind === "blank" ? { ...c, location } : c)))
+                    }
+                  />
+                  {creating.name.trim() && (
+                    <p className="truncate font-mono text-xs text-muted-foreground">
+                      Makes {shortPath(creating.location).replace(/\/$/, "")}/{creating.name.trim().replace(/[/\\]+/g, "-")}
+                    </p>
                   )}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => folderPicker.pick(creating.folder ?? cwd ?? "~", (folder) => setCreating((c) => (c ? { ...c, folder } : c)))}
-                  >
-                    Choose…
-                  </Button>
-                </div>
-              </div>
+                </>
+              )}
               {/* Enter in the name field creates it. */}
               <button type="submit" hidden />
             </form>
@@ -333,7 +375,7 @@ export function ProjectPicker({
               <Button variant="outline" onClick={() => setCreating(null)}>
                 Cancel
               </Button>
-              <Button onClick={() => create()} disabled={!creating.name.trim() && !creating.folder}>
+              <Button onClick={() => create()} disabled={!canCreate}>
                 Create
               </Button>
             </DialogFooter>
@@ -408,7 +450,8 @@ export function ProjectPicker({
         )}
       </Dialog>
 
-      {folderPicker.dialog}
+      {existingPicker.dialog}
+      {locationPicker.dialog}
       <ProjectFoldersDialog
         project={projects.find((p) => p.id === foldersOf) ?? null}
         onClose={() => setFoldersOf(null)}
@@ -416,5 +459,22 @@ export function ProjectPicker({
         onRemove={onRemoveFolder}
       />
     </>
+  )
+}
+
+/** A folder of the new-project form: its path and a Choose… button. */
+function PathField({ label, value, empty, onChoose }: { label: string; value: string | null; empty?: string; onChoose: () => void }) {
+  return (
+    <div className="flex flex-col gap-1 text-sm">
+      <span className="font-medium">{label}</span>
+      <div className="flex items-center gap-2">
+        <span className={cn("min-w-0 flex-1 truncate font-mono text-xs", !value && "text-muted-foreground")} title={value ?? undefined}>
+          {value ? shortPath(value) : empty}
+        </span>
+        <Button variant="outline" size="sm" onClick={onChoose}>
+          Choose…
+        </Button>
+      </div>
+    </div>
   )
 }

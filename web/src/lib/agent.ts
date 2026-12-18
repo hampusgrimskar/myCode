@@ -1624,11 +1624,12 @@ export function useAgent() {
   }, [])
 
   /**
-   * A new project with a folder of its own, and `folder` linked to it if given; the agent then
-   * works in it.
+   * A new project with a folder of its own; the agent then works in it. From an existing folder:
+   * `folder` is linked. Blank: `location`, where its work folder <location>/<name> is made and
+   * linked.
    */
-  const createProject = useCallback((name: string, folder?: string) => {
-    post({ type: "create_project", name, ...(folder ? { folder } : {}), open: true })
+  const createProject = useCallback((name: string, link: { folder: string } | { location: string }) => {
+    post({ type: "create_project", name, ...link, open: true })
   }, [])
 
   /**

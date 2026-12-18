@@ -50,6 +50,19 @@ committed, no PR yet.
   runs", which passed alone before; this change touches no server code). Browser (server with HOME in `/tmp`): an empty
   project and one with a folder made, the list, search and Enter, rename from the row menu (the
   chooser comes back after it), no console errors.
+- Two ways to make a project (user), replacing the one form: "New blank project…" (a name and a
+  Location, the last one used, else home: Tango makes `<location>/<name>` and links it, refused
+  if it exists; server `create_project {name, location}`, the folder removed again if the project
+  is refused) and "New project from existing…" (the folder picker first, then the form with the
+  folder and a name, the folder's by default). Both are the same project afterwards: a folder of
+  its own in the projects folder, folders linked to it, more can be linked. The agent starts in
+  the project's own folder (where `CLAUDE.md` and the `.claude` links are). Socket test (made and
+  linked; refused when it exists); 222 of 223 (known Kiro fork test). Browser (HOME in `/tmp`):
+  both kinds made, `projects.json` right, the location remembered, nothing written into the
+  linked repo, no console errors.
+- Later, if it gets in the way: the terminal and the agent's shell start in the project's own
+  folder, so commands in a linked repo need a `cd`; a "main" linked folder for the terminal
+  could fix that.
 - Next step: PR and merge when the user says so.
 
 ## Next up

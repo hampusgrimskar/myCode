@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { after, before, describe, test } from "node:test"
@@ -1622,6 +1622,15 @@ describe("agent socket", () => {
     send(c, { type: "delete_project", id: gone.id })
     assert.equal((await c.until((m) => m.type === "cwd")).path, withRepo.path)
     await rm(linked, { recursive: true, force: true })
+    // A blank project: its work folder is made in the location and linked; never one that exists.
+    const location = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-location-")))
+    send(c, { type: "create_project", name: "Fresh work", location })
+    const fresh = (await c.until((m) => m.type === "projects" && m.projects.some((p) => p.name === "Fresh work"))).projects.find((p) => p.name === "Fresh work")
+    assert.deepEqual(fresh.folders, [path.join(location, "Fresh work")])
+    assert.ok((await stat(path.join(location, "Fresh work"))).isDirectory())
+    send(c, { type: "create_project", name: "Fresh work", location })
+    assert.match((await c.until((m) => m.type === "error" && /exists already/.test(m.message))).message, /Fresh work exists already/)
+    await rm(location, { recursive: true, force: true })
     c.socket.close()
     await rm(root, { recursive: true, force: true })
     await rm(extra, { recursive: true, force: true })

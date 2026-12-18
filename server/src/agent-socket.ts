@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { open, readdir, realpath, stat } from "node:fs/promises"
+import { mkdir, open, readdir, realpath, rmdir, stat } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { WebSocket } from "ws"
@@ -123,9 +123,12 @@ import { ProjectError, type Project, type ProjectStore } from "./project-store.j
  *   { type: "discard", files }                 throw away the changes of these changed files
  *                                              (back to the last commit; new files are deleted);
  *                                              the answer is "discard_result", then "changes"
- *   { type: "create_project", name, folder? }   a project with a folder of its own in the
- *                                              projects folder (app setting projectsFolder, else
- *                                              ~/TangoProjects), `folder` linked to it if given;
+ *   { type: "create_project", name, folder?, location? }   a project with a folder of its own
+ *                                              in the projects folder (app setting projectsFolder,
+ *                                              else ~/TangoProjects), `folder` linked to it if
+ *                                              given; with `location` (a blank project) the folder
+ *                                              <location>/<name> is made and linked (refused if it
+ *                                              exists);
  *                                              answered with "projects" (project-store.ts); with
  *                                              open: true, then work in it, in a new session of
  *                                              the agent on screen ("conversation", "cwd")
@@ -1761,17 +1764,44 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       }
     },
 
-    async create_project({ name, folder: linked, open }) {
-      if (typeof name !== "string" || (linked !== undefined && typeof linked !== "string")) {
-        throw new UserError("Expected { type: 'create_project', name, folder?, open? }")
+    async create_project({ name, folder, location, open }) {
+      if (
+        typeof name !== "string" ||
+        (folder !== undefined && typeof folder !== "string") ||
+        (location !== undefined && typeof location !== "string")
+      ) {
+        throw new UserError("Expected { type: 'create_project', name, folder?, location?, open? }")
+      }
+      // A blank project: its work folder is made in `location`, named as the project, and linked.
+      let linked = folder
+      let made: string | null = null
+      if (location !== undefined) {
+        const base = location === "~" || location.startsWith("~/") ? path.join(homeDir, location.slice(1)) : location
+        if (!path.isAbsolute(base) || !(await stat(base).then((s) => s.isDirectory(), () => false))) {
+          throw new UserError(`Not a folder: ${location}`)
+        }
+        const folderName = name.trim().replace(/[/\\]+/g, "-")
+        if (!folderName || folderName === "." || folderName === "..") throw new UserError("A project needs a name")
+        made = path.join(base, folderName)
+        // Never a folder that is there already (it may hold the user's files).
+        if (await stat(made).then(() => true, () => false)) throw new UserError(`${made} exists already`)
+        await mkdir(made)
+        linked = made
       }
       let project: Project | undefined
       // An empty one goes to the projects folder of the app settings, if one is set.
-      const folder = (await settingsStore.get()).projectsFolder
-      const parent = folder === undefined ? undefined : folder.startsWith("~") ? path.join(os.homedir(), folder.slice(1)) : folder
-      await changeProjects(async () => {
-        project = await projectStore.create(name, linked, parent)
-      })
+      const projectsFolder = (await settingsStore.get()).projectsFolder
+      const parent =
+        projectsFolder === undefined ? undefined : projectsFolder.startsWith("~") ? path.join(os.homedir(), projectsFolder.slice(1)) : projectsFolder
+      try {
+        await changeProjects(async () => {
+          project = await projectStore.create(name, linked, parent)
+        })
+      } catch (error) {
+        // The work folder made for it stays only with the project (it is still empty).
+        if (made) await rmdir(made).catch(() => {})
+        throw error
+      }
       // Then work in it, in a new session of the same agent: the one on screen stays in its
       // project (picking a project moves it, set_cwd).
       if (open !== true || !project) return
