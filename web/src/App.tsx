@@ -344,6 +344,23 @@ export function App() {
       setSearchOpen((open) => !open)
       return
     }
+    // The tabs of the focused pane (the one clicked last), as its bar shows them.
+    if (action === "previousTab" || action === "nextTab" || action === "closeTab") {
+      const pane = panes.find((p) => p.id === tabs.focus) ?? panes[0]
+      event.preventDefault()
+      event.stopPropagation()
+      if (!pane?.active) return
+      if (action === "closeTab") {
+        // The chat cannot be closed.
+        if (pane.active !== CHAT) setTabsState(closeTab(tabs, pane.active, "neighbor"))
+        return
+      }
+      if (pane.ids.length < 2) return
+      const index = pane.ids.indexOf(pane.active)
+      const step = action === "nextTab" ? 1 : -1
+      setTabsState(showTab(tabs, pane.ids[(index + step + pane.ids.length) % pane.ids.length]))
+      return
+    }
     const available =
       action === "terminal" ||
       (action === "git" && hasRepo) ||

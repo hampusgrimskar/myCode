@@ -3,7 +3,17 @@ import { useMemo } from "react"
 import { useSetting, type StoredKeybinds } from "@/lib/settings"
 
 /** What a key can be set for. */
-export type KeybindAction = "search" | "git" | "files" | "terminal" | "outline" | "subagent" | "theme"
+export type KeybindAction =
+  | "search"
+  | "git"
+  | "files"
+  | "terminal"
+  | "outline"
+  | "subagent"
+  | "previousTab"
+  | "nextTab"
+  | "closeTab"
+  | "theme"
 
 export interface KeybindInfo {
   id: KeybindAction
@@ -19,6 +29,9 @@ export const KEYBIND_ACTIONS: KeybindInfo[] = [
   { id: "terminal", name: "Terminal", description: "A shell in the conversation's folder." },
   { id: "outline", name: "Outline", description: "The prompts of the conversation." },
   { id: "subagent", name: "Subagents", description: "The work of the subagents." },
+  { id: "previousTab", name: "Previous tab", description: "In the pane you are in; from the first, the last." },
+  { id: "nextTab", name: "Next tab", description: "In the pane you are in; from the last, the first." },
+  { id: "closeTab", name: "Close tab", description: "The tab shown in the pane you are in; not the chat." },
   { id: "theme", name: "Switch light and dark", description: "Not while typing in a field." },
 ]
 
@@ -34,7 +47,11 @@ export type Binding = string
 /** Cmd on macOS, Ctrl elsewhere. */
 const MOD = isMac ? "Meta" : "Ctrl"
 
-/** The keys before the user changes them: Cmd on macOS, Ctrl elsewhere, and D for the theme. */
+/**
+ * The keys before the user changes them: Cmd on macOS, Ctrl elsewhere, and D for the theme. The
+ * tabs: Cmd+Left/Right on macOS (line start and end are Ctrl+A/E there); elsewhere Ctrl+Left/Right
+ * moves by word in text, so Ctrl+PageUp/PageDown, as in browsers.
+ */
 export const DEFAULT_KEYBINDS: Record<KeybindAction, Binding> = {
   search: `${MOD}+KeyK`,
   git: `${MOD}+KeyG`,
@@ -42,6 +59,9 @@ export const DEFAULT_KEYBINDS: Record<KeybindAction, Binding> = {
   terminal: `${MOD}+KeyJ`,
   outline: `${MOD}+KeyB`,
   subagent: `${MOD}+KeyI`,
+  previousTab: isMac ? "Meta+ArrowLeft" : "Ctrl+PageUp",
+  nextTab: isMac ? "Meta+ArrowRight" : "Ctrl+PageDown",
+  closeTab: `${MOD}+KeyW`,
   theme: "KeyD",
 }
 
@@ -119,6 +139,8 @@ const KEY_NAMES: Record<string, string> = {
   ArrowDown: "↓",
   ArrowLeft: "←",
   ArrowRight: "→",
+  PageUp: "PgUp",
+  PageDown: "PgDn",
 }
 
 function keyName(code: string) {

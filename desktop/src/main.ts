@@ -124,6 +124,19 @@ app.whenReady().then(async () => {
   // Windows; the app has no use for it. macOS keeps it: it lives in the system menu bar and
   // carries Cmd+C/V/Q there. Copy and paste work without it elsewhere.
   if (process.platform !== "darwin") Menu.setApplicationMenu(null)
+  // macOS: the default menu, except that Cmd+W is left to the page, which closes the current tab
+  // with it (web/src/lib/keybinds.ts); the window closes with Cmd+Shift+W.
+  else {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        { role: "appMenu" },
+        { label: "File", submenu: [{ role: "close", accelerator: "CmdOrCtrl+Shift+W" }] },
+        { role: "editMenu" },
+        { role: "viewMenu" },
+        { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { role: "front" }] },
+      ])
+    )
+  }
 
   // The folder picker uses the system's own dialog in the desktop app.
   ipcMain.handle("pick-directory", async (event, defaultPath: unknown) => {
