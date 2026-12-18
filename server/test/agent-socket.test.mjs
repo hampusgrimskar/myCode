@@ -1299,7 +1299,7 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
-  test("set_cwd moves an open V3 session to the new folder; it opens there next time", async () => {
+  test("set_cwd with a saved session open starts a new one there; the first stays in its folder", async () => {
     const one = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-one-")))
     const two = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-two-")))
     const c = await open(server)
@@ -1309,57 +1309,23 @@ describe("agent socket", () => {
     const { sessionId } = await c.until((m) => m.type === "session")
     c.prompt("in one", "v3")
     await c.until((m) => m.type === "turn_end")
-    assert.doesNotMatch(textOf(c.messages), /tango-context/) // not moved: no note
     setOption(c, "effort", "high")
     await c.until((m) => m.type === "session" && cur(m, "effort") === "high")
 
     c.messages.length = 0
     send(c, { type: "set_cwd", path: two })
     assert.equal((await c.until((m) => m.type === "cwd")).path, two)
-    // Same session (same effort), its history not sent again, no new conversation.
-    await c.until((m) => m.type === "session" && m.sessionId === sessionId && cur(m, "effort") === "high")
-    // The list sent when the turn ended may still come first (the turn's branch is read then).
-    const list = await c.until(
-      (m) => m.type === "sessions" && m.sessions.find((s) => s.id === sessionId)?.cwd === two
-    )
-    assert.equal(list.sessions.find((s) => s.id === sessionId)?.cwd, two)
-    assert.deepEqual(
-      c.messages.filter((m) => ["conversation", "user_text", "agent_text"].includes(m.type)),
-      []
-    )
+    await c.until((m) => m.type === "conversation" && m.sessionId === null)
+    // Another session, with the same effort.
+    const next = await c.until((m) => m.type === "session" && m.sessionId !== sessionId && cur(m, "effort") === "high")
     c.prompt("in two", "v3")
     await c.until((m) => m.type === "turn_end")
-    // The first prompt after the move tells the agent the new folder; later ones do not.
-    const note = `<tango-context>The working directory is now ${two}. Use it as the workspace root;`
-    assert.ok(textOf(c.messages).startsWith(`echo: ${note}`), textOf(c.messages))
-    assert.match(textOf(c.messages), new RegExp(`in two \\(session ${sessionId}, cwd ${two},`))
-    c.messages.length = 0
-    c.prompt("plain", "v3")
-    await c.until((m) => m.type === "turn_end")
-    assert.match(textOf(c.messages), /^echo: plain \(/)
+    assert.match(textOf(c.messages), new RegExp(`in two \\(session ${next.sessionId}, cwd ${two},`))
+    assert.doesNotMatch(textOf(c.messages), /The working directory is now/)
+    // The first one is still in its folder.
+    const list = await c.until((m) => m.type === "sessions" && m.sessions.some((s) => s.id === next.sessionId))
+    assert.equal(list.sessions.find((s) => s.id === sessionId)?.cwd, one)
     c.socket.close()
-
-    // A new connection (e.g. after a restart) lists it in two and opens it there.
-    const d = await open(server) // in the server's initial folder
-    const listed = await d.until((m) => m.type === "sessions")
-    assert.equal(listed.sessions.find((s) => s.id === sessionId)?.cwd, two)
-    d.messages.length = 0
-    send(d, { type: "open_session", connectorId: "v3", sessionId })
-    assert.equal((await d.until((m) => m.type === "cwd")).path, two)
-    await d.until((m) => m.type === "session" && m.sessionId === sessionId)
-    // Replayed as sent, note included (the UI hides it).
-    assert.deepEqual(
-      d.messages.filter((m) => m.type === "user_text").map((m) => m.text.replace(/^<tango-context>[\s\S]*?<\/tango-context>\s*/, "")),
-      ["in one", "in two", "plain"]
-    )
-    d.messages.length = 0
-    d.prompt("again", "v3")
-    await d.until((m) => m.type === "turn_end")
-    // Opened in the folder it was moved to: told again (its context still names the first one).
-    assert.ok(textOf(d.messages).startsWith(`echo: ${note}`), textOf(d.messages))
-    assert.match(textOf(d.messages), new RegExp(`cwd ${two},`))
-    assert.equal(d.messages.filter((m) => m.type === "error").length, 0)
-    d.socket.close()
     await rm(one, { recursive: true, force: true })
     await rm(two, { recursive: true, force: true })
   })
@@ -2296,7 +2262,7 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
-  test("set_cwd restarts the session for the same connector, agent and model", async () => {
+  test("set_cwd starts the new session with the same connector, agent and model", async () => {
     const c = await open(server)
     send(c, { type: "start", connectorId: "fake" })
     await c.until((m) => m.type === "session")

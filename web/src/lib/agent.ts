@@ -546,7 +546,7 @@ export type ChatEntry = (
 export type Status = "connecting" | "connected" | "offline" | "no token"
 
 /**
- * The notes the server puts before a prompt: after a session moved to another folder, and after
+ * The notes the server puts before a prompt: after a session moved to another folder (older ones), and after
  * the user committed from the Changes panel (folderNote and commitNote in
  * server/src/agent-socket.ts); hidden when the history is replayed.
  */

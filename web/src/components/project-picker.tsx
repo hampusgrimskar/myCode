@@ -219,7 +219,7 @@ export function ProjectPicker({
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Choose a project</DialogTitle>
-            <DialogDescription className="sr-only">The projects, used last first. Enter opens the highlighted one.</DialogDescription>
+            <DialogDescription>A session stays in its project: opening another one starts a new session there.</DialogDescription>
           </DialogHeader>
           <Input
             aria-label="Search projects"
@@ -280,7 +280,7 @@ export function ProjectPicker({
                       <DropdownMenuItem
                         // Its sessions start in its folder: they would lose their project.
                         disabled={u.count > 0}
-                        title={u.count > 0 ? `Delete or move its ${u.count} session${u.count === 1 ? "" : "s"} first` : undefined}
+                        title={u.count > 0 ? `Delete its ${u.count} session${u.count === 1 ? "" : "s"} first` : undefined}
                         onClick={() => setDeleting(p)}
                       >
                         <Trash2Icon />

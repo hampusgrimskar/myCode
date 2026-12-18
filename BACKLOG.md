@@ -36,7 +36,17 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-_Nothing in progress._
+**Sessions locked to their project** (user), branch `feat/lock-session-project`, committed, no PR
+yet.
+- Done so far: `set_cwd` no longer moves the open session; it starts a new session of the same
+  agent (same agent config, model and effort) in the new folder, and the open one stays in its
+  folder and project (its folders and instructions are that project's). So picking a project in
+  the status bar's dialog starts a new session there; the dialog says so. The "working directory
+  is now" note stays for sessions moved before (opened where they were not created). Texts:
+  delete is refused with "Delete the project's sessions first" (no "or move"). Test for the
+  move replaced by one for the new session; 221 of 223 (known Kiro fork test; the flaky "changes:
+  live while a reply runs" passed twice alone after).
+- Next step: PR and merge when the user says so.
 
 ## Next up
 
