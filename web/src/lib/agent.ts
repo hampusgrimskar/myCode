@@ -1597,6 +1597,17 @@ export function useAgent() {
     post({ type: "create_project", name, ...(root ? { root } : {}), open: true })
   }, [])
 
+  /**
+   * A folder the user trusts joins a project, or leaves it; the session on screen in that project
+   * starts again with them (server: restartWithFolders).
+   */
+  const addProjectFolder = useCallback((id: string, path: string) => {
+    post({ type: "add_project_folder", id, path })
+  }, [])
+  const removeProjectFolder = useCallback((id: string, path: string) => {
+    post({ type: "remove_project_folder", id, path })
+  }, [])
+
   return {
     status,
     connectors,
@@ -1612,6 +1623,8 @@ export function useAgent() {
     setCwd,
     projects,
     createProject,
+    addProjectFolder,
+    removeProjectFolder,
     gitBranch,
     gitBranches,
     gitRemoteBranches,

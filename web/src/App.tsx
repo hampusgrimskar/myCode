@@ -175,6 +175,8 @@ export function App() {
       disabled={!connected || running}
       onOpen={setCwd}
       onCreate={agent.createProject}
+      onAddFolder={agent.addProjectFolder}
+      onRemoveFolder={agent.removeProjectFolder}
       variant={variant}
       className={variant === "outline" ? "w-full" : undefined}
     />

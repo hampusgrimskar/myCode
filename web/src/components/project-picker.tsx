@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react"
-import { ChevronDownIcon, FolderIcon, FolderOpenIcon, PlusIcon } from "lucide-react"
+import { ChevronDownIcon, FolderIcon, FolderOpenIcon, FoldersIcon, PlusIcon } from "lucide-react"
 
 import { useFolderPicker } from "@/components/folder-picker"
+import { ProjectFoldersDialog } from "@/components/project-folders-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -40,6 +41,9 @@ interface ProjectPickerProps {
   onOpen: (root: string) => void
   /** A new project, empty or of an existing folder (root), worked in once made. */
   onCreate: (name: string, root?: string) => void
+  /** A folder the user trusts joins a project, or leaves it. */
+  onAddFolder: (id: string, path: string) => void
+  onRemoveFolder: (id: string, path: string) => void
   /** "outline" on the new-session screen; "status": a small text button for the status bar. */
   variant: "outline" | "status"
   className?: string
@@ -49,12 +53,24 @@ interface ProjectPickerProps {
  * Shows the project the agent works in; its menu lists the projects to switch to, and makes new
  * ones: empty (a folder of its own under ~/.tango/projects) or of an existing folder.
  */
-export function ProjectPicker({ cwd, projects, disabled, onOpen, onCreate, variant, className }: ProjectPickerProps) {
+export function ProjectPicker({
+  cwd,
+  projects,
+  disabled,
+  onOpen,
+  onCreate,
+  onAddFolder,
+  onRemoveFolder,
+  variant,
+  className,
+}: ProjectPickerProps) {
   const current = cwd ? projects.find((p) => p.root === cwd) : undefined
   const label = current?.name ?? (cwd ? folderName(cwd) : "…")
   const sorted = [...projects].sort((a, b) => a.name.localeCompare(b.name))
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState("")
+  /** The id of the project whose folders are shown (its latest data comes from `projects`). */
+  const [foldersOf, setFoldersOf] = useState<string | null>(null)
   const folders = useFolderPicker({
     title: "New project from a folder",
     description: "The project works in this folder. Tango adds nothing to it.",
@@ -138,6 +154,15 @@ export function ProjectPicker({ cwd, projects, disabled, onOpen, onCreate, varia
               <DropdownMenuSeparator />
             </>
           )}
+          {current && (
+            <DropdownMenuItem onClick={() => setFoldersOf(current.id)}>
+              <FoldersIcon />
+              Folders of {current.name}…
+              {current.folders.length > 0 && (
+                <span className="ml-auto text-xs text-muted-foreground tabular-nums">{current.folders.length + 1}</span>
+              )}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem
             onClick={() => {
               setName("")
@@ -180,6 +205,12 @@ export function ProjectPicker({ cwd, projects, disabled, onOpen, onCreate, varia
         </DialogContent>
       </Dialog>
       {folders.dialog}
+      <ProjectFoldersDialog
+        project={projects.find((p) => p.id === foldersOf) ?? null}
+        onClose={() => setFoldersOf(null)}
+        onAdd={onAddFolder}
+        onRemove={onRemoveFolder}
+      />
     </>
   )
 }

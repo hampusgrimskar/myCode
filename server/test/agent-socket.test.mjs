@@ -1537,6 +1537,12 @@ describe("agent socket", () => {
     c.messages.length = 0
     send(c, { type: "add_project_folder", id: project.id, path: extra })
     await c.until((m) => m.type === "projects" && m.projects.find((p) => p.id === project.id)?.folders.includes(extra))
+    // The session on screen, idle, starts again with it: the same conversation.
+    await c.until((m) => m.type === "session" && m.sessionId === sessionId)
+    c.messages.length = 0
+    c.prompt("after add", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /echo: after add .*dirs /)
     send(c, { type: "new_session", connectorId: "v3" })
     await c.until((m) => m.type === "session" && m.sessionId !== sessionId)
     c.messages.length = 0
@@ -1552,6 +1558,16 @@ describe("agent socket", () => {
     c.prompt("third", "v3")
     await c.until((m) => m.type === "turn_end")
     assert.match(textOf(c.messages), /echo: third .*dirs /)
+
+    // Taken out again: the session starts again without it.
+    send(c, { type: "remove_project_folder", id: project.id, path: extra })
+    await c.until((m) => m.type === "projects" && m.projects.find((p) => p.id === project.id)?.folders.length === 0)
+    await c.until((m) => m.type === "session" && m.sessionId === sessionId)
+    c.messages.length = 0
+    c.prompt("fourth", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), /echo: fourth/)
+    assert.doesNotMatch(textOf(c.messages), /dirs /)
 
     // Not deleted while sessions start in it; an empty project gets its own folder.
     send(c, { type: "delete_project", id: project.id })

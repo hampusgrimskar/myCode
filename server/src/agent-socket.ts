@@ -132,9 +132,10 @@ import { ProjectError, type Project, type ProjectStore } from "./project-store.j
  *   { type: "delete_project", id }             forget it (its folders stay); not while sessions
  *                                              start in its folder; "projects"
  *   { type: "add_project_folder", id, path }   a folder the user trusts: its agents may work there
- *                                              too (ACP additionalDirectories, from the next start
- *                                              of a session); "projects"
- *   { type: "remove_project_folder", id, path }   take it out again (nothing is deleted); "projects"
+ *                                              too (ACP additionalDirectories); "projects", then
+ *                                              the session on screen in it starts again with them
+ *                                              (not while it replies: from its next start)
+ *   { type: "remove_project_folder", id, path }   take it out again (nothing is deleted); the same
  *   { type: "open_session", connectorId, sessionId }   open a saved session from "sessions", in
  *                                              its folder ("cwd" first if that differs)
  *   { type: "fork", point }                    copy the conversation on screen up to and including
@@ -1208,6 +1209,23 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     await sendProjects()
   }
 
+  /**
+   * A project's folders changed. The session on screen, if it works in that project and is not
+   * replying, starts again with them: the same conversation, like a folder change. A session that
+   * replies gets them when it starts again (the UI says so).
+   */
+  async function restartWithFolders(projectId: string) {
+    const previous = session
+    if (!previous || !previous.canLoad || view?.busy) return
+    const project = (await projectStore.list()).find((p) => p.id === projectId)
+    if (!project || project.root !== cwd) return
+    const log = view?.log ?? []
+    const next = await ensureSession(previous.connector.id, previous.id, true)
+    // The same conversation: what is on screen stays (it was not sent again).
+    if (view) view.log = log
+    await restoreSelection(previous, next)
+  }
+
   /** Sends a message of a session: on screen it goes to the UI; it is always kept for later. */
   function emit(slot: Slot, message: { type: string } & Record<string, unknown>) {
     if (LOGGED.has(message.type)) slot.log.push(message)
@@ -1725,11 +1743,13 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     async add_project_folder({ id, path: folder }) {
       if (typeof id !== "string" || typeof folder !== "string") throw new UserError("Expected { type: 'add_project_folder', id, path }")
       await changeProjects(() => projectStore.addFolder(id, folder))
+      await restartWithFolders(id)
     },
 
     async remove_project_folder({ id, path: folder }) {
       if (typeof id !== "string" || typeof folder !== "string") throw new UserError("Expected { type: 'remove_project_folder', id, path }")
       await changeProjects(() => projectStore.removeFolder(id, folder))
+      await restartWithFolders(id)
     },
 
     async rename_session({ connectorId, sessionId, title }) {

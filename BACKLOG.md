@@ -31,53 +31,88 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 | `server/` | `startServer()` on 127.0.0.1: `GET /api/health` (public), token-protected `/api/*` (`GET /api/dirs`) and `/ws`. `/ws` = one conversation at a time (new, or opened with `session/load` from the sessions started in Tango, kept in `session-store.ts` → `~/.tango/sessions.json`: connector, id, folder, title from the agent's `session_info_update`, last turn): ACP client (`acp-session.ts`, `@agentclientprotocol/sdk/unstable`) starts the chosen connector (`connectors.ts`: `kiro-cli acp --agent-engine=v3`, or Claude Code through the `@agentclientprotocol/claude-agent-acp` dependency run with the server's own Node) in the working directory as soon as it is selected (a start failure is an `error` with its `connectorId`), and reports its settings as generic options (every `select` config option, e.g. Kiro CLI V3 and Claude Code; or Kiro V2 modes / models / metadata shown as Agent, Model, Effort), changed with `set_option`; protocol documented in `agent-socket.ts`. Serves `web/dist`. Token in `~/.tango/token`. |
 | `desktop/` | Electron runs the server in-process and opens the UI. Dev mode loads Vite on :5173. Optional CDP port for agents. |
 | Agent tooling | `scripts/app.mjs` (start/stop/status) + Playwright CLI for snapshots and screenshots. See AGENTS.md. |
-| Tests | `npm test` runs 211 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
+| Projects | On `feat/projects-store` (draft PR, WIP), not on master: projects in `~/.tango/projects.json`, a project picker instead of the folder picker, the sidebar by project, extra trusted folders passed to agents. See "In progress". |
+| Tests | `npm test` runs 226 server tests (`node:test`, `server/test/`, including a fake ACP agent). No web tests yet. Also verify with build + lint + typecheck + Playwright screenshots. |
 
 ## In progress
 
-**Projects** (Next up item 1), in steps, one PR each, no design doc (user). Decided points: a
-session moves between projects only (no folder change within one); removing a folder from a
-project takes effect when a running session restarts, nothing is deleted; terminals start in
-the project root; the migration adds projects for the session folders and keeps each
-session's `cwd`, so it can be undone. Plain folders are used in place; a separate git dir
-under `~/.tango` for snapshots of them (`--git-dir`/`--work-tree`, nothing added to the folder)
-is a later step, and the Files watcher stays until then.
-- Done so far, step 1 (branch `feat/projects-store`, committed): `server/src/project-store.ts`
-  (`ProjectStore`, `~/.tango/projects.json`, read again on each change, atomic; `ensure` makes
-  a project per folder with sessions, named after it; `create` of a folder or empty with its own
-  folder under `~/.tango/projects/<slug>`; one project per root; `addFolder` by real path;
-  `removeFolder`, `rename`, `remove`). A project is found by its root (the session's `cwd`), so
-  sessions need no project id. `AgentSession.start` passes the project's existing extra folders
-  as `additionalDirectories` on `session/new` and `session/load` (only when there are some).
-  Socket: "projects" after hello and changes; `create_project`, `rename_project`,
-  `delete_project` (refused while sessions start in it), `add_project_folder`,
-  `remove_project_folder`; `sendSessions` makes projects for new session folders. The fake agent
-  echoes its extra folders. Tests: `project-store.test.mjs` (5) and one socket test (new and
-  load get the folders, delete refused, empty project's folder); 225 of 226 (known Kiro fork
-  test; one other failure in one of three runs, not seen again). Not checked: real agents through
-  Tango (the ACP test earlier used the same field), the web app (no UI yet).
-- Done so far, step 2 (same branch, committed): `components/project-picker.tsx` replaces the
-  folder picker under the agent cards and in the status bar: a menu of the projects (name and
-  root, the current one checked), "New project…" (a name; an empty project) and "New project
-  from a folder…" (folder name as the name; a folder that already has a project opens it).
-  `components/folder-picker.tsx` (was `directory-picker.tsx`) is now `useFolderPicker`, the
-  folder dialog alone (the system dialog in the desktop app). `create_project` takes
-  `open: true` and then works in the new project, as `set_cwd`. The sidebar groups and names
-  sessions by project (the folder name without one). `agent.ts`: `projects`, `createProject`.
-  Fix: closing the socket while an agent started left the agent running (the test suite hung);
-  the start is now aborted, and a start that ends after the close is closed. 225 of 226 tests
-  (known Kiro fork test). Checked in the browser (:5173, real `~/.tango`): sidebar groups, the
-  menu with 8 projects, both dialogs open and cancel, ".." in the folder dialog, no console
-  errors. Not checked: creating a project in the UI (would write to the real `~/.tango`; the
-  socket test covers it), the status bar picker in an open session, the desktop folder dialog.
-- Next step: step 3, adding and removing a project's folders in the UI ("Do you trust this
-  folder?"), with a restart notice for running sessions.
+**Projects** (Next up item 1), on branch `feat/projects-store`, draft PR marked WIP (not to be
+merged yet). Built in steps, no design doc (user).
+
+*Intended design.* A session belongs to a project instead of a folder. A project has a root
+folder, where its sessions start, and extra folders the user trusts, which its agents may work in
+too. A project is empty, with its own root under `~/.tango/projects/<slug>`, or made from an
+existing folder or repo, which is then its root. Nothing is written into the user's folders or
+repos, and no symlinks are used (see Decisions). The extra folders reach the agents by their real
+paths as ACP `additionalDirectories`. New sessions pick a project, the sidebar groups sessions by
+project, the Files view becomes a file explorer of the project's folders with the agent's changes
+marked, and the Git view's repo picker lists the project's repos. Tracking of files outside the
+project (command paths, the "outside git" list) goes away. Decided points: a session moves
+between projects only (no folder change within one); taking a folder out deletes nothing;
+terminals start in the project root; the migration keeps each session's `cwd`, so it can be
+undone; a project cannot be deleted while sessions start in it.
+
+*How it works now.*
+- Data: `~/.tango/projects.json` (`server/src/project-store.ts`, `ProjectStore`), read again on
+  each change and written atomically. `Project {id, name, root, folders, own?, createdAt}`. One
+  project per root. A session's project is the one whose root equals the session's `cwd`, so
+  sessions carry no project id. Extra folders are stored by their real path; the root cannot be
+  one.
+- Migration: `sendSessions` calls `ensure`, which makes a project, named after the folder, for
+  every session folder without one. The current folder becomes a project once a session in it
+  is saved (its first prompt).
+- Agents: `AgentSession.start` passes the project's extra folders that still exist as
+  `additionalDirectories` on `session/new` and `session/load`, only when there are some.
+- Socket (`agent-socket.ts`): "projects" after hello and after each change; `create_project
+  {name, root?, open?}` (`open: true` then works in it, as `set_cwd`), `rename_project`,
+  `delete_project`, `add_project_folder`, `remove_project_folder`. After a folder change the
+  session on screen in that project, when idle, starts again with the folders, the same
+  conversation (`restartWithFolders`); one that is replying gets them at its next start.
+- UI: `components/project-picker.tsx` replaces the folder picker under the agent cards and in
+  the status bar. Its menu lists the projects (name and root, the current one checked), "Folders
+  of <project>…", "New project…" (a name, an empty project) and "New project from a folder…" (the
+  folder's name; a folder that already has a project opens that project).
+  `components/project-folders-dialog.tsx` lists the root and the extra folders with remove
+  buttons; "Add folder…" picks a folder, then asks "Do you trust this folder?".
+  `components/folder-picker.tsx` (was `directory-picker.tsx`) is `useFolderPicker`, the folder
+  dialog alone (the system dialog in the desktop app). The sidebar names its groups by project
+  (the folder's name when a folder has no project). `lib/agent.ts`: `projects`, `createProject`,
+  `addProjectFolder`, `removeProjectFolder`.
+
+*Done.*
+- Step 1 (`e0b19a7`): the store, the migration, the folders passed to agents, the socket messages.
+  Tests: `project-store.test.mjs` (5) and a socket test.
+- Step 2 (`0c0585b`): the project picker, new projects, the sidebar by project. Also a fix:
+  closing the socket while an agent started left the agent running (the test suite hung); the
+  start is now aborted, and a start that ends after the close is closed.
+- Step 3: the folders dialog with the trust prompt, and the restart of the idle session on
+  screen. The socket test checks that adding and removing a folder reach the open session.
+- Tests: 225 of 226 (the known Kiro fork test fails, on master too). Checked in the browser: the
+  sidebar groups, the menu and both new-project dialogs (on the real `~/.tango`, cancelled), and
+  on a second server with HOME in `/tmp`: create a project from a folder, add a folder through
+  the trust prompt, remove it, `projects.json` right, no console errors.
+- Not checked: real agents through Tango with extra folders (an ACP test earlier, outside Tango,
+  used the same field), the restart with a real agent, the status bar picker in an open session,
+  the desktop app's folder dialog.
+
+*Left to do.*
+- Step 4: the Files view becomes a file explorer of the project's folders, with the files the
+  agent changed marked; drop the tracking of files outside the project (command paths, the
+  "outside git" list).
+- The Git view's repo picker lists the project's repos (the root's and those in extra folders).
+- Rename and delete a project in the UI (the server has `rename_project` and `delete_project`).
+- Moving a session to another project: the picker calls `set_cwd`, which moves an open session;
+  not checked from the UI yet.
+- Later: snapshots of plain folders with a separate git dir under `~/.tango` (`--git-dir` /
+  `--work-tree`, nothing added to the folder); the Files watcher goes after that.
+- Then: take the PR out of draft and merge when the user says so.
+- Next step: step 4.
 
 ## Next up
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Projects** (user, 2026-12-18; see Decisions): sessions belong to a project instead of a folder. A project is empty (its own folder `~/.tango/projects/<name>`) or made from an existing repo or folder (that folder is its root, nothing written into it); more repos and folders can be added after a "Do you trust this folder?" prompt and are passed to the agent as ACP `additionalDirectories` on every `session/new` and `session/load`. New sessions pick a project; the sidebar groups by project; the status bar's folder picker becomes a project picker; the Files view becomes a file explorer of the project's folders (files the agent changed marked); the Git view's repo picker lists the project's repos. No tracking of files outside the project any more (command paths, the "outside git" list). On first start each folder with sessions becomes a project. Next step: a design doc for the user to review.
+1. **Projects** (user, 2026-12-18; see Decisions): sessions belong to a project instead of a folder. A project is empty (its own folder `~/.tango/projects/<name>`) or made from an existing repo or folder (that folder is its root, nothing written into it); more repos and folders can be added after a "Do you trust this folder?" prompt and are passed to the agent as ACP `additionalDirectories` on every `session/new` and `session/load`. New sessions pick a project; the sidebar groups by project; the status bar's folder picker becomes a project picker; the Files view becomes a file explorer of the project's folders (files the agent changed marked); the Git view's repo picker lists the project's repos. No tracking of files outside the project any more (command paths, the "outside git" list). On first start each folder with sessions becomes a project. In progress (see "In progress"): steps 1 to 3 done, on a draft PR.
 
 2. **Agent-set views** (user, 2026-12-16): the agent switches the UI to fit the work, with a
    ```view block like the ```title one (e.g. `{"type": "spec", "path": "docs/auth-spec.md"}`),
