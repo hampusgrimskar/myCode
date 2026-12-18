@@ -264,9 +264,8 @@ export function SessionSidebar({
                     const agentName =
                       connectors.find((c) => c.id === session.connectorId)?.name ??
                       session.connectorId
-                    const isCurrent =
-                      session.id === current?.sessionId &&
-                      session.connectorId === current.connectorId
+                    // By id alone: the session keeps it when it moves to another agent.
+                    const isCurrent = session.id === current?.sessionId
                     // A session in Recents is also in its folder: each row has its own menu.
                     const key = `${id}\u0000${session.connectorId}/${session.id}`
                     return (

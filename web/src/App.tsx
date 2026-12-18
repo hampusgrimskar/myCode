@@ -150,7 +150,7 @@ export function App() {
   }, [codeSize])
   /** The open session, once it is saved (on its first prompt). */
   const saved = session
-    ? agent.sessions.find((s) => s.id === session.sessionId && s.connectorId === session.connectorId)
+    ? agent.sessions.find((s) => s.id === session.sessionId)
     : undefined
   const canCompact = agent.commands.some((c) => c.name === "compact") && !running
   const subagentList = Object.values(agent.subagents)
@@ -191,7 +191,8 @@ export function App() {
   // session yet keys on its number. Terminals belong to their session too; their shells keep
   // running while another session is on screen.
   const [tabsBySession, setTabsBySession] = useState<Record<string, TabsState>>({})
-  const sessionKey = session ? `${session.connectorId}:${session.sessionId}` : `new:${agent.conversation}`
+  // By the session's id alone: it stays when the conversation moves to another agent.
+  const sessionKey = session ? session.sessionId : `new:${agent.conversation}`
   const keysRef = useRef({ session: sessionKey, conversation: `new:${agent.conversation}` })
   useEffect(() => {
     keysRef.current = { session: sessionKey, conversation: `new:${agent.conversation}` }
@@ -1033,6 +1034,9 @@ export function App() {
                     agentOptionId: agent.connector?.agentOption,
                     options: session?.options ?? null,
                     onOptionChange: agent.setOption,
+                    connectors: agent.connectors,
+                    models: agent.models,
+                    onSwitchConnector: agent.switchConnector,
                     locked: !connected || running || pending,
                   }}
                   disabled={!connected}

@@ -28,6 +28,7 @@ const KEPT = new Set([
   "subagent",
   "turn_end",
   "fork_point",
+  "agent_switched",
 ])
 /** Streamed in chunks: a run of chunks is kept as one message. */
 const TEXT = new Set(["agent_text", "agent_thought", "user_text"])

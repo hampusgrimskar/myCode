@@ -1,4 +1,5 @@
 import { memo, useMemo } from "react"
+import { AgentIcon } from "@/components/agent-icon"
 import { Markdown } from "@/components/markdown"
 import { PermissionCard } from "@/components/permission-card"
 import { SubagentCard } from "@/components/subagent-card"
@@ -123,6 +124,15 @@ function ChatEntryView({
         />
       )
     }
+    case "switch":
+      return (
+        <div role="separator" aria-label={`Switched to ${entry.name}`} className="flex items-center gap-3 text-xs text-muted-foreground">
+          <div className="h-px flex-1 bg-border" />
+          <AgentIcon connectorId={entry.connectorId} className="size-3.5 shrink-0" />
+          <span>Switched to {entry.name}</span>
+          <div className="h-px flex-1 bg-border" />
+        </div>
+      )
     case "notice":
     case "error":
       return (
