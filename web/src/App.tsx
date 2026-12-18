@@ -426,10 +426,44 @@ export function App() {
   // Following new text glides to the end (followEnd); a replayed history jumps.
   const glideRef = useRef<Glide>({ frame: 0, last: 0 })
   const opening = agent.opening
+  // An opened session's history is hidden while it replays and until the view sits at its end
+  // (the messages get their real height only when laid out), then shown there at once: no scroll
+  // through it from the top.
+  const [reveal, setReveal] = useState({ conversation: agent.conversation, shown: !opening })
+  if (reveal.conversation !== agent.conversation) setReveal({ conversation: agent.conversation, shown: !opening })
+  const settling = !reveal.shown
+  const settlingRef = useRef(settling)
+  useEffect(() => {
+    settlingRef.current = settling
+  })
+  useEffect(() => {
+    if (!settling || opening) return
+    const el = conversationRef.current
+    // Jump to the end each frame until its height stays put for 3 frames (at most 30 frames).
+    let frames = 0
+    let still = 0
+    let height = -1
+    let frame = 0
+    const step = () => {
+      if (el) {
+        el.scrollTop = el.scrollHeight
+        still = el.scrollHeight === height ? still + 1 : 0
+        height = el.scrollHeight
+      }
+      if (!el || still >= 3 || ++frames >= 30) {
+        atBottomRef.current = true
+        setReveal((r) => ({ ...r, shown: true }))
+        return
+      }
+      frame = requestAnimationFrame(step)
+    }
+    frame = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(frame)
+  }, [settling, opening])
   useEffect(() => {
     const el = conversationRef.current
-    if (el && atBottomRef.current) followEnd(el, glideRef.current, opening, () => atBottomRef.current)
-  }, [entries, agent.subagents, running, opening])
+    if (el && atBottomRef.current) followEnd(el, glideRef.current, opening || settling, () => atBottomRef.current)
+  }, [entries, agent.subagents, running, opening, settling])
   // Also when the content changes size without new entries (a message laid out when it comes into
   // view, an image or a highlighted code block loading, a tool group opened or folded), or the
   // conversation area itself does (the row above the prompt box appears, the prompt box grows):
@@ -441,7 +475,7 @@ export function App() {
     if (!el || !content) return
     const observer = new ResizeObserver(() => {
       if (atBottomRef.current) {
-        followEnd(el, glideRef.current, false, () => atBottomRef.current)
+        followEnd(el, glideRef.current, settlingRef.current, () => atBottomRef.current)
         return
       }
       const distance = el.scrollHeight - el.scrollTop - el.clientHeight
@@ -685,10 +719,19 @@ export function App() {
                 </p>
               </div>
             )}
+            {/* While an opened history replays out of sight. */}
+            {settling && !panelOpen && (
+              <div role="status" className="pointer-events-none absolute inset-x-0 top-1/3 flex items-center justify-center gap-2 text-muted-foreground">
+                <Spinner className="size-3.5 motion-reduce:animate-none" aria-hidden />
+                Opening…
+              </div>
+            )}
 
             <main
               ref={conversationRef}
               onScroll={(event) => {
+                // Our own jumps to the end while an opened history settles.
+                if (settlingRef.current) return
                 const el = event.currentTarget
                 const distance = el.scrollHeight - el.scrollTop - el.clientHeight
                 // The event of our own scroll to the end arrives a frame later, when more content
@@ -710,7 +753,9 @@ export function App() {
               className={cn(
                 "min-h-0 flex-1 overflow-y-auto transition-[padding,opacity] duration-200 motion-reduce:transition-none",
                 "pr-6",
-                panelOpen && "opacity-0"
+                panelOpen && "opacity-0",
+                // An opened history replays out of sight; it shows once it sits at its end.
+                settling && "invisible"
               )}
             >
               <PinnedPrompt nav={nav} />
