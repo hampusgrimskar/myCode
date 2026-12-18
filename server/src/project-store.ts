@@ -32,8 +32,6 @@ export interface Project {
   folders: string[]
   /** Tango made the root folder: Tango may write its files there (project-files.ts). */
   own?: boolean
-  /** A blank project's work folder, which Tango made (and may delete with it, when asked). */
-  workFolder?: string
   createdAt: string
 }
 
@@ -143,7 +141,7 @@ export class ProjectStore {
    * by default), named after it ("-2", "-3", ... if taken), and `linked` linked to it if given
    * (an existing folder, by its real path).
    */
-  create(name: string, linked?: string, parent: string = this.dir, { madeLinked = false } = {}) {
+  create(name: string, linked?: string, parent: string = this.dir) {
     const trimmed = name.trim()
     if (!trimmed) return Promise.reject(new ProjectError("A project needs a name"))
     return this.change(async (projects) => {
@@ -164,7 +162,6 @@ export class ProjectStore {
         root: folder,
         folders,
         own: true,
-        ...(madeLinked && folders[0] ? { workFolder: folders[0] } : {}),
         createdAt: new Date().toISOString(),
       }
       projects.push(project)

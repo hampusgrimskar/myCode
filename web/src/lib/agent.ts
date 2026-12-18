@@ -69,8 +69,6 @@ export interface Project {
   folders: string[]
   /** Tango made the root folder (Tango's files for the project). */
   own?: boolean
-  /** A blank project's work folder, which Tango made. */
-  workFolder?: string
   createdAt: string
 }
 
@@ -1574,12 +1572,9 @@ export function useAgent() {
   const renameProject = useCallback((id: string, name: string) => {
     post({ type: "rename_project", id, name })
   }, [])
-  /**
-   * Tango forgets a project and removes its own folder of it (refused while sessions start in it);
-   * `workFolder`: a blank project's work folder goes too. "projects" follows.
-   */
-  const deleteProject = useCallback((id: string, workFolder = false) => {
-    post({ type: "delete_project", id, ...(workFolder ? { workFolder } : {}) })
+  /** Tango forgets a project and deletes its own folder of it (refused while sessions start in it); "projects" follows. */
+  const deleteProject = useCallback((id: string) => {
+    post({ type: "delete_project", id })
   }, [])
 
   /** Lists a folder of the project for the Files panel's tree; it lands in dirListings. */

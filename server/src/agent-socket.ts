@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { mkdir, open, readdir, realpath, rm, rmdir, stat } from "node:fs/promises"
+import { mkdir, open, readdir, realpath, rmdir, stat } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { WebSocket } from "ws"
@@ -133,10 +133,10 @@ import { PROJECT_FILES_DIR, ProjectError, folderNameOf, type Project, type Proje
  *                                              open: true, then work in it, in a new session of
  *                                              the agent on screen ("conversation", "cwd")
  *   { type: "rename_project", id, name }       its name; "projects"
- *   { type: "delete_project", id, workFolder? }   forget it and remove Tango's folder of it (the
- *                                              linked folders stay; a blank project's work folder
- *                                              goes with workFolder: true); not while sessions
- *                                              start in its folder; "projects". Worked in it: on
+ *   { type: "delete_project", id }             forget it and delete Tango's folder of it (the
+ *                                              linked folders stay, a blank project's work folder
+ *                                              too); not while sessions start in its folder;
+ *                                              "projects". Worked in it: on
  *                                              to the project of the newest session (as set_cwd)
  *   { type: "add_project_folder", id, path }   a folder the user trusts: its agents may work there
  *                                              too (ACP additionalDirectories); "projects", then
@@ -1793,7 +1793,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       let project: Project | undefined
       try {
         await changeProjects(async () => {
-          project = await projectStore.create(name, linked, parent, { madeLinked: made !== null })
+          project = await projectStore.create(name, linked, parent)
         })
       } catch (error) {
         // The work folder made for it stays only with the project (it is still empty).
@@ -1817,23 +1817,18 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       await changeProjects(() => projectStore.rename(id, name))
     },
 
-    async delete_project({ id, workFolder }) {
-      if (typeof id !== "string" || (workFolder !== undefined && typeof workFolder !== "boolean")) {
-        throw new UserError("Expected { type: 'delete_project', id, workFolder? }")
-      }
+    async delete_project({ id }) {
+      if (typeof id !== "string") throw new UserError("Expected { type: 'delete_project', id }")
       const project = (await projectStore.list()).find((p) => p.id === id)
       if (project && (await sessionStore.list()).some((s) => s.cwd === project.root)) {
         throw new UserError("Delete the project's sessions first")
       }
       await changeProjects(async () => {
         await projectStore.remove(id)
-        // Tango's own folder of it goes (a file someone else put there keeps it). The work folder
-        // Tango made for a blank project goes only when the user asked; any other folder stays.
+        // Tango's own folder of it goes (a file someone else put there keeps it); the linked
+        // folders, a blank project's work folder too, stay.
         if (project?.own) {
           await removeProjectFiles(project.root).catch((error) => console.error("Could not remove the project's folder:", error))
-        }
-        if (workFolder === true && project?.workFolder && path.isAbsolute(project.workFolder) && project.workFolder !== homeDir) {
-          await rm(project.workFolder, { recursive: true, force: true })
         }
       })
       // Worked in it: on to the project used last (of the newest session), else the oldest one.

@@ -46,19 +46,15 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
   delete is refused with "Delete the project's sessions first" (no "or move"). Test for the
   move replaced by one for the new session; 221 of 223 (known Kiro fork test; the flaky "changes:
   live while a reply runs" passed twice alone after).
-- Delete removes Tango's files (user: a deleted project's folders blocked a new one of the same
-  name): `delete_project` removes the project's own folder's `.tango/`, a generated `CLAUDE.md`
-  and the `.claude` links (the links only), and the folder when nothing else is in it
-  (`removeProjectFiles` in project-files.ts); a blank project's work folder (`Project.workFolder`,
-  recorded when Tango makes it) goes only with `workFolder: true`, the delete dialog's unticked
-  "Also delete the work folder …" (user). A new blank project whose folder exists: Create is off
-  and "<folder> exists already. Link it instead" switches to "New project from existing" with that
-  folder. Fixed on the way: a linked folder given with `~` was refused ("Not a folder"). Tests:
-  project-files (removal, links kept, a stranger's file keeps the folder) and the socket test
-  (kept, and deleted with `workFolder`); 222 of 223 (known Kiro fork test). Browser (HOME in
-  `/tmp`): made, deleted keeping the folder, made again by linking it, a second one deleted with
-  its folder; on disk as expected. One console error is left on the first blank project ever:
-  the check lists `~/TangoProjects`, which does not exist yet (400).
+- Delete removes Tango's files (user): `delete_project` deletes the project's own folder in
+  `_projects` (`removeProjectFiles` in project-files.ts: `.tango/`, a generated `CLAUDE.md`, the
+  `.claude` links but never what they point to; the folder when nothing else is in it). Linked
+  folders stay, a blank project's work folder too (user: no option to delete it, and no "link it
+  instead" when a new blank project's folder exists; the server refuses that, "… exists
+  already"). Fixed on the way: a linked folder given with `~` was refused ("Not a folder").
+  Tests: project-files (removal, links' targets kept, a stranger's file keeps the folder) and the
+  socket test; 223 of 224 (known Kiro fork test). Browser (HOME in `/tmp`): two blank projects
+  made and deleted, `_projects` empty after, the work folders kept, no console errors.
 - Next step: PR and merge when the user says so.
 
 ## Next up
