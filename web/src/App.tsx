@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ArrowDownIcon, PanelLeftIcon } from "lucide-react"
 
 import { AgentChoice } from "@/components/agent-choice"
@@ -23,6 +23,7 @@ import { RepoChip, RepoSelect } from "@/components/repo-chip"
 import { FilesChip, FilesPanel } from "@/components/files-panel"
 import { RightBar, type RightPanel } from "@/components/right-bar"
 import { TAB_DRAG_TYPE, TabBar, type TabItem } from "@/components/tab-bar"
+import { TangoSpinner } from "@/components/tango-spinner"
 import { subagentTitle } from "@/components/subagent-card"
 import { CHAT, closeTab, evenSplit, focusPane, hideTab, layoutBoxes, moveTab, newTabs, openTab, paneIds, paneOf, panelTab, resizeSplit, showTab, splitTab, subagentTab, terminalTab, type Divider, type Rect, type Side, type Tab, type TabsState } from "@/lib/tabs"
 import { SessionSidebar } from "@/components/session-sidebar"
@@ -59,6 +60,12 @@ const BAR_HEIGHT = "2.5rem"
 
 /** The smallest width or height a pane can be resized to, in px. */
 const MIN_PANE_PX = 160
+
+/** A conversation renders its last this many items first (see renderFrom in App). */
+const TAIL_ITEMS = 40
+/** Then the earlier ones, this many at a time, every CHUNK_DELAY_MS. */
+const CHUNK_ITEMS = 60
+const CHUNK_DELAY_MS = 16
 
 
 
@@ -173,6 +180,12 @@ export function App() {
   const newestSubagent = subagentList.at(-1)
   const hasPrompts = entries.some((entry) => entry.role === "user" && !entry.choice)
   const shownItems = useMemo(() => groupToolCalls(entries), [entries])
+  // A long conversation renders from its end: the last TAIL_ITEMS first, then the earlier ones
+  // above them, CHUNK_ITEMS at a time, while the view stays where it is (CSS scroll anchoring).
+  // `from` is the first item rendered; -1 until the conversation's first items arrived.
+  const [windowState, setWindowState] = useState({ conversation: agent.conversation, from: -1 })
+  if (windowState.conversation !== agent.conversation) setWindowState({ conversation: agent.conversation, from: -1 })
+  const renderFrom = windowState.from === -1 ? Math.max(0, shownItems.length - TAIL_ITEMS) : windowState.from
   // The last entry that is neither a tool call nor a thought: a run of tool calls after it is
   // still going while the reply runs, and folds once the agent writes after it (ToolGroup).
   const lastText = entries.findLastIndex((entry) => entry.role !== "tool" && entry.role !== "thought")
@@ -431,7 +444,28 @@ export function App() {
   // through it from the top.
   const [reveal, setReveal] = useState({ conversation: agent.conversation, shown: !opening })
   if (reveal.conversation !== agent.conversation) setReveal({ conversation: agent.conversation, shown: !opening })
+  // Replays again (the agent's history replaces the stored copy): hidden again until settled.
+  else if (opening && reveal.shown) setReveal({ ...reveal, shown: false })
   const settling = !reveal.shown
+  // The first items are here (not replaying any more): the window's start stays put from now
+  // on, so new items append, and the earlier ones fill in above once the view shows.
+  if (windowState.from === -1 && shownItems.length > 0 && !opening) {
+    setWindowState({ ...windowState, from: Math.max(0, shownItems.length - TAIL_ITEMS) })
+  }
+  useEffect(() => {
+    if (windowState.from <= 0 || settling || opening) return
+    const timer = setTimeout(
+      () => setWindowState((w) => ({ ...w, from: Math.max(0, w.from - CHUNK_ITEMS) })),
+      CHUNK_DELAY_MS
+    )
+    return () => clearTimeout(timer)
+  }, [windowState.from, settling, opening])
+  // Earlier items added above: at the end, stay there before the page is drawn (scroll anchoring
+  // alone sometimes misses with items whose height is only estimated).
+  useLayoutEffect(() => {
+    const el = conversationRef.current
+    if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
+  }, [renderFrom])
   const settlingRef = useRef(settling)
   useEffect(() => {
     settlingRef.current = settling
@@ -722,8 +756,8 @@ export function App() {
             {/* While an opened history replays out of sight. */}
             {settling && !panelOpen && (
               <div role="status" className="pointer-events-none absolute inset-x-0 top-1/3 flex items-center justify-center gap-2 text-muted-foreground">
-                <Spinner className="size-3.5 motion-reduce:animate-none" aria-hidden />
-                Opening…
+                <TangoSpinner aria-hidden />
+                <span className="shimmer motion-reduce:shimmer-none">Opening…</span>
               </div>
             )}
 
@@ -775,7 +809,7 @@ export function App() {
               )}
               <div ref={contentRef} className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 [&>*]:[content-visibility:auto] [&>*]:[contain-intrinsic-size:auto_80px]">
                 {/* Tool calls in a row show as one collapsed row (lib/tool-groups.ts). */}
-                {shownItems.map((item) => {
+                {shownItems.slice(renderFrom).map((item) => {
                   // Keyed by the first entry, the same for a tool call and the group it becomes when
                   // the next call arrives: the row stays mounted and does not fade in again.
                   const first = item.type === "tools" ? item.indices[0] : item.index

@@ -13,6 +13,7 @@ import { handleAgentSocket } from "./agent-socket.js"
 import { SessionStore } from "./session-store.js"
 import { ChoiceCache, DEFAULT_AGENTS_FILE, DEFAULT_MODELS_FILE } from "./model-cache.js"
 import { SettingsStore } from "./settings-store.js"
+import { TranscriptStore } from "./transcript-store.js"
 import { handleTerminalSocket } from "./terminal.js"
 import { DEFAULT_CONNECTORS, type Connector } from "./connectors.js"
 import { DirectoryError, listDirectories, listFiles } from "./dirs.js"
@@ -49,6 +50,8 @@ export interface ServerOptions {
   homeDir?: string
   /** Where the app settings are kept. Defaults to ~/.tango/settings.json. */
   settingsFile?: string
+  /** Where the sessions' transcripts are kept. Defaults to ~/.tango/transcripts. */
+  transcriptsDir?: string
   /** Where the agents keep their session history, for searching it. Defaults to their own folders. */
   historyRoots?: Partial<HistoryRoots>
 }
@@ -237,6 +240,7 @@ export async function startServer(
   const modelCache = new ChoiceCache(options.modelsFile ?? DEFAULT_MODELS_FILE)
   const agentCache = new ChoiceCache(options.agentsFile ?? DEFAULT_AGENTS_FILE)
   const settingsStore = new SettingsStore(options.settingsFile)
+  const transcriptStore = new TranscriptStore(options.transcriptsDir)
   wss.on("connection", (socket) => {
     handleAgentSocket(socket, {
       connectors,
@@ -245,6 +249,7 @@ export async function startServer(
       modelCache,
       agentCache,
       settingsStore,
+      transcriptStore,
       ...(options.homeDir ? { homeDir: options.homeDir } : {}),
     })
   })

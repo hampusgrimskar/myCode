@@ -35,18 +35,7 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-**Faster session opening** (user, 2026-12-18: opening a session takes long and then scrolls
-from top to bottom). Two PRs: (1) show the history at its end without scrolling, branch
-`fix/open-at-end`; (2) a gzip copy of each transcript in `~/.tango/transcripts/` shown at once,
-the agent loading in the background (see Decisions).
-- Done so far (1): `App.tsx` hides the conversation (`invisible`) while it replays (`opening`)
-  and until its height is the same for 3 frames (at most 30), jumping to the end each frame, then
-  shows it; an "Opening…" spinner shows meanwhile; scroll events and the follow glide are off
-  while it settles. Measured before: Kiro 25 messages 1.2 s then a jump, Kiro 145 messages
-  scrolled down for 200 ms, Claude Code 7 messages glided for about 1 s. After: all three hidden
-  until at the end (end gap 0), shown 50 ms after the height settled (Claude Code at 0.62 s).
-  Typecheck, eslint, build pass; no console errors.
-- Next step: PR for (1); then (2).
+_Nothing in progress._
 
 ## Next up
 
@@ -135,6 +124,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Done
 
+- 2026-12-18: Faster session opening (user: opening took long and then scrolled from top to bottom). PR #110: the history replays out of sight behind an "Opening…" loader (`TangoSpinner`, shimmering text) and shows once its height has settled, already at the end. PR #111: a gzip transcript per session (`server/src/transcript-store.ts`, `~/.tango/transcripts/<connector>/<session>.json.gz`; kept types only, text chunks joined, tool calls in their last state, output cut at 20,000 and diffs at 50,000 characters), saved at each turn end and after each opening, deleted with the session. `open_session` sends it as one `history` message, then `history_shown`, and starts the agent quietly; another number of user messages in the agent's history sends `history_reset` and the agent's history. The client renders the last 40 items first and earlier ones above them 60 at a time. Fixed a scrollbar at the window's edge: `mermaid.render` measured diagrams in a box appended to `<body>` (now a fixed box left of the window, `mermaidMeasureBox` in `rich-blocks.tsx`). Measured: Kiro 25 messages 1.39 s first open, 0.13 s later; a 217-item session shown 50 ms after the click (was about 1.9 s), all items after about 400 ms, no frame away from the end. 218 of 219 tests (known Kiro fork test). Not checked: Electron, a session changed elsewhere with the same number of user messages (old copy shown once).
 - 2026-12-18: Smooth thought lines (user: the brain-icon "Thinking" did not appear smooth like the rest). Entries that join a tool group already on screen rise and fade in (`.chat-enter` per row, `animate` prop of `ToolGroup` from App; the rows a group had when it appeared and replayed histories are not animated). Opened reasoning streams through `useSmoothText`; "Thinking…" fades to "Thought for N s" (`.fade-in`, only for a thought seen thinking). Typecheck, eslint, build pass; checked with a live Claude Code run (rows faded in one by one), a live Kiro run and a replayed session (no animation), no console errors. Not checked: a live thought (neither agent sent reasoning in the test replies). PR #109.
 - 2026-12-18: Tabs, step 2 (user): drag tabs and split panes. A tab is dragged along its bar to reorder it (a line shows where), into another pane, or near an edge of any pane (25 %) to open a new pane on that side, left, right, top or bottom, as often as wanted. The layout is a tree of splits (`Layout` in `lib/tabs.ts`; `splitTab`, `moveTab`, `resizeSplit`, `evenSplit`, `layoutBoxes`); a split in the same direction gets another part; a pane without tabs goes away and its neighbour takes the space. Each pane has its own bar and "+"; new tabs open in the pane clicked last; the chat tab moves like the others (not closable). Every line between panes can be dragged (each part at least 160 px), moved with the arrow keys, double clicked for equal sizes. Contents keep their elements when they move, so terminals and the chat are not restarted. Tabs belong to their session (see Decisions). The right bar marks every shown panel. Typecheck, eslint, build pass; checked in web mode with real mouse drags (reorder, between bars, three panes side by side with the right one split, both kinds of line, closing a pane, two sessions with their own terminals). Not checked: Electron, light and Rounded themes, subagent tabs side by side. PR #108.
 - 2026-12-18: Darcula themes (user): "Darcula" and "Rounded Darcula" in the theme list and Cmd+K. IntelliJ Darcula colours as a `darcula` class on top of `dark` (`index.css`; `baseOf` in `theme-provider.tsx`), and a Darcula Shiki theme (`lib/darcula-shiki-theme.ts`) as a third colour set of the highlighter (`--shiki-darcula`), for code blocks and diffs. The D key goes Darcula to Light to Dark. Typecheck, eslint, build pass; 210 of 211 tests (the known Kiro fork test). Screenshots of both themes with the class set by hand; a Javadoc token gets `#629755` italic. Not verified: saving the theme. The dev server stored and echoed "darcula", but `settings.json` was back to "dark" within seconds while the older installed Tango.app ran (likely it drops the unknown theme). PR #107.

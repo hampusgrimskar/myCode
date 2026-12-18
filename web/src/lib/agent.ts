@@ -416,6 +416,9 @@ type ServerMessage =
   | ({ type: "session" } & SessionInfo)
   | { type: "sessions"; sessions: SavedSession[] }
   | { type: "conversation"; sessionId: string | null }
+  | { type: "history"; messages: ServerMessage[] }
+  | { type: "history_shown" }
+  | { type: "history_reset" }
   | { type: "commands"; commands: Command[] }
   | { type: "plan"; entries: PlanStep[] }
   | { type: "queue"; items: QueuedMessage[] }
@@ -801,9 +804,13 @@ export function useAgent() {
         return known ? { ...prev, [subagent]: { ...known, entries: update(known.entries) } } : prev
       })
     }
-    const onMessage = (event: MessageEvent<string>) => {
-      const message = JSON.parse(event.data) as ServerMessage
+    const onMessage = (event: MessageEvent<string>) => handle(JSON.parse(event.data) as ServerMessage)
+    function handle(message: ServerMessage) {
       switch (message.type) {
+        case "history":
+          // A stored conversation in one message: applied together, so it renders once.
+          for (const item of message.messages) handle(item)
+          break
         case "hello": {
           // The settings of settings.json first: the agent to start with is one of them.
           applyServerSettings(message.settings, true)
@@ -1059,6 +1066,18 @@ export function useAgent() {
           // The session left may still be replying, in the background: that is not this one.
           setRunning(false)
           setStopping(false)
+          break
+        case "history_shown":
+          // An opened session's stored copy is on screen; its agent goes on starting meanwhile.
+          setOpening(false)
+          break
+        case "history_reset":
+          // The agent's history differs from the copy shown (the session was used elsewhere):
+          // it replaces the copy, which replays out of sight like an opened session's history.
+          setEntries([])
+          setSubagents({})
+          knownSubagents.clear()
+          setOpening(true)
           break
         case "cwd":
           // The session restarts in the new folder (the same one, or a new one after a

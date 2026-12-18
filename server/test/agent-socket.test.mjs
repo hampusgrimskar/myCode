@@ -23,6 +23,8 @@ async function open(server) {
     const message = JSON.parse(data.toString())
     if (message.type === "session") c.lastSession = message
     messages.push(message)
+    // A stored transcript: its messages count as sent, as the UI applies them (marked).
+    if (message.type === "history") for (const m of message.messages) messages.push({ ...m, fromHistory: true })
     for (const w of [...waiters]) if (w.check()) waiters.splice(waiters.indexOf(w), 1)
   })
   await new Promise((resolve, reject) => {
@@ -82,6 +84,7 @@ describe("agent socket", () => {
       agentsFile: path.join(state, "tango-agents.json"),
       homeDir: state,
       settingsFile: path.join(state, "tango-settings.json"),
+      transcriptsDir: path.join(state, "transcripts"),
       connectors: [
         { id: "fake", name: "Fake", command: process.execPath, args: [fakeAgent], agentOption: "mode" },
         { id: "missing", name: "Missing", command: "definitely-not-installed-xyz", args: [] },
@@ -1427,6 +1430,65 @@ describe("agent socket", () => {
       assert.match(textOf(c.messages), /selected allow_once/)
       c.socket.close()
     })
+  })
+
+  test("open_session shows the stored transcript at once, then the agent starts out of sight", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "v3" })
+    const { sessionId } = await c.until((m) => m.type === "session")
+    c.prompt("remember me", "v3")
+    await c.until((m) => m.type === "turn_end")
+    c.socket.close()
+
+    const d = await open(server)
+    await d.until((m) => m.type === "sessions")
+    d.messages.length = 0
+    send(d, { type: "open_session", connectorId: "v3", sessionId })
+    await d.until((m) => m.type === "session" && m.sessionId === sessionId)
+    const types = d.messages.map((m) => m.type)
+    // The copy, then the session: the agent's replay is not sent again, nothing replaced.
+    assert.ok(types.indexOf("history_shown") < types.indexOf("session"), types.join(","))
+    assert.ok(!types.includes("history_reset"), types.join(","))
+    const shown = d.messages.find((m) => m.type === "history").messages
+    assert.deepEqual(shown.filter((m) => m.type === "user_text").map((m) => m.text), ["remember me"])
+    assert.ok(!d.messages.some((m) => m.type === "user_text" && !m.fromHistory)) // the replay is not sent
+    assert.match(textOf(shown), /echo: remember me/)
+    d.socket.close()
+  })
+
+  test("open_session: a transcript with fewer user messages than the agent's history is replaced", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "v3" })
+    const { sessionId } = await c.until((m) => m.type === "session")
+    c.prompt("first", "v3")
+    await c.until((m) => m.type === "turn_end")
+    c.socket.close()
+    // As if the session had been used outside Tango: the copy lacks its user message.
+    const { TranscriptStore } = await import("../dist/transcript-store.js")
+    const store = new TranscriptStore(path.join(state, "transcripts"))
+    await store.write("v3", sessionId, [{ type: "agent_text", text: "stale copy" }])
+
+    const d = await open(server)
+    await d.until((m) => m.type === "sessions")
+    d.messages.length = 0
+    send(d, { type: "open_session", connectorId: "v3", sessionId })
+    const reset = () => d.messages.findIndex((m) => m.type === "history_reset")
+    await d.until((m) => m.type === "history_shown" && reset() !== -1 && d.messages.indexOf(m) > reset())
+    const after = d.messages.slice(reset()).find((m) => m.type === "history").messages
+    assert.deepEqual(
+      after.filter((m) => m.type === "user_text").map((m) => m.text.replace(/^<tango-context>[\s\S]*?<\/tango-context>\s*/, "")),
+      ["first"]
+    )
+    // Stored again from the agent's history: the next opening shows it without a reset.
+    d.socket.close()
+    const e = await open(server)
+    await e.until((m) => m.type === "sessions")
+    e.messages.length = 0
+    send(e, { type: "open_session", connectorId: "v3", sessionId })
+    await e.until((m) => m.type === "session" && m.sessionId === sessionId)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.ok(!e.messages.some((m) => m.type === "history_reset"))
+    e.socket.close()
   })
 
   test("open_session: an unknown id, a missing folder or a bad message is an error", async () => {
