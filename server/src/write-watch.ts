@@ -74,3 +74,14 @@ export function watchWrites(root: string): WriteWatch {
     },
   }
 }
+
+/** One watch over several folders (a project's working folder and its linked ones). */
+export function watchAll(roots: string[]): WriteWatch {
+  const watches = [...new Set(roots)].map(watchWrites)
+  return {
+    take: () => watches.flatMap((w) => w.take()),
+    close: () => {
+      for (const w of watches) w.close()
+    },
+  }
+}

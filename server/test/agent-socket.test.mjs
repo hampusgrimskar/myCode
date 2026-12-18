@@ -1847,9 +1847,11 @@ describe("agent socket", () => {
     await rm(workspace, { recursive: true, force: true })
   })
 
-  test("repos: a repository anywhere else joins the conversation when the agent edits a file in it", async () => {
+  test("repos: a repository deep in the project joins the conversation when the agent edits a file in it", async () => {
     const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-plain-")))
-    const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-far-")))
+    // Deeper than the scan for repositories under the folder goes.
+    const far = path.join(folder, "a", "b", "c", "far")
+    await mkdir(far, { recursive: true })
     execFileSync("git", ["-C", far, "init", "--quiet", "--initial-branch=main"])
     const c = await open(server)
     await c.until((m) => m.type === "changes")
@@ -1871,82 +1873,81 @@ describe("agent socket", () => {
     assert.deepEqual(storedRepos(), [far])
     c.socket.close()
     await rm(folder, { recursive: true, force: true })
-    await rm(far, { recursive: true, force: true })
   })
 
-  test("files: what the agent wrote and read, pins, get_file; kept with the session", async () => {
+  test("files: what the agent wrote and read in the project, get_file, list_dir; kept with the session", async () => {
     const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-docs-")))
     const elsewhere = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-notes-")))
-    const source = path.join(elsewhere, "log.txt")
+    const source = path.join(folder, "log.txt")
     await writeFile(source, "error at 12:00\n")
     const c = await open(server)
     await c.until((m) => m.type === "changes")
     send(c, { type: "set_cwd", path: folder })
     await c.until((m) => m.type === "cwd" && m.path === folder)
-    send(c, { type: "start", connectorId: "fake" })
+    send(c, { type: "start", connectorId: "v3" })
     await c.until((m) => m.type === "session")
     const spec = path.join(folder, "spec.md")
     const byPath = (m) => Object.fromEntries((m.files ?? []).map((f) => [f.path, f]))
-    // A file in a repository is the Git panel's: it stays out of "files".
+    // A file in a repository has git's marks: it stays out of "files".
     const repo = path.join(folder, "repo")
     await mkdir(repo)
     execFileSync("git", ["-C", repo, "init", "--quiet", "--initial-branch=main"])
     c.messages.length = 0
-    c.prompt(`write-to ${path.join(repo, "code.ts")}`)
+    c.prompt(`write-to ${path.join(repo, "code.ts")}`, "v3")
     await c.until((m) => m.type === "repos" && m.repos.some((r) => r.root === repo && r.files === 1))
     await c.until((m) => m.type === "turn_end")
     assert.equal(c.messages.some((m) => m.type === "files" && m.files.length > 0), false)
     c.messages.length = 0
-    c.prompt(`write-to ${spec}`)
+    c.prompt(`write-to ${spec}`, "v3")
     const first = byPath(await c.until((m) => m.type === "files" && m.files.length === 1))
     assert.deepEqual(
       [first[spec].name, first[spec].exists, first[spec].size, first[spec].written, first[spec].created],
       ["spec.md", true, 4, true, true]
     )
     await c.until((m) => m.type === "turn_end")
-    // Read by a read tool call; written by a shell heredoc elsewhere.
+    // Read by a read tool call; written by a shell heredoc (seen by the folder's watch).
     c.messages.length = 0
-    c.prompt(`read-file ${source}`)
+    c.prompt(`read-file ${source}`, "v3")
     assert.equal(byPath(await c.until((m) => m.type === "files" && m.files.length === 2))[source].read, true)
     await c.until((m) => m.type === "turn_end")
-    const notes = path.join(elsewhere, "notes.md")
+    const notes = path.join(folder, "notes.md")
     c.messages.length = 0
-    c.prompt(`shell-write ${notes}`)
-    const third = byPath(await c.until((m) => m.type === "files" && m.files.length === 3))
-    // It did not exist when the command started: created.
-    assert.deepEqual([third[notes].written, third[notes].created], [true, true])
+    c.prompt(`shell-write ${notes}`, "v3")
+    assert.equal(byPath(await c.until((m) => m.type === "files" && m.files.length === 3))[notes].written, true)
     await c.until((m) => m.type === "turn_end")
-    // A file a command only names (written before this reply) is not listed.
-    const old = path.join(elsewhere, "old.md")
-    await writeFile(old, "old\n")
-    await utimes(old, new Date(2020, 0, 1), new Date(2020, 0, 1))
+    // Outside the project: not followed.
     c.messages.length = 0
-    c.prompt(`shell-look ${old}`)
+    c.prompt(`write-to ${path.join(elsewhere, "far.md")}`, "v3")
     await c.until((m) => m.type === "turn_end")
+    await new Promise((r) => setTimeout(r, 300))
     assert.equal(c.messages.some((m) => m.type === "files" && m.files.length > 3), false)
 
-    // Pins: a file the user keeps in the list; unpinned, it leaves (it was only pinned).
-    send(c, { type: "pin_file", path: old, pinned: true })
-    assert.equal((await c.until((m) => m.type === "pin_result")).path, old)
-    assert.equal(byPath(await c.until((m) => m.type === "files" && m.files.length === 4))[old].pinned, true)
-    send(c, { type: "pin_file", path: path.join(elsewhere, "missing.md"), pinned: true })
-    assert.match((await c.until((m) => m.type === "pin_result" && m.error)).error, /No file at/)
-    c.messages.length = 0
-    send(c, { type: "pin_file", path: old, pinned: false })
-    await c.until((m) => m.type === "files" && m.files.length === 3)
+    // The tree: a folder of the project, folders first; one elsewhere is refused.
+    send(c, { type: "list_dir", path: folder })
+    const listing = await c.until((m) => m.type === "dir_listing" && m.path === folder)
+    assert.deepEqual(listing.entries.map((e) => [e.name, e.dir]), [["repo", true], ["log.txt", false], ["notes.md", false], ["spec.md", false]])
+    send(c, { type: "list_dir", path: elsewhere })
+    assert.match((await c.until((m) => m.type === "dir_listing" && m.path === elsewhere)).error, /Not a folder of this project/)
 
+    // Any file of the project can be read, not one elsewhere.
     send(c, { type: "get_file", path: spec })
     const content = await c.until((m) => m.type === "file_content" && m.path === spec)
     assert.deepEqual([content.text, content.binary, content.truncated], ["far\n", false, false])
+    const code = path.join(repo, "code.ts")
+    send(c, { type: "get_file", path: code })
+    assert.equal((await c.until((m) => m.type === "file_content" && m.path === code)).error, undefined)
+    send(c, { type: "get_file", path: path.join(elsewhere, "far.md") })
+    assert.match((await c.until((m) => m.type === "file_content" && m.path === path.join(elsewhere, "far.md"))).error, /Not a file of this project/)
     send(c, { type: "get_file", path: "/etc/hosts" })
-    assert.match((await c.until((m) => m.type === "file_content" && m.path === "/etc/hosts")).error, /Not a file of this conversation/)
+    assert.match((await c.until((m) => m.type === "file_content" && m.path === "/etc/hosts")).error, /Not a file of this project/)
 
     // Opened again, the session brings its files back.
+    // (The fake agent's V3 sessions have ids of their own; its other ones repeat across tests.)
     const id = c.lastSession.sessionId
-    send(c, { type: "new_session", connectorId: "fake" })
+    send(c, { type: "new_session", connectorId: "v3" })
     await c.until((m) => m.type === "files" && m.files.length === 0)
     c.messages.length = 0
-    send(c, { type: "open_session", connectorId: "fake", sessionId: id })
+    send(c, { type: "open_session", connectorId: "v3", sessionId: id })
     await c.until((m) => m.type === "files" && m.files.length === 3)
     c.socket.close()
     for (const dir of [folder, elsewhere]) await rm(dir, { recursive: true, force: true })
@@ -1957,9 +1958,9 @@ describe("agent socket", () => {
     ["written in the folder by a relative path", () => ({ file: "notes.md", command: "echo x > notes.md" }), "written"],
     ["written in the folder by a script that does not name it", () => ({ file: "report.csv", command: "python3 report.py" }), "written"],
     ["written in a subfolder by a script", () => ({ file: "out/report.csv", command: "make report" }), "written"],
-    ["written by a command that then failed", (dir, far) => ({ file: path.join(far, "partial.md"), command: `echo x > ${path.join(far, "partial.md")}; false`, fail: true }), "written"],
-    ["written elsewhere by a script and listed by the agent", (dir, far) => ({ file: path.join(far, "dummy"), command: "python3 create.py", reply: listing(path.join(far, "dummy")) }), "written"],
-    ["that is older and listed by the agent", (dir, far) => ({ file: path.join(far, "old.md"), old: true, command: "true", reply: listing(path.join(far, "old.md")) }), "read"],
+    ["written by a command that then failed", () => ({ file: "partial.md", command: "echo x > partial.md; false", fail: true }), "written"],
+    ["written outside the project, also when listed by the agent,", (dir, far) => ({ file: path.join(far, "dummy"), command: "python3 create.py", reply: listing(path.join(far, "dummy")) }), null],
+    ["that is older and listed by the agent", (dir) => ({ file: "old.md", old: true, command: "true", reply: listing(path.join(dir, "old.md")) }), "read"],
     ["written elsewhere and not listed", (dir, far) => ({ file: path.join(far, "unlisted"), command: "python3 create.py" }), null],
     ["listed by the agent that does not exist", (dir, far) => ({ file: path.join(far, "ghost"), missing: true, command: "true", reply: listing(path.join(far, "ghost")) }), null],
   ]) {
@@ -2009,7 +2010,7 @@ describe("agent socket", () => {
     c.socket.close()
   })
 
-  test("repos: a shell command that changes files in a repository elsewhere adds it", async () => {
+  test("repos: a repository outside the project does not join, also when a shell command changes files in it", async () => {
     const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-plain-")))
     const far = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-shell-")))
     const quiet = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-read-")))
@@ -2022,17 +2023,14 @@ describe("agent socket", () => {
     await c.until((m) => m.type === "session")
     c.messages.length = 0
     c.prompt(`shell-in ${far}`)
-    const repos = await c.until((m) => m.type === "repos" && m.repos.some((r) => r.root === far))
-    assert.deepEqual(repos.repos.find((r) => r.root === far).changes.map((f) => f.path), ["shell.txt"])
     await c.until((m) => m.type === "turn_end")
-    // A repository the command only reads from (no changes in it) stays out.
     c.messages.length = 0
     c.prompt(`shell-look ${quiet}`)
     await c.until((m) => m.type === "turn_end")
     c.messages.length = 0
     send(c, { type: "refresh_repos" })
     const after = await c.until((m) => m.type === "repos")
-    assert.ok(after.repos.some((r) => r.root === far))
+    assert.ok(!after.repos.some((r) => r.root === far))
     assert.ok(!after.repos.some((r) => r.root === quiet))
     c.socket.close()
     for (const dir of [folder, far, quiet]) await rm(dir, { recursive: true, force: true, maxRetries: 5 })

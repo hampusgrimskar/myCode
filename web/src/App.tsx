@@ -22,7 +22,7 @@ import { AgentIcon } from "@/components/agent-icon"
 import { highestLimit } from "@/lib/quota"
 import { PromptInput } from "@/components/prompt-input"
 import { RepoChip, RepoSelect } from "@/components/repo-chip"
-import { FilesChip, FilesPanel } from "@/components/files-panel"
+import { FilesPanel, type TreeRoot } from "@/components/files-panel"
 import type { RightPanel } from "@/components/right-bar"
 import { SidePanel, SidePanelToggle, SubagentList, type SideView, type SideViewInfo } from "@/components/side-panel"
 import { TAB_DRAG_TYPE, TabBar, type TabItem } from "@/components/tab-bar"
@@ -204,6 +204,14 @@ export function App() {
   }, [])
   const hasRepo = Boolean(agent.changes) || agent.repos.length > 0
   const filesWritten = agent.workFiles.filter((f) => f.written).length
+  // The Files panel's tree: the project's folder (the working one), then the folders linked to it.
+  const project = cwd ? agent.projects.find((p) => p.root === cwd) : undefined
+  const treeRoots: TreeRoot[] = cwd
+    ? [
+        { path: cwd, label: project?.name ?? (cwd.split("/").filter(Boolean).pop() || cwd), own: true },
+        ...(project?.folders ?? []).map((folder) => ({ path: folder, label: folder.split("/").filter(Boolean).pop() || folder, own: false })),
+      ]
+    : []
   // The newest subagent: the right bar's button opens it.
   const newestSubagent = subagentList.at(-1)
   const hasPrompts = entries.some((entry) => entry.role === "user" && !entry.choice)
@@ -235,7 +243,7 @@ export function App() {
     tab.kind === "git"
       ? hasRepo
       : tab.kind === "files"
-        ? agent.workFiles.length > 0
+        ? cwd !== null
         : tab.kind === "outline"
           ? hasPrompts
           : tab.kind === "subagent"
@@ -375,8 +383,8 @@ export function App() {
     ...(hasRepo
       ? [{ id: "git" as const, hint: changedCount > 0 ? `${changedCount} changed file${changedCount === 1 ? "" : "s"} · history · stash` : "Changes, history and stash", badge: changedCount }]
       : []),
-    ...(agent.workFiles.length > 0
-      ? [{ id: "files" as const, hint: `${filesWritten} written · ${agent.workFiles.length - filesWritten} read or pinned`, badge: filesWritten }]
+    ...(cwd !== null
+      ? [{ id: "files" as const, hint: filesWritten > 0 ? `The project's files · ${filesWritten} written by the agent` : "The project's files", badge: filesWritten }]
       : []),
     ...(hasPrompts ? [{ id: "outline" as const, hint: "The prompts of this conversation (Alt+↑ / ↓)" }] : []),
     ...(subagentList.length > 0
@@ -443,7 +451,7 @@ export function App() {
     const available =
       action === "terminal" ||
       (action === "git" && hasRepo) ||
-      (action === "files" && agent.workFiles.length > 0) ||
+      (action === "files" && cwd !== null) ||
       (action === "outline" && hasPrompts) ||
       (action === "subagent" && Boolean(newestSubagent))
     if (!available) return
@@ -1261,16 +1269,16 @@ export function App() {
               ))}
             {sideView === "files" && (
                     <FilesPanel
+                      // Another project: the tree starts over.
+                      key={cwd ?? ""}
+                      roots={treeRoots}
+                      listings={agent.dirListings}
+                      onList={agent.requestDir}
                       files={agent.workFiles}
+                      repos={agent.repos}
                       cwd={cwd}
-                      entries={entries}
-                      subagents={agent.subagents}
-                      running={running}
-                      seen={agent.seenChanges}
                       onOpen={openFile}
                       shown={shownFile}
-                      onPin={agent.pinFile}
-                      pinResult={agent.pinResult}
                       onMention={(text) => setPromptInsert((prev) => ({ text, count: (prev?.count ?? 0) + 1 }))}
                     />
                 )}
@@ -1348,9 +1356,6 @@ export function App() {
           )}
           {hasRepo && (
             <RepoChip repos={agent.repos} open={sidePanelOpen && sideView === "git"} onToggle={() => togglePanel("git")} />
-          )}
-          {filesWritten > 0 && (
-            <FilesChip files={agent.workFiles} open={sidePanelOpen && sideView === "files"} onToggle={() => togglePanel("files")} />
           )}
         </>
       }

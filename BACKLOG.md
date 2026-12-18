@@ -115,6 +115,25 @@ undone; a project cannot be deleted while sessions start in it.
   the repo, nothing written into the repo. Browser (server with HOME in `/tmp`): the menu item,
   the dialog text, the project in `~/TangoProjects/repo` with the folder linked, no console
   errors.
+- Step 4 (uncommitted): the Files panel is a tree of the project's folders (its own and the
+  linked ones; `components/files-panel.tsx`, the old list and `lib/change-origin.ts` are gone).
+  Folders are listed when opened (user: on demand) with the new socket message `list_dir`
+  (`dir_listing`, folders first, 2000 entries at most), and again after each change the agent or
+  git reports; everything shows, git-ignored files too (user), but `.git` and `.DS_Store`. Marks:
+  git's in a repository (A new or untracked, M changed, from "repos"), the agent's outside git (A
+  created, M written, R read, from "files"); a folder with changes in it gets a dot. A click opens
+  the file in the preview tab, a double click in its own; hover: mention, copy path, open (desktop).
+  Server: `get_file` and `list_dir` take any file or folder of the project on screen (its working
+  folder and linked folders, by real path, so a link out is refused), also before an agent
+  started; files outside the project are no longer followed: the command paths
+  (`command-paths.ts` and its test deleted), the repositories elsewhere a command or edit
+  touched, files listed elsewhere in a ```files block; pins (`pin_file`) removed; the write
+  watch covers the linked folders too (`watchAll`). The "written outside git" chip above the
+  prompt is gone; the Files view shows whenever there is a working folder. Tests changed (the
+  files test uses the V3 fake agent: the plain one's session ids repeat across tests); 225 of 226
+  (known Kiro fork test). Browser (server with HOME in `/tmp`): a project with a repo linked, the
+  tree with both roots, `node_modules` listed, `src/main.ts` M and `src/new.ts` A, a click opened
+  the file in a tab, no console errors.
 - A folder of many repos (user: link repos one by one): only a linked folder's own
   `AGENTS.md`, `CLAUDE.md` and `.claude` are used, not those of the repos inside it, though the
   agents can work in all of them. A warning in the trust prompt was built and removed again
@@ -138,9 +157,9 @@ undone; a project cannot be deleted while sessions start in it.
 - Projects made before the new model (a user's folder as their root, from `ensure` for older
   sessions) stay as they are; to decide later: convert them (own folder, the old root linked,
   sessions moved) or leave them.
-- Step 4: the Files view becomes a file explorer of the project's folders, with the files the
-  agent changed marked; drop the tracking of files outside the project (command paths, the
-  "outside git" list).
+- The files note (`server/prompts/files-note.md`) still asks the agent to list files written
+  outside the working folder in a ```files block; those are no longer shown (step 4). Reword it
+  for the project's folders, or drop it with the block, since the watch covers them all.
 - The Git view's repo picker lists the project's repos (the root's and those in extra folders).
 - Rename and delete a project in the UI (the server has `rename_project` and `delete_project`).
 - Moving a session to another project: the picker calls `set_cwd`, which moves an open session;

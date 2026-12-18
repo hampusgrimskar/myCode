@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { open, stat } from "node:fs/promises"
+import { open, readdir, realpath, stat } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { WebSocket } from "ws"
@@ -17,7 +17,7 @@ import { publicConnector, type Connector } from "./connectors.js"
 import { DirectoryError, resolveDirectory } from "./dirs.js"
 import { layoutGraph } from "./graph.js"
 import { FILES_NOTE, filesFromReply } from "./reply-files.js"
-import { watchWrites, type WriteWatch } from "./write-watch.js"
+import { watchAll, type WriteWatch } from "./write-watch.js"
 import { titleFromReply } from "./reply-title.js"
 import { previewFromReply } from "./reply-preview.js"
 import {
@@ -36,7 +36,6 @@ import {
   gitPull,
   gitPush,
   gitRemoteBranches,
-  gitRepoAt,
   gitRepoOf,
   gitRepoRoot,
   gitRepoSummary,
@@ -50,7 +49,6 @@ import {
   type RepoSummary,
 } from "./git.js"
 import type { ToolCallInfo } from "./tool-calls.js"
-import { commandPaths } from "./command-paths.js"
 import type { SessionStore, WorkFile } from "./session-store.js"
 import type { ChoiceCache } from "./model-cache.js"
 import type { AppSettings, SettingsStore } from "./settings-store.js"
@@ -85,11 +83,12 @@ import { ProjectError, type Project, type ProjectStore } from "./project-store.j
  *   { type: "get_diff", path, repo? }          the diff of a changed file of the panel's repository,
  *                                              or of `repo` (a root of "repos"; the answer names it
  *                                              too) (handled at once, also while a reply runs)
- *   { type: "get_file", path }                 the text of a file of "files" (at most 512 KB); the
- *                                              answer is "file_content" (at once)
- *   { type: "pin_file", path, pinned }         keep a file (absolute, ~/ or relative to the folder)
- *                                              in "files", or no longer; answered with "pin_result"
- *                                              { path } or { path, error }, then "files" (at once)
+ *   { type: "get_file", path }                 the text of a file of the project's folders or of
+ *                                              "files" (at most 512 KB); the answer is
+ *                                              "file_content" (at once)
+ *   { type: "list_dir", path }                 a folder of the project's folders (the working one
+ *                                              and the linked ones, also by real path): the answer
+ *                                              is "dir_listing" (at once)
  *   { type: "refresh_changes" }                send "changes" again (at once)
  *   { type: "select_repo", root }              point the Git panel (changes, diffs, history,
  *                                              stash, branch, commit, ...) at this repository of
@@ -274,16 +273,19 @@ import { ProjectError, type Project, type ProjectStore } from "./project-store.j
  *                                              the root of the folder's own repository (null: the
  *                                              folder is in none). Sent when it
  *                                              differs, after each lookup of "changes"
- *   { type: "files", files }                   the conversation's files outside git (the Files panel;
- *                                              files in a repository are in "repos"):
+ *   { type: "files", files }                   the files of the project's folders outside git that
+ *                                              its agent wrote or read (the Files panel's marks;
+ *                                              files in a repository have git's, in "repos"):
  *                                              [{ path, name, dir, exists, size, mtime, written?,
- *                                              created?, read?, pinned? }]: files its agent wrote
- *                                              (edit tool calls; files a shell command names that
- *                                              were written during the reply) or read (read tool
- *                                              calls), and files the user pinned
+ *                                              created?, read? }]: edit and read tool calls, files
+ *                                              seen written in the folders during a reply, and
+ *                                              those listed in a ```files block
  *                                              (StoredSession.files). Sent when it differs: after
  *                                              each lookup of "changes", and when one is added
  *   { type: "file_content", path, text, binary, truncated }   answer to get_file; or { path, error }
+ *   { type: "dir_listing", path, entries: [{ name, dir, link? }], truncated }   answer to list_dir,
+ *                                              folders first; .git and .DS_Store left out; or
+ *                                              { path, error }
  *   { type: "git", branch, branches, remoteBranches, sync }   git branch of the directory
  *                                              (short hash when detached, null outside a repo),
  *                                              its local branches, the remote branches without a
@@ -355,7 +357,7 @@ export type ClientMessage =
   | { type: "push" }
   | { type: "get_diff"; path: string; repo?: string }
   | { type: "get_file"; path: string }
-  | { type: "pin_file"; path: string; pinned: boolean }
+  | { type: "list_dir"; path: string }
   | { type: "refresh_changes" }
   | { type: "select_repo"; root: string }
   | { type: "refresh_repos" }
@@ -501,6 +503,10 @@ function sameFolders(a: unknown, b: string[]) {
 
 /** A conversation's Files panel lists at most this many files. */
 const MAX_WORK_FILES = 500
+/** The Files panel's tree lists at most this many entries of a folder. */
+const MAX_DIR_ENTRIES = 2000
+/** Left out of the tree, as in VS Code (everything else shows, git-ignored files too). */
+const HIDDEN_ENTRIES = new Set([".git", ".DS_Store"])
 /** The Files panel shows at most this much of a file. */
 const MAX_FILE_BYTES = 512 * 1024
 
@@ -586,7 +592,6 @@ function readWorkFiles(value: unknown): Map<string, WorkFile> {
               ...(entry.written === true ? { written: true } : {}),
               ...(entry.created === true ? { created: true } : {}),
               ...(entry.read === true ? { read: true } : {}),
-              ...(entry.pinned === true ? { pinned: true } : {}),
             }
           : null
     if (file && path.isAbsolute(file.path) && files.size < MAX_WORK_FILES) files.set(file.path, file)
@@ -760,31 +765,17 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       slot.files.set(file, next)
       filesChanged = true
     }
+    // Only the project's folders count: what the agent does elsewhere is not followed.
     for (const { file, created } of writtenPaths(call, base)) {
+      if (!(await inProject(file, slot))) continue
       const root = await rootOf(path.dirname(file), () => gitRepoOf(file))
       add(root)
-      // Files in a repository are the Git panel's; the Files panel has the others.
+      // Files in a repository have git's marks (the Git panel); the Files panel marks the others.
       if (!root) mark(file, { written: true, created: created || slot.missing.delete(file) })
     }
     for (const file of readPaths(call, base)) {
+      if (!(await inProject(file, slot))) continue
       if (!(await rootOf(path.dirname(file), () => gitRepoOf(file)))) mark(file, { read: true })
-    }
-    // A shell command may change files anywhere: the repositories of the absolute paths it names
-    // join when they have uncommitted changes (one it only read from would be noise); a file it
-    // names outside git joins the working set when it was written during this reply.
-    if (call.command) {
-      for (const target of commandPaths(call.command)) {
-        const root = await rootOf(target, gitRepoAt)
-        const info = await stat(target).catch(() => null)
-        if (!root && info?.isFile() && info.mtimeMs >= slot.turnStarted - 1000) {
-          // Created: missing when the command started, or born during this reply (where the file
-          // system keeps a birth time; the command may have run before that check).
-          const born = info.birthtimeMs > 0 && info.birthtimeMs >= slot.turnStarted - 1000
-          mark(target, { written: true, created: slot.missing.delete(target) || born })
-        }
-        if (!root || slot.repos.includes(root)) continue
-        if (((await gitRepoSummary(root))?.files ?? 0) > 0) add(root)
-      }
     }
     if (!reposAdded && !filesChanged) return
     await storeWork(slot)
@@ -800,22 +791,15 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
    * unmodified counts as read, and a path with no file is dropped.
    */
   async function noteFiles(slot: Slot, paths: string[], listed = false) {
-    let reposAdded = false
     let filesChanged = false
     for (const file of paths) {
+      if (!(await inProject(file, slot))) continue
       const info = await stat(file).catch(() => null)
       if (!info?.isFile()) continue
       const written = info.mtimeMs >= slot.turnStarted - 1000
       if (!written && !listed) continue
-      const root = await gitRepoOf(file)
-      if (root) {
-        // The Git panel's. A repository elsewhere joins when the agent changed a file in it.
-        if (listed && written && !slot.repos.includes(root) && ((await gitRepoSummary(root))?.files ?? 0) > 0) {
-          slot.repos.push(root)
-          reposAdded = true
-        }
-        continue
-      }
+      // A file in a repository has git's marks.
+      if (await gitRepoOf(file)) continue
       const known = slot.files.get(file)
       if (!known && slot.files.size >= MAX_WORK_FILES) continue
       const next: WorkFile = { ...(known ?? { path: file }) }
@@ -827,11 +811,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       slot.files.set(file, next)
       filesChanged = true
     }
-    if (!reposAdded && !filesChanged) return
+    if (!filesChanged) return
     await storeWork(slot)
-    if (slot !== view) return
-    if (reposAdded) void sendRepos()
-    if (filesChanged) void sendFiles()
+    if (slot === view) void sendFiles()
   }
 
   /**
@@ -840,10 +822,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
    */
   async function noteMissing(slot: Slot, call: ToolCallInfo) {
     const base = slot.session?.cwd ?? cwd
-    const targets = [
-      ...(call.kind === "edit" && call.path ? [path.resolve(base, call.path)] : []),
-      ...(call.command ? commandPaths(call.command) : []),
-    ]
+    const targets = call.kind === "edit" && call.path ? [path.resolve(base, call.path)] : []
     for (const target of targets) {
       if (slot.missing.has(target) || slot.files.get(target)?.written) continue
       if (!(await stat(target).catch(() => null))) slot.missing.add(target)
@@ -889,9 +868,11 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       do {
         filesAgain = false
         const slot = view
-        // Older working sets may hold files in a repository: those stay out (unless pinned).
+        // Older working sets may hold files in a repository, or outside the project: those stay out.
         const kept = await Promise.all(
-          [...(slot?.files.values() ?? [])].map(async (f) => (f.pinned || !(await repoOfFile(f.path)) ? f : null))
+          [...(slot?.files.values() ?? [])].map(async (f) =>
+            slot && !(await repoOfFile(f.path)) && (await inProject(f.path, slot)) ? f : null
+          )
         )
         const files = await Promise.all(kept.filter((f): f is WorkFile => f !== null).map(workFile))
         if (slot !== view || socket.readyState !== socket.OPEN) continue
@@ -907,42 +888,59 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
   }
 
-  /** pin_file: the user keeps a file in the Files panel (or no longer does). */
-  async function pinFile(file: unknown, pinned: unknown) {
-    const slot = view
-    if (!slot || typeof file !== "string" || typeof pinned !== "boolean") {
-      send({ type: "pin_result", error: "Expected { type: 'pin_file', path, pinned }" })
-      return
-    }
-    const target = file.startsWith("~/") ? path.join(homeDir, file.slice(2)) : path.resolve(slot.session?.cwd ?? cwd, file)
-    const known = slot.files.get(target)
-    if (pinned) {
-      const info = await stat(target).catch(() => null)
-      if (!info?.isFile()) {
-        send({ type: "pin_result", path: file, error: `No file at ${target}` })
-        return
-      }
-      if (!known && slot.files.size >= MAX_WORK_FILES) {
-        send({ type: "pin_result", path: file, error: "Too many files in this conversation" })
-        return
-      }
-      slot.files.set(target, { ...(known ?? { path: target }), pinned: true })
-    } else if (known) {
-      const { pinned: _, ...rest } = known
-      // A file that is only pinned leaves the list.
-      if (rest.written || rest.read) slot.files.set(target, rest)
-      else slot.files.delete(target)
-    }
-    send({ type: "pin_result", path: target })
-    await storeWork(slot)
-    await sendFiles()
+  /** `file` is `root` or in it. */
+  const within = (file: string, root: string) => file === root || file.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
+
+  /**
+   * The file is in a folder of the slot's project: its working folder or a linked one. By its
+   * path as given or its real path (a lenient test, for the files the agent names).
+   */
+  async function inProject(file: string, slot: Slot) {
+    const roots = [slot.session?.cwd ?? cwd, ...slot.folders]
+    const real = await realpath(file).catch(() => file)
+    const realRoots = await Promise.all(roots.map((r) => realpath(r).catch(() => r)))
+    return [...roots, ...realRoots].some((root) => within(file, root) || within(real, root))
   }
 
-  /** A file of the working set as text, for the Files panel (only those: the path comes from the UI). */
+  /** The UI may see this path: it is in a folder of the project on screen, also by its real path (a link out is not). */
+  async function shownInProject(file: string) {
+    if (!path.isAbsolute(file)) return false
+    // Also before an agent started: the project of the working folder.
+    const roots = await Promise.all([cwd, ...(await projectFolders(cwd))].map((r) => realpath(r).catch(() => r)))
+    const real = await realpath(file).catch(() => null)
+    return real !== null && roots.some((root) => within(real, root))
+  }
+
+  /** list_dir: one folder of the project for the Files panel's tree, folders first. */
+  async function sendDirListing(dir: unknown) {
+    const base = { type: "dir_listing", path: dir }
+    try {
+      if (typeof dir !== "string" || !(await shownInProject(dir))) throw new Error("Not a folder of this project")
+      const all = await readdir(dir, { withFileTypes: true })
+      const shown = all.filter((e) => !HIDDEN_ENTRIES.has(e.name))
+      const entries = await Promise.all(
+        shown.slice(0, MAX_DIR_ENTRIES).map(async (entry) => {
+          // A link: what it points at (a folder opens like one).
+          const info = entry.isSymbolicLink() ? await stat(path.join(dir, entry.name)).catch(() => null) : null
+          const isDir = info ? info.isDirectory() : entry.isDirectory()
+          return { name: entry.name, dir: isDir, ...(entry.isSymbolicLink() ? { link: true } : {}) }
+        })
+      )
+      entries.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name))
+      send({ ...base, entries, truncated: shown.length > MAX_DIR_ENTRIES })
+    } catch (error) {
+      const missing = (error as NodeJS.ErrnoException)?.code === "ENOENT"
+      send({ ...base, error: missing ? "The folder no longer exists." : error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  /** A file of the project, or of the working set, as text for a file tab (the path comes from the UI). */
   async function sendFileContent(file: unknown) {
     const base = { type: "file_content", path: file }
     try {
-      if (typeof file !== "string" || !view?.files.has(file)) throw new Error("Not a file of this conversation")
+      if (typeof file !== "string" || !(view?.files.has(file) || (await shownInProject(file)))) {
+        throw new Error("Not a file of this project")
+      }
       const handle = await open(file, "r")
       try {
         const buffer = Buffer.alloc(MAX_FILE_BYTES + 1)
@@ -1552,7 +1550,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   async function reply(slot: Slot, active: AgentSession, first: { text: string; images: Image[] }) {
     /** The opening of the latest reply with prose, for the session list. */
     let preview: string | null = null
-    const watch = watchWrites(active.cwd)
+    // The project's folders: the working one and the linked ones.
+    const watch = watchAll([active.cwd, ...slot.folders])
     slot.watch = watch
     try {
       let next: { text: string; images: Image[] } | undefined = first
@@ -2105,8 +2104,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       void sendFileContent(message.path)
       return
     }
-    if (message?.type === "pin_file") {
-      void pinFile(message.path, message.pinned)
+    if (message?.type === "list_dir") {
+      void sendDirListing(message.path)
       return
     }
     if (message?.type === "get_log") {

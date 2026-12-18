@@ -244,7 +244,23 @@ export interface RepoInfo {
   changes: ChangedFile[]
 }
 
-/** A file of the conversation's working set (the Files panel; the server's "files"). */
+/** One entry of a folder in the Files panel's tree (the server's "dir_listing"). */
+export interface DirEntry {
+  name: string
+  dir: boolean
+  /** A symbolic link (to what `dir` says). */
+  link?: boolean
+}
+
+/** A folder of the project, as the tree shows it; `error` when it could not be read. */
+export interface DirListing {
+  path: string
+  entries: DirEntry[]
+  truncated: boolean
+  error?: string
+}
+
+/** A file of the project the agent wrote or read, outside git (the Files panel's marks; the server's "files"). */
 export interface WorkFile {
   /** Absolute. */
   path: string
@@ -259,8 +275,6 @@ export interface WorkFile {
   created?: boolean
   /** The agent read it. */
   read?: boolean
-  /** The user keeps it in the list. */
-  pinned?: boolean
 }
 
 /** The text of such a file (get_file). */
@@ -451,7 +465,7 @@ type ServerMessage =
   | { type: "changes"; repo?: string | null; files: ChangedFile[] | null; truncated: boolean }
   | { type: "repos"; repos: RepoInfo[]; selected: string | null; folderRepo?: string | null }
   | { type: "files"; files: WorkFile[] }
-  | { type: "pin_result"; path?: string; error?: string }
+  | { type: "dir_listing"; path: string; entries?: DirEntry[]; truncated?: boolean; error?: string }
   | { type: "file_content"; path: string; text?: string; binary?: boolean; truncated?: boolean; error?: string }
   | { type: "branch_result"; branch?: string; error?: string }
   | { type: "commit_result"; hash?: string; subject?: string; error?: string }
@@ -743,10 +757,8 @@ export function useAgent() {
   const [fileContents, setFileContents] = useState<Record<string, FileContentInfo>>({})
   /** The files' mtimes in the last "files" message, to drop texts that are out of date. */
   const workMtimes = useRef<Map<string, number | null>>(new Map())
-  /** How the last pin of a file by path went. */
-  const [pinResult, setPinResult] = useState<{ status: "idle" | "working" | "done" | "error"; error?: string }>({
-    status: "idle",
-  })
+  /** The folders of the project the Files panel's tree has listed, by path. */
+  const [dirListings, setDirListings] = useState<Record<string, DirListing>>({})
   /** Files Tango saw change while the agent replied (shell commands too), by fileKey. */
   const [seenChanges, setSeenChanges] = useState<Record<string, SeenChange>>({})
   /** Each file's state in the last "repos" message, to tell which changed. */
@@ -1035,8 +1047,16 @@ export function useAgent() {
           })
           break
         }
-        case "pin_result":
-          setPinResult(message.error ? { status: "error", error: message.error } : { status: "done" })
+        case "dir_listing":
+          setDirListings((prev) => ({
+            ...prev,
+            [message.path]: {
+              path: message.path,
+              entries: message.entries ?? [],
+              truncated: message.truncated ?? false,
+              error: message.error,
+            },
+          }))
           break
         case "file_content":
           setFileContents((prev) => ({
@@ -1093,6 +1113,7 @@ export function useAgent() {
           workMtimes.current = new Map()
           setWorkFiles([])
           setFileContents({})
+          setDirListings({})
           repoSignatures.current = null
           // The session left may still be replying, in the background: that is not this one.
           setRunning(false)
@@ -1116,6 +1137,7 @@ export function useAgent() {
           setCwdState(message.path)
           folder = message.path
           setFileContents({})
+          setDirListings({})
           repoSignatures.current = null
           // Another repository: its changes are reported next.
           changesRef.current = null
@@ -1541,14 +1563,14 @@ export function useAgent() {
     post({ type: "select_repo", root })
   }, [])
 
-  /** The text of a file of the working set; it lands in fileContents. */
+  /** The text of a file of the project; it lands in fileContents. */
   const requestFile = useCallback((path: string) => {
     post({ type: "get_file", path })
   }, [])
 
-  /** Keeps a file in the Files panel (path: absolute, ~/ or relative to the folder), or no longer. */
-  const pinFile = useCallback((path: string, pinned: boolean) => {
-    if (post({ type: "pin_file", path, pinned })) setPinResult({ status: "working" })
+  /** Lists a folder of the project for the Files panel's tree; it lands in dirListings. */
+  const requestDir = useCallback((path: string) => {
+    post({ type: "list_dir", path })
   }, [])
 
   /** Looks for repositories under the folder again; "repos" follows. */
@@ -1650,8 +1672,8 @@ export function useAgent() {
     workFiles,
     fileContents,
     requestFile,
-    pinFile,
-    pinResult,
+    dirListings,
+    requestDir,
     touched,
     diff,
     commit,
