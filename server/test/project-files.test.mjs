@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
-import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, writeFile } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { after, before, describe, test } from "node:test"
 
-import { GENERATED_MARK, writeProjectFiles } from "../dist/project-files.js"
+import { GENERATED_MARK, removeProjectFiles, writeProjectFiles } from "../dist/project-files.js"
 
 describe("project files", () => {
   let dir
@@ -58,6 +58,20 @@ describe("project files", () => {
     assert.ok((await lstat(path.join(root, ".claude", "agents", "mine.md"))).isFile())
     assert.equal(await readFile(path.join(root, "CLAUDE.md"), "utf8"), "My own CLAUDE.md.\n")
     assert.doesNotMatch(await readFile(path.join(root, ".tango", "linked-instructions.md"), "utf8"), /mvn/)
+  })
+
+  test("removed with the project: Tango's files and links, not what the links point to; a file of someone else's keeps the folder", async () => {
+    const other = path.join(dir, "other-project")
+    await mkdir(other)
+    await writeProjectFiles({ ...project([repo]), root: other }, [repo])
+    assert.equal(await removeProjectFiles(other), true)
+    await assert.rejects(lstat(other))
+    assert.ok((await lstat(path.join(repo, ".claude", "agents", "reviewer.md"))).isFile())
+    await mkdir(other)
+    await writeProjectFiles({ ...project([repo]), root: other }, [repo])
+    await writeFile(path.join(other, "notes.md"), "mine\n")
+    assert.equal(await removeProjectFiles(other), false)
+    assert.deepEqual(await readdir(other), ["notes.md"])
   })
 
   test("nothing is written for a project whose root is the user's folder", async () => {

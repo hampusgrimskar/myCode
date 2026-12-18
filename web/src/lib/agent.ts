@@ -67,7 +67,7 @@ export interface Project {
   root: string
   /** More folders the user trusts (absolute). */
   folders: string[]
-  /** Tango made the root folder (an empty project, under ~/.tango/projects). */
+  /** Tango made the root folder (Tango's files for the project). */
   own?: boolean
   createdAt: string
 }
@@ -546,7 +546,7 @@ export type ChatEntry = (
 export type Status = "connecting" | "connected" | "offline" | "no token"
 
 /**
- * The notes the server puts before a prompt: after a session moved to another folder, and after
+ * The notes the server puts before a prompt: after a session moved to another folder (older ones), and after
  * the user committed from the Changes panel (folderNote and commitNote in
  * server/src/agent-socket.ts); hidden when the history is replayed.
  */
@@ -1572,7 +1572,7 @@ export function useAgent() {
   const renameProject = useCallback((id: string, name: string) => {
     post({ type: "rename_project", id, name })
   }, [])
-  /** Tango forgets a project (refused while sessions start in it); "projects" follows. */
+  /** Tango forgets a project and deletes its own folder of it (refused while sessions start in it); "projects" follows. */
   const deleteProject = useCallback((id: string) => {
     post({ type: "delete_project", id })
   }, [])

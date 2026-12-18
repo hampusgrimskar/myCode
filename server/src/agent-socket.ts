@@ -52,7 +52,7 @@ import type { SessionStore, WorkFile } from "./session-store.js"
 import type { ChoiceCache } from "./model-cache.js"
 import type { AppSettings, SettingsStore } from "./settings-store.js"
 import { compactTranscript, userTurns, type TranscriptStore } from "./transcript-store.js"
-import { writeProjectFiles } from "./project-files.js"
+import { removeProjectFiles, writeProjectFiles } from "./project-files.js"
 import { PROJECT_FILES_DIR, ProjectError, folderNameOf, type Project, type ProjectStore } from "./project-store.js"
 
 /**
@@ -65,9 +65,9 @@ import { PROJECT_FILES_DIR, ProjectError, folderNameOf, type Project, type Proje
  *                                              the agent takes them
  *   { type: "set_option", optionId, value }    pick a value of one of the session's options;
  *                                              answered with "session" (also after an error)
- *   { type: "set_cwd", path }                  change the working directory: the open session
- *                                              continues there if the agent can open sessions,
- *                                              otherwise a new one starts ("conversation")
+ *   { type: "set_cwd", path }                  change the working directory (another project): a
+ *                                              new session of the same agent starts there
+ *                                              ("conversation"); the open one stays in its folder
  *   { type: "new_session", connectorId }       start a new conversation (keeps the option values)
  *   { type: "switch_branch", branch }          git switch to a local branch of the directory, or
  *                                              to a remote one ("origin/feat"): a local branch
@@ -133,8 +133,10 @@ import { PROJECT_FILES_DIR, ProjectError, folderNameOf, type Project, type Proje
  *                                              open: true, then work in it, in a new session of
  *                                              the agent on screen ("conversation", "cwd")
  *   { type: "rename_project", id, name }       its name; "projects"
- *   { type: "delete_project", id }             forget it (its folders stay); not while sessions
- *                                              start in its folder; "projects". Worked in it: on
+ *   { type: "delete_project", id }             forget it and delete Tango's folder of it (the
+ *                                              linked folders stay, a blank project's work folder
+ *                                              too); not while sessions start in its folder;
+ *                                              "projects". Worked in it: on
  *                                              to the project of the newest session (as set_cwd)
  *   { type: "add_project_folder", id, path }   a folder the user trusts: its agents may work there
  *                                              too (ACP additionalDirectories); "projects", then
@@ -1738,23 +1740,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         if (resume) await ensureSession(resume)
         return
       }
-      // Same connector, agent and model in the new folder, so the pickers do not reset.
-      if (previous.canLoad) {
-        // The same conversation continues in the new folder; it is remembered for next time.
-        try {
-          const log = view?.log ?? []
-          const next = await ensureSession(previous.connector.id, previous.id, true)
-          // The same conversation: what is on screen stays (it was not sent again).
-          if (view) view.log = log
-          await sessionStore.update(previous.connector.id, previous.id, { cwd })
-          await sendSessions()
-          await restoreSelection(previous, next)
-          return
-        } catch (error) {
-          if (error instanceof UserError) throw error
-          // Could not reopen it here: start a new one instead.
-        }
-      }
+      // A session stays in its project (its folders and instructions are that project's): another
+      // folder starts a new session, with the same connector, agent and model, so the pickers do
+      // not reset.
       endSession()
       send({ type: "conversation", sessionId: null })
       await restoreSelection(previous, await ensureSession(previous.connector.id))
@@ -1783,10 +1771,11 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       const parent =
         projectsFolder === undefined ? undefined : projectsFolder.startsWith("~") ? path.join(os.homedir(), projectsFolder.slice(1)) : projectsFolder
       // A blank project: its work folder is made in `location`, named as the project, and linked.
-      let linked = folder
+      const home = (p: string) => (p === "~" || p.startsWith("~/") ? path.join(homeDir, p.slice(1)) : p)
+      let linked = folder === undefined ? undefined : home(folder)
       let made: string | null = null
       if (location !== undefined) {
-        const base = location === "~" || location.startsWith("~/") ? path.join(homeDir, location.slice(1)) : location
+        const base = home(location)
         // The projects folder is made with the first project in it.
         if (path.resolve(base) === path.resolve(parent ?? projectStore.folder)) await mkdir(base, { recursive: true })
         if (!path.isAbsolute(base) || !(await stat(base).then((s) => s.isDirectory(), () => false))) {
@@ -1832,9 +1821,16 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       if (typeof id !== "string") throw new UserError("Expected { type: 'delete_project', id }")
       const project = (await projectStore.list()).find((p) => p.id === id)
       if (project && (await sessionStore.list()).some((s) => s.cwd === project.root)) {
-        throw new UserError("Delete or move the project's sessions first")
+        throw new UserError("Delete the project's sessions first")
       }
-      await changeProjects(() => projectStore.remove(id))
+      await changeProjects(async () => {
+        await projectStore.remove(id)
+        // Tango's own folder of it goes (a file someone else put there keeps it); the linked
+        // folders, a blank project's work folder too, stay.
+        if (project?.own) {
+          await removeProjectFiles(project.root).catch((error) => console.error("Could not remove the project's folder:", error))
+        }
+      })
       // Worked in it: on to the project used last (of the newest session), else the oldest one.
       if (!project || project.root !== cwd) return
       const left = await projectStore.list()

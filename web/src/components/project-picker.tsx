@@ -161,7 +161,13 @@ export function ProjectPicker({
   /** The name it gets: the one typed, or (from an existing folder) the folder's. */
   const nameOf = (form: NonNullable<typeof creating>) =>
     form.name.trim() || (form.kind === "existing" && form.folder ? folderName(form.folder) : "")
-  const canCreate = creating !== null && nameOf(creating) !== "" && (creating.kind === "blank" || creating.folder !== null)
+  /** The work folder a blank project would make, as the server names it (project-store.ts folderNameOf). */
+  const target =
+    creating?.kind === "blank" && creating.name.trim()
+      ? `${creating.location.replace(/\/$/, "")}/${creating.name.trim().replace(/[/\\:]+/g, "-").replace(/^\.+/, "-")}`
+      : null
+  const canCreate =
+    creating !== null && nameOf(creating) !== "" && (creating.kind === "blank" || creating.folder !== null)
   const create = (event?: FormEvent) => {
     event?.preventDefault()
     if (!creating || !canCreate) return
@@ -219,7 +225,7 @@ export function ProjectPicker({
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Choose a project</DialogTitle>
-            <DialogDescription className="sr-only">The projects, used last first. Enter opens the highlighted one.</DialogDescription>
+            <DialogDescription>A session stays in its project: opening another one starts a new session there.</DialogDescription>
           </DialogHeader>
           <Input
             aria-label="Search projects"
@@ -280,7 +286,7 @@ export function ProjectPicker({
                       <DropdownMenuItem
                         // Its sessions start in its folder: they would lose their project.
                         disabled={u.count > 0}
-                        title={u.count > 0 ? `Delete or move its ${u.count} session${u.count === 1 ? "" : "s"} first` : undefined}
+                        title={u.count > 0 ? `Delete its ${u.count} session${u.count === 1 ? "" : "s"} first` : undefined}
                         onClick={() => setDeleting(p)}
                       >
                         <Trash2Icon />
@@ -361,10 +367,8 @@ export function ProjectPicker({
                       locationPicker.pick(creating.location, (location) => setCreating((c) => (c?.kind === "blank" ? { ...c, location } : c)))
                     }
                   />
-                  {creating.name.trim() && (
-                    <p className="truncate font-mono text-xs text-muted-foreground">
-                      Makes {shortPath(creating.location).replace(/\/$/, "")}/{creating.name.trim().replace(/[/\\:]+/g, "-").replace(/^\.+/, "-")}
-                    </p>
+                  {target && (
+                    <p className="truncate font-mono text-xs text-muted-foreground">Makes {shortPath(target)}</p>
                   )}
                 </>
               )}
@@ -425,13 +429,10 @@ export function ProjectPicker({
             <DialogHeader>
               <DialogTitle>Delete {deleting.name}?</DialogTitle>
               <DialogDescription>
-                Tango forgets the project. Nothing is deleted from disk: its folder and the folders linked to it stay as
-                they are.
+                Tango forgets the project and deletes its project files in {shortPath(deleting.root)}. The folders linked
+                to it stay as they are.
               </DialogDescription>
             </DialogHeader>
-            <p className="truncate font-mono text-xs" title={deleting.root}>
-              {deleting.root}
-            </p>
             <DialogFooter>
               <Button variant="outline" onClick={() => setDeleting(null)}>
                 Cancel

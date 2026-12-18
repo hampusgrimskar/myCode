@@ -156,7 +156,14 @@ export class ProjectStore {
       for (let n = 2; projects.some((p) => p.root === folder) || (await isDirectory(folder)); n++) folder = `${base}-${n}`
       // The user's own work: the usual permissions, not those of Tango's data.
       await mkdir(folder, { recursive: true })
-      const project: Project = { id: randomUUID(), name: trimmed, root: folder, folders, own: true, createdAt: new Date().toISOString() }
+      const project: Project = {
+        id: randomUUID(),
+        name: trimmed,
+        root: folder,
+        folders,
+        own: true,
+        createdAt: new Date().toISOString(),
+      }
       projects.push(project)
       return project
     })
