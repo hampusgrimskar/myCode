@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { createInterface } from "node:readline"
 
-import type { StoredSession } from "./session-store.js"
+import { uiId, type StoredSession } from "./session-store.js"
 
 /** Where the agents keep the history of their sessions. */
 export interface HistoryRoots {
@@ -174,7 +174,7 @@ async function searchFile(
       else
         hit = {
           connectorId: session.connectorId,
-          sessionId: session.sessionId,
+          sessionId: uiId(session),
           role: message.role,
           snippet: snippetAround(message.text, index, needle.length),
           matches: 1,

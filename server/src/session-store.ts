@@ -40,6 +40,17 @@ export interface StoredSession {
   files?: WorkFile[]
   /** A turn ended while the user was in another session, and it has not been opened since. */
   unread?: boolean
+  /**
+   * The id the UI knows the session by: the agent session id it was created with. It stays when
+   * the session moves to another agent (and so gets another agent session id). Older entries
+   * have none: their own agent session id is it (see uiId).
+   */
+  tangoId?: string
+  /**
+   * It moved from another agent: the first part of its conversation is in the transcript only, the
+   * agent's own history starts at the switch.
+   */
+  switched?: boolean
 }
 
 /** A file of a session's working set (absolute path). Older entries are plain paths: written. */
@@ -51,6 +62,9 @@ export interface WorkFile {
   read?: boolean
   pinned?: boolean
 }
+
+/** The id the UI knows a stored session by. */
+export const uiId = (session: Pick<StoredSession, "sessionId" | "tangoId">) => session.tangoId ?? session.sessionId
 
 const key = (connectorId: string, sessionId: string) => `${connectorId}\u0000${sessionId}`
 
@@ -97,6 +111,11 @@ export class SessionStore {
     return (await this.load()).get(key(connectorId, sessionId))
   }
 
+  /** The stored session the UI knows by this id (see uiId). */
+  async findByUiId(id: string): Promise<StoredSession | undefined> {
+    return [...(await this.load()).values()].find((s) => uiId(s) === id)
+  }
+
   /** Adds the session if it is not stored yet; returns true if it was added. */
   async add(session: StoredSession) {
     const sessions = await this.load()
@@ -119,6 +138,27 @@ export class SessionStore {
     const stored = sessions.get(key(connectorId, sessionId))
     if (!stored) return false
     Object.assign(stored, changes)
+    await this.save(sessions)
+    return true
+  }
+
+  /**
+   * Moves a stored session to another agent session (a switch of connector): it keeps its title,
+   * preview, repositories and files, but not what belongs to the old agent (usage, message ids).
+   * Returns false if it is not stored or the new one is.
+   */
+  async replace(
+    connectorId: string,
+    sessionId: string,
+    next: Pick<StoredSession, "connectorId" | "sessionId" | "cwd" | "createdIn" | "createdWith">
+  ) {
+    const sessions = await this.load()
+    const stored = sessions.get(key(connectorId, sessionId))
+    const target = key(next.connectorId, next.sessionId)
+    if (!stored || sessions.has(target)) return false
+    sessions.delete(key(connectorId, sessionId))
+    const { usage: _usage, messageIds: _messageIds, createdWith: _createdWith, ...kept } = stored
+    sessions.set(target, { ...kept, ...next, tangoId: uiId(stored), switched: true })
     await this.save(sessions)
     return true
   }

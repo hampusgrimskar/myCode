@@ -1491,6 +1491,99 @@ describe("agent socket", () => {
     e.socket.close()
   })
 
+  test("switch_connector: the conversation goes on with another agent, stored under the new session", async () => {
+    const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-switch-")))
+    const here = (list) => list.sessions.filter((s) => s.cwd === folder)
+    const c = await open(server)
+    await c.until((m) => m.type === "sessions")
+    send(c, { type: "set_cwd", path: folder })
+    await c.until((m) => m.type === "cwd")
+    send(c, { type: "start", connectorId: "v3" })
+    const first = await c.until((m) => m.type === "session")
+    c.prompt("before the switch", "v3")
+    await c.until((m) => m.type === "turn_end")
+    await c.until((m) => m.type === "sessions" && here(m).length === 1)
+
+    c.messages.length = 0
+    send(c, { type: "switch_connector", connectorId: "v3once", modelId: "small" })
+    const changed = await c.until((m) => m.type === "connector_changed")
+    assert.equal(changed.connectorId, "v3once")
+    // The UI keeps the id it knows the session by; the agent session behind it is another one.
+    assert.equal(changed.sessionId, first.sessionId)
+    const second = await c.until((m) => m.type === "session" && m.connectorId === "v3once" && cur(m, "model") === "small")
+    assert.equal(second.sessionId, first.sessionId)
+    const stored = JSON.parse(await readFile(path.join(state, "tango-sessions.json"), "utf8")).sessions.find(
+      (s) => s.cwd === folder
+    )
+    assert.equal(stored.connectorId, "v3once")
+    assert.equal(stored.tangoId, first.sessionId)
+    assert.notEqual(stored.sessionId, first.sessionId)
+    const divider = c.messages.find((m) => m.type === "agent_switched")
+    assert.deepEqual([divider.connectorId, divider.name], ["v3once", "V3 once"])
+    // The conversation stays on screen: no "conversation" message.
+    assert.ok(!c.messages.some((m) => m.type === "conversation"))
+    // One stored session, now the new agent's; the old one is gone from the list.
+    const list = await c.until((m) => m.type === "sessions" && here(m).some((s) => s.id === second.sessionId))
+    assert.deepEqual(here(list).map((s) => [s.connectorId, s.id]), [["v3once", first.sessionId]])
+
+    // The new agent replies in the same conversation.
+    c.messages.length = 0
+    c.prompt("after the switch", "v3once")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`session ${stored.sessionId}`))
+    assert.equal(c.messages.filter((m) => m.type === "error").length, 0)
+    c.socket.close()
+
+    // Opened later, it shows the whole conversation, not only the new agent's part.
+    const d = await open(server)
+    await d.until((m) => m.type === "sessions")
+    d.messages.length = 0
+    send(d, { type: "open_session", connectorId: "v3", sessionId: first.sessionId })
+    assert.equal((await d.until((m) => m.type === "conversation")).sessionId, first.sessionId)
+    await d.until((m) => m.type === "session" && m.connectorId === "v3once" && m.sessionId === first.sessionId)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.ok(!d.messages.some((m) => m.type === "history_reset"))
+    const shown = d.messages.find((m) => m.type === "history").messages
+    assert.deepEqual(
+      shown.filter((m) => m.type === "user_text").map((m) => m.text.replace(/^<tango-context>[\s\S]*?<\/tango-context>\s*/, "")),
+      ["before the switch", "after the switch"]
+    )
+    assert.ok(shown.some((m) => m.type === "agent_switched" && m.connectorId === "v3once"))
+    d.socket.close()
+    await rm(folder, { recursive: true, force: true })
+  })
+
+  test("switch_connector: an agent that does not start leaves the conversation as it was", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "v3" })
+    const first = await c.until((m) => m.type === "session")
+    c.prompt("stay here", "v3")
+    await c.until((m) => m.type === "turn_end")
+
+    c.messages.length = 0
+    send(c, { type: "switch_connector", connectorId: "missing", modelId: "x" })
+    const error = await c.until((m) => m.type === "error")
+    assert.match(error.message, /Could not switch to Missing/)
+    const again = await c.until((m) => m.type === "session" && m.connectorId === "v3")
+    assert.equal(again.sessionId, first.sessionId)
+    assert.ok(!c.messages.some((m) => m.type === "connector_changed"))
+    // Still the same agent and session.
+    c.messages.length = 0
+    c.prompt("still here", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.match(textOf(c.messages), new RegExp(`session ${first.sessionId}`))
+    c.socket.close()
+  })
+
+  test("switch_connector: refused for the agent the conversation has", async () => {
+    const c = await open(server)
+    send(c, { type: "start", connectorId: "v3" })
+    await c.until((m) => m.type === "session")
+    send(c, { type: "switch_connector", connectorId: "v3" })
+    assert.match((await c.until((m) => m.type === "error")).message, /already/)
+    c.socket.close()
+  })
+
   test("projects: the folders of sessions become projects; a project's folders reach its agents", async () => {
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-root-")))
     const extra = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-extra-")))

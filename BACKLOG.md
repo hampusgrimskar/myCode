@@ -36,7 +36,22 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-_Nothing in progress._
+**Switch the agent of a session** (user, 2026-12-19). Branch: `switch-connector`.
+
+- Goal: the model picker lists the starred models of every connector, each row with its connector's
+  logo. Picking one of another connector moves the Tango session to that connector: new agent
+  session, same transcript, a divider "Switched to <agent>". No context handover yet (user: later).
+- Design: `switch_connector { connectorId, modelId? }` message; `SessionStore.replace` points the
+  stored session at the new agent session (the Tango id stays, see Decisions), the transcript file
+  moves with it; the new stored entry has `switched: true` so `open_session` keeps the transcript as the whole
+  conversation (the new agent only knows what came after the switch); the old agent session is
+  left in that agent's own history.
+- Done so far: server (`switch_connector`, `SessionStore.replace`, `switched` flag, `agent_switched`
+  and `connector_changed` messages, 3 new tests) and web (picker rows with logos, divider entry,
+  `switchConnector`). Typecheck and lint pass. `npm test`: 226 of 227 (known Kiro fork test).
+- Next step: check in the browser (picker with two connectors, switch, divider, reopen), then the
+  PR. Not done on purpose: context handover; the "agent stays for the whole conversation" text in
+  `agent-choice.tsx` is now wrong.
 
 ## Next up
 
@@ -242,6 +257,12 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Decisions
 
+- **A Tango session keeps its id when its agent changes** (user, 2026-12-19): the UI knows a session
+  by `StoredSession.tangoId` (the agent session id it was created with; older entries have none and
+  use their own, `uiId()` in `session-store.ts`). The agent session behind it (`connectorId`,
+  `sessionId`) changes on a switch of connector. The server translates at the boundary: every
+  `sessionId` sent to or received from the UI is the Tango id (`uiIdOf`, `storedByUiId` in
+  `agent-socket.ts`). The web keys tabs, the sidebar highlight and the title lookup by that id alone.
 - **A project's own folder, and the linked folders' instructions per agent** (user, 2026-12-18, after tests with real Kiro V3 and Claude Code, scripts `.agent/linked-config*.mjs`, `kiro-linked-gaps.mjs`, `kiro-symlink-extra.mjs`): every project gets a folder of its own, Tango's, in `<projects folder>/_projects/<name>` (later, user; at first in the projects folder itself); a blank project gets a work folder made and linked, a project from existing links the folder; repos and folders are linked to it (extra folders), never used as its root, so Tango only writes in its own folders. Layout: `.tango/project.json`; `AGENTS.md` is the user's own notes and Tango never writes into it (many agents read that name); `.tango/linked-instructions.md` is generated, the linked folders' `AGENTS.md` and `CLAUDE.md` under headings `## AGENTS.md of <path>`; `CLAUDE.md` is generated with `@AGENTS.md` and `@.tango/linked-instructions.md`; `.claude/agents` and `.claude/commands` get symlinks to each linked folder's entries. Kiro needs nothing generated: from an extra folder it loads `AGENTS.md`, `.kiro/steering`, skills and `.kiro/agents` itself, at `session/new` and again at `session/load` (only its model's list of workspace folders is not updated: the folders note). Claude Code loads skills from extra folders but not `CLAUDE.md`/`AGENTS.md`, agents or commands. Both agents load config files symlinked into the project's `.kiro`/`.claude` (the config loader is not a file tool, so `workspace-escape` does not apply); Kiro's file tools refuse paths through a symlink in the workspace even when its target is an extra folder. Each agent reads only its own file names, so one layout works for all and switching a session's connector needs no change on disk; renaming files per connector was rejected (two sessions of different agents in one project at once, a crash midway, the folder opened outside Tango). Later agents get the merge their own way, untested: Codex by a generated `AGENTS.override.md` (your `AGENTS.md` plus the merge; Codex reads it instead of `AGENTS.md`), Gemini CLI by `context.fileName` in a generated `.gemini/settings.json`. Revisit if an agent leaves no route but `AGENTS.md`: then the merge goes into `AGENTS.md` and Kiro reads the repos' rules twice (tokens only).
 - **Projects use extra folders, not symlinks** (user, 2026-12-18, after a test in `/tmp/tango-symlink-test`): Kiro's built-in `kiro-scope:workspace-escape` rule blocks any file tool on a path through a symlink that leaves the workspace, even with the tools and the workspace trusted, and no permission rule overrides it. Claude Code refuses it from the command line without `--add-dir` and asks once over ACP. Both take ACP `additionalDirectories` in `session/new` (Kiro V3 accepts it without announcing it in its capabilities): with the real folder passed, Kiro edited a file there after asking once, Claude Code without asking. So a project is a root folder plus extra folders by their real paths, kept in `~/.tango/projects.json`; nothing is added to the user's repos or folders (user's requirement). Git worktrees were tested too and work, but only for repos. A recursive `fs.watch` on a folder does not see writes behind its symlinks; one watcher per folder does.
 

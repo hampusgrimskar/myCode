@@ -14,8 +14,10 @@ import {
 } from "@/components/ui/input-group"
 import {
   isMainOption,
+  type ChoiceList,
   type Command,
   type ConfigOption,
+  type ConnectorInfo,
   type Image,
   type QueuedMessage,
   type Usage,
@@ -33,6 +35,11 @@ export interface Pickers {
   /** The session's settings, one picker each, in the agent's order; null while it starts. */
   options: ConfigOption[] | null
   onOptionChange: (optionId: string, value: string) => void
+  /** The app's agents and their model lists; a starred model of another agent is listed in the model picker. */
+  connectors: ConnectorInfo[]
+  models: Record<string, ChoiceList>
+  /** A model of another agent was picked: the conversation goes on with that agent. */
+  onSwitchConnector: (connectorId: string, modelId: string) => void
   /** Pickers cannot be changed (session starting, reply running, ...). */
   locked: boolean
 }
@@ -377,6 +384,9 @@ export function PromptInput({
               effort={effortOption}
               readOnly={locked}
               onChange={pickers.onOptionChange}
+              connectors={pickers.connectors}
+              models={pickers.models}
+              onSwitch={pickers.onSwitchConnector}
             />
           )}
           <SessionSettings

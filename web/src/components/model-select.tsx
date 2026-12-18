@@ -12,7 +12,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import type { ConfigOption } from "@/lib/agent"
+import { AgentIcon } from "@/components/agent-icon"
+import type { ChoiceList, ConfigOption, ConnectorInfo } from "@/lib/agent"
 import { useFavouriteModels } from "@/lib/favourite-models"
 
 interface ModelSelectProps {
@@ -23,6 +24,11 @@ interface ModelSelectProps {
   /** Read-only rather than disabled: InputGroup dims itself when any child is disabled. */
   readOnly: boolean
   onChange: (optionId: string, value: string) => void
+  /** The agents of the app and every agent's model list: the other agents' starred models are listed too. */
+  connectors: ConnectorInfo[]
+  models: Record<string, ChoiceList>
+  /** A model of another agent was picked: the conversation goes on with that agent. */
+  onSwitch: (connectorId: string, modelId: string) => void
 }
 
 // A ghost button, like the prompt bar's icon buttons (Button variant "ghost", size "sm"): no border;
@@ -43,7 +49,16 @@ const EFFORT_WAIT_MS = 1000
  * Picking a model keeps the menu open (the effort levels may change with it), picking an effort
  * closes it, as does picking a model without effort levels.
  */
-export function ModelSelect({ connectorId, model, effort, readOnly, onChange }: ModelSelectProps) {
+export function ModelSelect({
+  connectorId,
+  model,
+  effort,
+  readOnly,
+  onChange,
+  connectors,
+  models,
+  onSwitch,
+}: ModelSelectProps) {
   const { favourites } = useFavouriteModels()
   const [open, setOpen] = useState(false)
   const [all, setAll] = useState(false)
@@ -53,6 +68,16 @@ export function ModelSelect({ connectorId, model, effort, readOnly, onChange }: 
   const short = choices.filter((c) => starred.includes(c.id) || c.id === model?.currentId)
   const hasMore = starred.length > 0 && short.length < choices.length
   const shown = hasMore && !all ? short : choices
+  // The starred models of the other agents, in the order of their lists.
+  const others = connectors
+    .filter((c) => c.id !== connectorId)
+    .map((c) => ({
+      connector: c,
+      choices: (models[c.id]?.choices ?? []).filter((m) => (favourites[c.id] ?? []).includes(m.id)),
+    }))
+    .filter((o) => o.choices.length > 0)
+  // With models of several agents in the list, each row shows its agent's logo.
+  const logos = others.length > 0 && connectorId !== null
   const effortName = nameOf(effort)
   const label = [model?.name, effort?.name].filter(Boolean).join(" and ")
   /**
@@ -112,6 +137,7 @@ export function ModelSelect({ connectorId, model, effort, readOnly, onChange }: 
             >
               {shown.map((c) => (
                 <DropdownMenuRadioItem key={c.id} value={c.id} title={c.description}>
+                  {logos && <AgentIcon connectorId={connectorId} className="size-3.5 shrink-0" />}
                   <span className="min-w-0 truncate">{c.name}</span>
                   {starred.includes(c.id) && (
                     <StarIcon aria-label="Favourite" className="ml-auto size-3 fill-amber-400 text-amber-400" />
@@ -130,6 +156,24 @@ export function ModelSelect({ connectorId, model, effort, readOnly, onChange }: 
             )}
           </DropdownMenuGroup>
         )}
+        {model &&
+          others.map(({ connector, choices: list }) => (
+            <DropdownMenuGroup key={connector.id}>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>{connector.name}</DropdownMenuLabel>
+              {list.map((c) => (
+                <DropdownMenuItem
+                  key={c.id}
+                  title={c.description ?? `Continue this conversation with ${connector.name}`}
+                  onClick={() => onSwitch(connector.id, c.id)}
+                >
+                  <AgentIcon connectorId={connector.id} className="size-3.5 shrink-0" />
+                  <span className="min-w-0 truncate">{c.name}</span>
+                  <StarIcon aria-label="Favourite" className="ml-auto size-3 fill-amber-400 text-amber-400" />
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          ))}
         {model && effort && <DropdownMenuSeparator />}
         {effort && (
           <DropdownMenuGroup>

@@ -490,6 +490,10 @@ type ServerMessage =
   | { type: "fork_point"; point: number }
   /** The session shown again is still replying. */
   | { type: "turn_start" }
+  /** The conversation moved to another agent here: a divider (stored with the conversation). */
+  | { type: "agent_switched"; connectorId: string; name: string }
+  /** After a switch of agent: the session on screen is this one of another connector ("session" follows). */
+  | { type: "connector_changed"; connectorId: string; sessionId: string }
   /** How a replayed permission request was answered (when a session is shown again). */
   | { type: "permission_answered"; id: string; optionId: string; auto?: boolean }
   /** connectorId: that connector could not start. */
@@ -537,6 +541,8 @@ export type ChatEntry = (
   /** A subagent started here; its state and conversation are in `subagents` under this id. */
   | { role: "subagent"; id: string }
   | { role: "notice"; text: string }
+  /** The conversation went on with another agent from here. */
+  | { role: "switch"; connectorId: string; name: string }
   | { role: "error"; text: string }
 ) & {
   /** The last entry of a turn the conversation can be forked after (the server's fork point). */
@@ -1119,6 +1125,24 @@ export function useAgent() {
           setRunning(false)
           setStopping(false)
           break
+        case "agent_switched":
+          setEntries((prev) => [...prev, { role: "switch", connectorId: message.connectorId, name: message.name }])
+          break
+        case "connector_changed":
+          // The same conversation with another agent: its entries stay, what belonged to the
+          // old agent's session does not.
+          // The old session's options stay until the new one's come: the tabs and the title stay.
+          connectorIdRef.current = message.connectorId
+          hasSessionRef.current = false
+          setConnectorId(message.connectorId)
+          setSetting("lastConnector", message.connectorId)
+          setStartErrors((prev) => withoutKey(prev, message.connectorId))
+          current = { connectorId: message.connectorId, sessionId: message.sessionId }
+          setPending(true)
+          setUsage(null)
+          setPlan([])
+          setCommands([])
+          break
         case "history_shown":
           // An opened session's stored copy is on screen; its agent goes on starting meanwhile.
           setOpening(false)
@@ -1482,6 +1506,14 @@ export function useAgent() {
     if (connectorIdRef.current) post({ type: "new_session", connectorId: connectorIdRef.current })
   }, [])
 
+  /**
+   * Moves the conversation to another agent, with one of its models: a new agent session of that
+   * connector, the same conversation on screen. "connector_changed" and "session" answer.
+   */
+  const switchConnector = useCallback((connectorId: string, modelId: string) => {
+    if (post({ type: "switch_connector", connectorId, modelId })) setPending(true)
+  }, [])
+
   /** Opens a saved session with its own connector; the server replays its history. */
   const openSession = useCallback((connectorId: string, sessionId: string) => {
     if (connectorId !== connectorIdRef.current) chooseConnector(connectorId)
@@ -1648,6 +1680,7 @@ export function useAgent() {
     connectors,
     connector,
     selectConnector,
+    switchConnector,
     session,
     pending,
     opening,

@@ -48,7 +48,7 @@ import {
   type RepoSummary,
 } from "./git.js"
 import type { ToolCallInfo } from "./tool-calls.js"
-import type { SessionStore, WorkFile } from "./session-store.js"
+import { uiId, type SessionStore, type WorkFile } from "./session-store.js"
 import type { ChoiceCache } from "./model-cache.js"
 import type { AppSettings, SettingsStore } from "./settings-store.js"
 import { compactTranscript, userTurns, type TranscriptStore } from "./transcript-store.js"
@@ -69,6 +69,13 @@ import { PROJECT_FILES_DIR, ProjectError, folderNameOf, type Project, type Proje
  *                                              new session of the same agent starts there
  *                                              ("conversation"); the open one stays in its folder
  *   { type: "new_session", connectorId }       start a new conversation (keeps the option values)
+ *   { type: "switch_connector", connectorId, modelId? }   the conversation goes on with another
+ *                                              agent: a new agent session of that connector (with
+ *                                              the model, if it offers it), the same conversation on
+ *                                              screen and stored. The new agent does not know what
+ *                                              came before. Answered with "agent_switched" (if the
+ *                                              conversation has messages), "connector_changed" and
+ *                                              "session"; refused while a reply runs
  *   { type: "switch_branch", branch }          git switch to a local branch of the directory, or
  *                                              to a remote one ("origin/feat"): a local branch
  *                                              that tracks it is created
@@ -333,6 +340,11 @@ import { PROJECT_FILES_DIR, ProjectError, folderNameOf, type Project, type Proje
  *   { type: "fork_point", point }              the conversation can be forked here (see "fork"):
  *                                              after a turn, live and in a replay; only when the
  *                                              agent can fork (Kiro: once it named the turn's message)
+ *   { type: "agent_switched", connectorId, name }   the conversation moved to that agent here (a
+ *                                              divider); stored with the conversation
+ *   { type: "connector_changed", connectorId, sessionId }   the session on screen is now this
+ *                                              session of another connector (after switch_connector);
+ *                                              "session" follows
  *   { type: "queue", items: [{ id, text, images }] }   the messages waiting to be sent
  *   { type: "queued_sent", text, images? }     a queued message is sent now; its reply follows
  *   { type: "queue_returned", items }          stopped or failed: the queued messages were not
@@ -351,6 +363,7 @@ export type ClientMessage =
   | { type: "set_option"; optionId: string; value: string }
   | { type: "set_cwd"; path: string }
   | { type: "new_session"; connectorId: string }
+  | { type: "switch_connector"; connectorId: string; modelId?: string }
   | { type: "open_session"; connectorId: string; sessionId: string }
   | { type: "fork"; point: number }
   | { type: "rename_session"; connectorId: string; sessionId: string; title: string }
@@ -643,6 +656,7 @@ const LOGGED = new Set([
   "permission_closed",
   "turn_end",
   "fork_point",
+  "agent_switched",
   "error",
 ])
 
@@ -668,6 +682,15 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
   let view: Slot | undefined
   let session: AgentSession | undefined
   const background = new Set<Slot>()
+  /**
+   * The id the UI knows an agent session by, where it differs from the agent's own: a session that
+   * moved to another agent keeps the one it had (StoredSession.tangoId).
+   */
+  const uiIds = new WeakMap<AgentSession, string>()
+  const uiIdOf = (active: AgentSession) => uiIds.get(active) ?? active.id
+  /** The stored session the UI means by this id (an older UI may still name the agent's own). */
+  const storedByUiId = async (connectorId: string, id: string) =>
+    (await sessionStore.findByUiId(id)) ?? (await sessionStore.get(connectorId, id))
   let queue = Promise.resolve()
   /** Git actions, in order among themselves, next to the agent's queue. */
   let gitQueue = Promise.resolve()
@@ -1144,7 +1167,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     send({
       type: "session",
       connectorId: active.connector.id,
-      sessionId: active.id,
+      sessionId: uiIdOf(active),
       images: active.canImage,
       ...active.config,
     })
@@ -1204,7 +1227,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       const slot = live.find((l) => l.session?.connector.id === s.connectorId && l.session.id === s.sessionId)
       return {
         connectorId: s.connectorId,
-        id: s.sessionId,
+        id: uiId(s),
         cwd: s.cwd,
         title: s.title,
         updatedAt: s.updatedAt,
@@ -1494,6 +1517,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     }
     slot.session = session
     started = session
+    if (stored?.tangoId) uiIds.set(session, stored.tangoId)
     // The socket closed while it started (after the last check of the signal).
     if (closed) {
       closeSlot(slot)
@@ -1686,6 +1710,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       const added = await sessionStore.add({
         connectorId: active.connector.id,
         sessionId: active.id,
+        // A session that moved to this agent before its first prompt keeps the id the UI has.
+        ...(uiIdOf(active) !== active.id ? { tangoId: uiIdOf(active) } : {}),
         cwd: active.cwd,
         createdIn: active.cwd,
         createdWith: slot.folders,
@@ -1755,6 +1781,65 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       const next = await ensureSession(connectorId)
       if (previous && previous.connector.id === next.connector.id) {
         await restoreSelection(previous, next)
+      }
+    },
+
+    async switch_connector({ connectorId, modelId }) {
+      if (typeof connectorId !== "string" || (modelId !== undefined && typeof modelId !== "string")) {
+        throw new UserError("Expected { type: 'switch_connector', connectorId, modelId? }")
+      }
+      const connector = connectors.find((c) => c.id === connectorId)
+      if (!connector) throw new UserError(`Unknown connector "${connectorId}"`)
+      const previous = requireSession()
+      if (previous.connector.id === connector.id) throw new UserError(`The conversation is with ${connector.name} already`)
+      if (view?.busy) throw new UserError("Wait for the reply to finish before switching the agent")
+      const left = view!
+      const log = left.log
+      const stored = await sessionStore.get(previous.connector.id, previous.id)
+      endSession()
+      let next: AgentSession
+      try {
+        next = await ensureSession(connector.id)
+      } catch (error) {
+        if (error instanceof StartCancelled || error instanceof UserError) throw error
+        // The new agent did not start: the conversation goes on with the one it had.
+        const again = await ensureSession(previous.connector.id, stored ? previous.id : undefined, stored !== undefined)
+        if (view) view.log = log
+        await restoreSelection(previous, again)
+        send({
+          type: "error",
+          message: `Could not switch to ${connector.name}: ${error instanceof Error ? error.message : String(error)}`,
+        })
+        return
+      }
+      const slot = view!
+      // The same conversation: what was said before comes with it, then the divider.
+      slot.log = [...log]
+      slot.repos = left.repos
+      slot.files = left.files
+      void sendFiles(true)
+      // The UI keeps the id it knows the session by.
+      uiIds.set(next, uiIdOf(previous))
+      send({ type: "connector_changed", connectorId: connector.id, sessionId: uiIdOf(next) })
+      if (log.length > 0) emit(slot, { type: "agent_switched", connectorId: connector.id, name: connector.name })
+      if (stored) {
+        // It has a new agent session id; its stored entry and transcript move to it.
+        await sessionStore.replace(previous.connector.id, previous.id, {
+          connectorId: next.connector.id,
+          sessionId: next.id,
+          cwd: next.cwd,
+          createdIn: next.cwd,
+          createdWith: slot.folders,
+        })
+        await transcriptStore.write(next.connector.id, next.id, slot.log)
+        await transcriptStore.remove(previous.connector.id, previous.id)
+        await sendSessions()
+      }
+      const model = next.config.options.find((o) => o.category === "model")
+      try {
+        if (modelId && model?.choices.some((c) => c.id === modelId)) await next.setOption(model.id, modelId)
+      } finally {
+        sendSession(next)
       }
     },
 
@@ -1856,14 +1941,18 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       if (typeof connectorId !== "string" || typeof sessionId !== "string" || typeof title !== "string" || !title.trim()) {
         throw new UserError("Expected { type: 'rename_session', connectorId, sessionId, title }")
       }
-      await sessionStore.update(connectorId, sessionId, { title: title.trim().slice(0, 200), renamed: true })
+      const stored = await storedByUiId(connectorId, sessionId)
+      await sessionStore.update(stored?.connectorId ?? connectorId, stored?.sessionId ?? sessionId, {
+        title: title.trim().slice(0, 200),
+        renamed: true,
+      })
       await sendSessions()
     },
 
     async delete_session({ connectorId, sessionId }) {
       const stored =
         typeof connectorId === "string" && typeof sessionId === "string"
-          ? await sessionStore.get(connectorId, sessionId)
+          ? await storedByUiId(connectorId, sessionId)
           : undefined
       if (!stored) throw new UserError("Unknown session")
       const is = (slot: Slot) =>
@@ -1887,10 +1976,14 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       }
     },
 
-    async open_session({ connectorId, sessionId }) {
-      if (typeof sessionId !== "string" || !sessionId || typeof connectorId !== "string") {
+    async open_session({ connectorId: wantedConnector, sessionId: shownId }) {
+      if (typeof shownId !== "string" || !shownId || typeof wantedConnector !== "string") {
         throw new UserError("Expected { type: 'open_session', connectorId, sessionId }")
       }
+      // The UI's id and agent: the session may have moved to another agent since.
+      const known = await storedByUiId(wantedConnector, shownId)
+      const connectorId = known?.connectorId ?? wantedConnector
+      const sessionId = known?.sessionId ?? shownId
       if (session?.connector.id === connectorId && session.id === sessionId) return // already open
       // Still working in the background: show it again as it is, without loading it.
       const live = [...background].find(
@@ -1912,7 +2005,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         }
         void sendGit()
         void sendChanges(true)
-        send({ type: "conversation", sessionId })
+        send({ type: "conversation", sessionId: shownId })
         for (const message of live.log) send(message)
         for (const message of live.state.values()) send(message)
         sendSession(live.session)
@@ -1939,7 +2032,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         void sendGit()
         void sendChanges(true)
       }
-      send({ type: "conversation", sessionId })
+      send({ type: "conversation", sessionId: shownId })
       // Its copy shows at once; the agent then starts and replays the history out of sight.
       const cached = await transcriptStore.read(connectorId, sessionId)
       if (cached?.length) {
@@ -1949,8 +2042,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       await ensureSession(connectorId, sessionId, Boolean(cached?.length))
       // Used elsewhere since the copy was made (more user messages): the agent's history replaces it.
       // An agent that replays nothing keeps the copy (it may have lost its history): the copy goes on
-      // as the conversation's log, and is stored again.
-      if (cached?.length && view && userTurns(view.log) === 0) {
+      // as the conversation's log, and is stored again. So does a session that moved from another
+      // agent: its agent only knows the part since the move, the copy is the whole conversation.
+      if (cached?.length && view && (stored.switched || userTurns(view.log) === 0)) {
         view.log = [...cached]
         saveTranscript(view)
       }
