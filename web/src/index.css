@@ -155,8 +155,10 @@
     --sidebar-foreground: #bbbbbb;
     --sidebar-primary: #4a88c7;
     --sidebar-primary-foreground: #ffffff;
-    --sidebar-accent: #4b6eaf;
-    --sidebar-accent-foreground: #ffffff;
+    /* A neutral grey for hovered and open rows, as IntelliJ lists use: grey text stays readable
+       on it (the selection blue #4b6eaf gave the titles 2.6:1 and the muted lines 1.5:1). */
+    --sidebar-accent: #4b4f52;
+    --sidebar-accent-foreground: #dddddd;
     --sidebar-border: #323232;
     --sidebar-ring: #4a88c7;
 }
