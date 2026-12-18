@@ -328,6 +328,10 @@ export interface CommitFilesInfo {
 }
 
 /** The diff of one file of a commit. */
+/** Where fileDiffs keeps the diff of a repository's changed file, and of a commit's file. */
+export const workingDiffKey = (repo: string, path: string) => `w\u0000${repo}\u0000${path}`
+export const commitDiffKey = (hash: string, path: string) => `c\u0000${hash}\u0000${path}`
+
 export interface CommitDiffInfo extends FileDiffInfo {
   hash: string
 }
@@ -744,6 +748,8 @@ export function useAgent() {
   const [log, setLog] = useState<LogInfo | null>(null)
   const [commitFilesInfo, setCommitFilesInfo] = useState<CommitFilesInfo | null>(null)
   const [commitDiff, setCommitDiff] = useState<CommitDiffInfo | null>(null)
+  /** The diffs asked for by a diff tab, by diffKey: of a repository's changed file, or of a commit's file. */
+  const [fileDiffs, setFileDiffs] = useState<Record<string, FileDiffInfo>>({})
   /** Counts the conversations (new or opened), to start the changes panel afresh in each. */
   const [conversation, setConversation] = useState(0)
   /** The agent changed files during a reply, in this conversation: the panel may open by itself. */
@@ -975,16 +981,19 @@ export function useAgent() {
             error: message.error,
           })
           break
-        case "commit_diff":
-          setCommitDiff({
+        case "commit_diff": {
+          const info = {
             hash: message.hash,
             path: message.path,
             text: message.text ?? "",
             binary: message.binary ?? false,
             partial: message.partial ?? false,
             error: message.error,
-          })
+          }
+          setCommitDiff(info)
+          setFileDiffs((prev) => ({ ...prev, [commitDiffKey(message.hash, message.path)]: info }))
           break
+        }
         case "files": {
           setWorkFiles(message.files)
           // Files written while a reply ran (shell commands too): that turn wrote them.
@@ -1031,8 +1040,9 @@ export function useAgent() {
             partial: message.partial ?? false,
             error: message.error,
           }
-          // Diffs of another repository (asked for with a "repo") are not used.
-          if (!message.repo) setDiff(info)
+          // One asked for with its repository is a diff tab's; one without, the Git panel's.
+          if (message.repo) setFileDiffs((prev) => ({ ...prev, [workingDiffKey(message.repo!, message.path)]: info }))
+          else setDiff(info)
           break
         }
         case "sessions":
@@ -1459,6 +1469,8 @@ export function useAgent() {
   const requestLog = useCallback((all: boolean) => post({ type: "get_log", all }), [])
   const requestCommit = useCallback((hash: string) => post({ type: "get_commit", hash }), [])
   const requestCommitDiff = useCallback((hash: string, path: string) => post({ type: "get_commit_diff", hash, path }), [])
+  /** A diff tab: the diff of a changed file of that repository (its answer names the repository). */
+  const requestWorkingDiff = useCallback((repo: string, path: string) => post({ type: "get_diff", path, repo }), [])
 
   /** The stash list; the reply arrives as "stashes". */
   const requestStashes = useCallback(() => post({ type: "get_stashes" }), [])
@@ -1617,6 +1629,8 @@ export function useAgent() {
     requestLog,
     requestCommit,
     requestCommitDiff,
+    fileDiffs,
+    requestWorkingDiff,
     refreshChanges,
     models,
     agentLists,

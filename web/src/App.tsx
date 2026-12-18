@@ -7,7 +7,9 @@ import { SearchPalette } from "@/components/search-palette"
 import { ChatEntry, type SubagentLinks } from "@/components/chat-entry"
 import { OutlinePanel, PinnedPrompt, useConversationNav } from "@/components/conversation-nav"
 import { BranchPicker } from "@/components/branch-picker"
-import { ChangesPanel, type GitTab } from "@/components/changes-panel"
+import { ChangesPanel } from "@/components/changes-panel"
+import { DiffTab } from "@/components/diff-tab"
+import { FileTab } from "@/components/file-tab"
 import { FolderContext } from "@/components/image-thumb"
 import { AutoApproveContext } from "@/lib/auto-approve"
 import { DirectoryPicker } from "@/components/directory-picker"
@@ -26,7 +28,8 @@ import { SidePanel, SidePanelToggle, SubagentList, type SideView, type SideViewI
 import { TAB_DRAG_TYPE, TabBar, type TabItem } from "@/components/tab-bar"
 import { TangoSpinner } from "@/components/tango-spinner"
 import { subagentTitle } from "@/components/subagent-card"
-import { CHAT, closeTab, evenSplit, focusPane, hideTab, layoutBoxes, moveTab, newTabs, openTab, paneIds, paneOf, resizeSplit, showTab, splitTab, subagentTab, terminalTab, type Divider, type Rect, type Side, type Tab, type TabsState } from "@/lib/tabs"
+import { CHAT, closeTab, evenSplit, focusPane, hideTab, layoutBoxes, keepTab, moveTab, newTabs, openKeptTab, openTab, previewTab, diffTab, fileTab, paneIds, paneOf, resizeSplit, showTab, splitTab, subagentTab, terminalTab, type DiffSource, type Divider, type Rect, type Side, type Tab, type TabsState } from "@/lib/tabs"
+import { blockPicker, emptySelection, signatureOf, type CommitSelection } from "@/lib/commit-selection"
 import { SessionSidebar } from "@/components/session-sidebar"
 import { SubagentPanel } from "@/components/subagent-panel"
 import { ToolGroup } from "@/components/tool-group"
@@ -42,6 +45,8 @@ import {
   type ChangedFile,
   type ChatEntry as Entry,
   type CommitPart,
+  workingDiffKey,
+  commitDiffKey,
 } from "@/lib/agent"
 import { useNotifications, useNotificationSetting } from "@/lib/notifications"
 import { commitMessagePrompt, extractCommitMessage } from "@/lib/commit-message"
@@ -214,8 +219,6 @@ export function App() {
   if (live.conversation !== agent.conversation || (live.from === null) !== agent.opening) {
     setLive({ conversation: agent.conversation, from: agent.opening ? null : entries.length })
   }
-  // The Git panel's tab.
-  const [gitTab, setGitTab] = useState<GitTab>("changes")
   const changedCount = agent.repos.reduce((sum, repo) => sum + repo.files, 0)
   // "Mention" in the Files panel: text for the prompt box.
   const [promptInsert, setPromptInsert] = useState<{ text: string; count: number } | undefined>(undefined)
@@ -274,7 +277,16 @@ export function App() {
                 : terminalIndex <= 0
                   ? "Terminal"
                   : `Terminal ${terminalIndex + 1}`
-      return [tab.id, { id: tab.id, kind: tab.kind, label, working: subagent ? isSubagentActive(subagent) : false }]
+      // A diff or file: its name, the full path (and the commit) in the tooltip.
+      const file = tab.diff?.path ?? tab.path
+      if ((tab.kind === "diff" || tab.kind === "file") && file) {
+        const name = file.slice(file.lastIndexOf("/") + 1)
+        const title = tab.diff?.kind === "commit" ? `${file} in ${tab.diff.hash.slice(0, 7)}` : file
+        const item: TabItem = { id: tab.id, kind: tab.kind, label: name, title, preview: tabs.preview === tab.id }
+        return [tab.id, item] as const
+      }
+      const item: TabItem = { id: tab.id, kind: tab.kind, label, working: subagent ? isSubagentActive(subagent) : false }
+      return [tab.id, item] as const
     })
   )
   const pct = (fraction: number) => `${fraction * 100}%`
@@ -321,6 +333,29 @@ export function App() {
     terminalCount.current += 1
     setTabsState(openTab(state, terminalTab(terminalCount.current, cwd ?? "")))
   }
+  // Diffs and files open in the focused pane: a click in the preview tab (lib/tabs.ts), a double
+  // click in a tab of its own.
+  const openDiff = (diff: DiffSource, keep: boolean) =>
+    setTabsState(keep ? openKeptTab(tabs, diffTab(diff)) : previewTab(tabs, diffTab(diff)))
+  const openFile = (path: string, keep: boolean) =>
+    setTabsState(keep ? openKeptTab(tabs, fileTab(path)) : previewTab(tabs, fileTab(path)))
+  // The repository of the Git view's changes: a changed file's diff tab asks for its diff there.
+  const changesRoot = agent.changesRepo ?? agent.selectedRepo ?? agent.repos[0]?.root ?? null
+  // What the next commit takes. Kept here, so the Git view and a changed file's diff tab tick the
+  // same files and blocks; it starts afresh after each commit or stash, and in another repository.
+  const selectionKey = `${agent.changesRepo}-${agent.commit.count}-${agent.stashResult.count}`
+  const [selectionState, setSelectionState] = useState<{ key: string; selection: CommitSelection }>(() => ({
+    key: selectionKey,
+    selection: emptySelection(),
+  }))
+  if (selectionState.key !== selectionKey) setSelectionState({ key: selectionKey, selection: emptySelection() })
+  const commitSelection = selectionState.selection
+  const setCommitSelection = (selection: CommitSelection) => setSelectionState({ key: selectionKey, selection })
+  // The diffs and the file shown in tabs now: their rows in the side panel are marked.
+  const shownDiffs = shownPanels.flatMap((tab) => (tab.kind === "diff" && tab.diff ? [tab.diff] : []))
+  const shownWorking = shownDiffs.find((d) => d.kind === "working" && d.repo === changesRoot)?.path ?? null
+  const shownCommit = shownDiffs.flatMap((d) => (d.kind === "commit" ? [{ hash: d.hash, path: d.path }] : []))[0] ?? null
+  const shownFile = shownPanels.find((tab) => tab.kind === "file")?.path ?? null
   // The side panel (components/side-panel.tsx): open or not, the view it shows and its width, kept
   // for the window.
   const [sidePanel, setSidePanel] = useState<{ open: boolean; view: SideView }>(readSidePanel)
@@ -725,6 +760,7 @@ export function App() {
               active={pane.active}
               onSelect={(id) => setTabsState(showTab(tabs, id))}
               onClose={(id) => setTabsState(closeTab(tabs, id, "neighbor"))}
+              onKeep={(id) => setTabsState(keepTab(tabs, id))}
               onNewTerminal={() => newTerminal(focusPane(tabs, pane.id))}
               onDrag={(id) => {
                 setDragging(id)
@@ -1006,6 +1042,51 @@ export function App() {
                     </div>
                   )
               )}
+              {/* One per diff or file tab that is shown. */}
+              {shownPanels.map((tab) => {
+                if (tab.kind === "file" && tab.path) {
+                  const file = agent.workFiles.find((f) => f.path === tab.path)
+                  return (
+                    <div key={tab.id} {...paneBox(tab.id, "z-20 bg-background")}>
+                      <FileTab path={tab.path} exists={file?.exists ?? true} content={agent.fileContents[tab.path]} onRequest={agent.requestFile} />
+                    </div>
+                  )
+                }
+                if (tab.kind !== "diff" || !tab.diff) return null
+                const source = tab.diff
+                if (source.kind === "commit") {
+                  return (
+                    <div key={tab.id} {...paneBox(tab.id, "z-20 bg-background")}>
+                      <DiffTab
+                        path={source.path}
+                        where={`Commit ${source.hash.slice(0, 7)}`}
+                        diff={agent.fileDiffs[commitDiffKey(source.hash, source.path)]}
+                        version={tab.id}
+                        onRequest={() => agent.requestCommitDiff(source.hash, source.path)}
+                      />
+                    </div>
+                  )
+                }
+                // A changed file of the Git view's repository: asked for again when it changes, and
+                // its blocks of changes can be ticked for the next commit.
+                const changed = source.repo === changesRoot ? agent.changes?.files.find((f) => f.path === source.path) : undefined
+                return (
+                  <div key={tab.id} {...paneBox(tab.id, "z-20 bg-background")}>
+                    <DiffTab
+                      path={source.path}
+                      where="Changes"
+                      diff={agent.fileDiffs[workingDiffKey(source.repo, source.path)]}
+                      version={changed ? signatureOf(changed) : tab.id}
+                      onRequest={() => agent.requestWorkingDiff(source.repo, source.path)}
+                      blocks={
+                        changed
+                          ? (total) => blockPicker(commitSelection, setCommitSelection, changed, total, !connected || running || agent.commit.status === "committing")
+                          : undefined
+                      }
+                    />
+                  </div>
+                )
+              })}
               {/* One per terminal tab of every session, mounted as long as the tab is open (also
                   while another tab, another session or the other pane shows): the shell runs
                   meanwhile. Only the session on screen places its terminals. */}
@@ -1117,16 +1198,16 @@ export function App() {
             {sideView === "git" &&
               (agent.changes ? (
                       <ChangesPanel
-                        tab={gitTab}
-                        onTab={setGitTab}
                         // A new form after each commit: its message and ticks are used up.
                         key={`${agent.changesRepo}-${agent.commit.count}-${agent.stashResult.count}`}
                         changes={agent.changes}
                         touched={agent.touched}
-                        diff={agent.diff}
                         commit={agent.commit}
                         locked={!connected || running}
-                        onRequestDiff={agent.requestDiff}
+                        selection={commitSelection}
+                        onSelection={setCommitSelection}
+                        onOpenFile={(path, keep) => changesRoot && openDiff({ kind: "working", repo: changesRoot, path }, keep)}
+                        shown={shownWorking}
                         discard={agent.discard}
                         onDiscard={agent.discardFiles}
                         onDiscardClear={agent.clearDiscard}
@@ -1148,21 +1229,21 @@ export function App() {
                           stashes: agent.stashes,
                           result: agent.stashResult,
                           files: agent.commitFilesInfo,
-                          diff: agent.commitDiff,
                           onRequestStashes: agent.requestStashes,
                           onRequestCommit: agent.requestCommit,
-                          onRequestDiff: agent.requestCommitDiff,
+                          onOpenFile: (hash, path, keep) => openDiff({ kind: "commit", hash, path }, keep),
+                          shown: shownCommit,
                           onAction: agent.stashAction,
                           onClearResult: agent.clearStashResult,
                         }}
                         history={{
                           log: agent.log,
                           files: agent.commitFilesInfo,
-                          diff: agent.commitDiff,
                           branch: agent.gitBranch,
                           onRequestLog: agent.requestLog,
                           onRequestCommit: agent.requestCommit,
-                          onRequestDiff: agent.requestCommitDiff,
+                          onOpenFile: (hash, path, keep) => openDiff({ kind: "commit", hash, path }, keep),
+                          shown: shownCommit,
                         }}
                         repo={
                           agent.repos.length > 1 ? (
@@ -1181,8 +1262,8 @@ export function App() {
                       subagents={agent.subagents}
                       running={running}
                       seen={agent.seenChanges}
-                      contents={agent.fileContents}
-                      onRequestFile={agent.requestFile}
+                      onOpen={openFile}
+                      shown={shownFile}
                       onPin={agent.pinFile}
                       pinResult={agent.pinResult}
                       onMention={(text) => setPromptInsert((prev) => ({ text, count: (prev?.count ?? 0) + 1 }))}

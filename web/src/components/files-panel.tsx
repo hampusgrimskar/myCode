@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react"
+import { useMemo, useState, type FormEvent } from "react"
 import {
   AtSignIcon,
   ChevronRightIcon,
@@ -10,13 +10,10 @@ import {
   PinOffIcon,
 } from "lucide-react"
 
-import { HighlightedCode } from "@/components/highlighted-code"
-import { Markdown } from "@/components/markdown"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import type { ChatEntry, FileContentInfo, SeenChange, Subagent, WorkFile } from "@/lib/agent"
+import type { ChatEntry, SeenChange, Subagent, WorkFile } from "@/lib/agent"
 import { changeOrigins, originOf, turnLabel, type ChangeOrigin, type Origins } from "@/lib/change-origin"
-import { languageForPath } from "@/lib/highlight"
 import { cn } from "@/lib/utils"
 
 /** "12 KB" */
@@ -47,8 +44,10 @@ interface FilesPanelProps {
   subagents: Record<string, Subagent>
   running: boolean
   seen: Record<string, SeenChange>
-  contents: Record<string, FileContentInfo>
-  onRequestFile: (path: string) => void
+  /** Opens a file in a tab: the preview one, or one of its own (`keep`, a double click). */
+  onOpen: (path: string, keep: boolean) => void
+  /** The file shown in a tab now, if any. */
+  shown: string | null
   onPin: (path: string, pinned: boolean) => void
   pinResult: { status: "idle" | "working" | "done" | "error"; error?: string }
   /** Adds "@file" to the prompt. */
@@ -70,15 +69,14 @@ export function FilesPanel({
   subagents,
   running,
   seen,
-  contents,
-  onRequestFile,
+  onOpen,
+  shown,
   onPin,
   pinResult,
   onMention,
 }: FilesPanelProps) {
   const origins = useMemo(() => changeOrigins(entries, subagents, cwd), [entries, subagents, cwd])
   const turns = origins.prompts.length
-  const [open, setOpen] = useState<Record<string, boolean>>({})
   const [readOpen, setReadOpen] = useState(false)
   const [pinning, setPinning] = useState(false)
   const [pinPath, setPinPath] = useState("")
@@ -119,10 +117,8 @@ export function FilesPanel({
         origins={origins}
         turns={turns}
         running={running}
-        content={contents[file.path]}
-        open={open[key] ?? false}
-        onToggle={() => setOpen((prev) => ({ ...prev, [key]: !prev[key] }))}
-        onRequest={onRequestFile}
+        selected={file.path === shown}
+        onOpen={(keep) => onOpen(file.path, keep)}
         onPin={() => onPin(file.path, !file.pinned)}
         onMention={() => onMention(mentionOf(file.path, cwd))}
       />
@@ -274,10 +270,8 @@ function FileRow({
   origins,
   turns,
   running,
-  content,
-  open,
-  onToggle,
-  onRequest,
+  selected,
+  onOpen,
   onPin,
   onMention,
 }: {
@@ -289,41 +283,30 @@ function FileRow({
   origins: Origins
   turns: number
   running: boolean
-  content: FileContentInfo | undefined
-  open: boolean
-  onToggle: () => void
-  onRequest: (path: string) => void
+  selected: boolean
+  onOpen: (keep: boolean) => void
   onPin: () => void
   onMention: () => void
 }) {
-  // Asked for when opened, and again when the file changed (the old text is dropped then).
-  useEffect(() => {
-    if (open && file.exists && !content) onRequest(file.path)
-  }, [open, file.exists, file.path, content, onRequest])
   const [copied, setCopied] = useState(false)
   const desktop = window.tangoDesktop
-  const markdown = /\.(md|markdown|mdx)$/i.test(file.name)
-  const language = languageForPath(file.path)
   const icon = "size-6 shrink-0 text-muted-foreground"
   return (
     <div className="group/file border-b">
       <div className="sticky top-8 z-10 flex items-center gap-1.5 bg-background py-1 pr-2 pl-1">
         <button
           type="button"
-          aria-expanded={open}
-          aria-label={open ? `Hide ${file.path}` : `Show ${file.path}`}
-          onClick={onToggle}
+          aria-current={selected ? "true" : undefined}
+          aria-label={`Open ${file.path}`}
+          title="Open in a tab; double-click to keep the tab"
+          onClick={() => onOpen(false)}
+          onDoubleClick={() => onOpen(true)}
           disabled={!file.exists}
-          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:hover:bg-transparent"
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:hover:bg-transparent",
+            selected && "bg-muted"
+          )}
         >
-          <ChevronRightIcon
-            aria-hidden
-            className={cn(
-              "size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
-              open && "rotate-90",
-              !file.exists && "invisible"
-            )}
-          />
           {kind && <span className={cn("shrink-0 rounded border px-1 text-[10px] leading-4", KIND_STYLE[kind])}>{kind}</span>}
           <span className={cn("min-w-0 truncate", !file.exists && "text-muted-foreground line-through")} title={file.path}>
             <span className="font-medium">{file.name}</span>
@@ -386,32 +369,6 @@ function FileRow({
           </Button>
         </span>
       </div>
-      {open && file.exists && (
-        <div className="px-3 pb-2">
-          {!content ? (
-            <p className="py-1 text-xs text-muted-foreground">Loading…</p>
-          ) : content.error ? (
-            <p role="alert" className="py-1 text-xs text-destructive">
-              {content.error}
-            </p>
-          ) : content.binary ? (
-            <p className="py-1 text-xs text-muted-foreground">Binary file.</p>
-          ) : (
-            <>
-              {markdown ? (
-                <div className="rounded-md border p-3 text-sm">
-                  <Markdown text={content.text} />
-                </div>
-              ) : (
-                <pre className="overflow-x-auto rounded-md border bg-muted/40 p-2 font-mono text-xs leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                  {language ? <HighlightedCode code={content.text} language={language} /> : <code>{content.text}</code>}
-                </pre>
-              )}
-              {content.truncated && <p className="pt-1 text-xs text-muted-foreground">Only the first 512 KB are shown.</p>}
-            </>
-          )}
-        </div>
-      )}
     </div>
   )
 }

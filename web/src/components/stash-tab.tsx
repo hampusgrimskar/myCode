@@ -4,7 +4,6 @@ import { CommitView } from "@/components/commit-view"
 import { formatTime } from "@/components/history-tab"
 import { Button } from "@/components/ui/button"
 import type {
-  CommitDiffInfo,
   CommitFilesInfo,
   StashInfo,
   StashResultInfo,
@@ -17,9 +16,11 @@ export interface StashProps {
   stashes: StashesInfo | null
   result: StashResultInfo
   files: CommitFilesInfo | null
-  diff: CommitDiffInfo | null
   onRequestCommit: (hash: string) => void
-  onRequestDiff: (hash: string, path: string) => void
+  /** Opens a file's diff in a tab (keep: a tab of its own, not the preview one). */
+  onOpenFile: (hash: string, path: string, keep: boolean) => void
+  /** The commit file shown in a tab now, if any. */
+  shown: { hash: string; path: string } | null
   onAction: (action: "apply" | "pop" | "drop", stash: StashInfo) => void
   onClearResult: () => void
 }
@@ -29,10 +30,10 @@ export function StashTab({
   stashes,
   result,
   files,
-  diff,
   locked,
   onRequestCommit,
-  onRequestDiff,
+  onOpenFile,
+  shown,
   onAction,
   onClearResult,
 }: StashProps & { locked: boolean }) {
@@ -92,7 +93,7 @@ export function StashTab({
       {note}
       <ul
         aria-label="Stashes"
-        className="max-h-[35%] shrink-0 overflow-y-auto border-b p-1"
+        className="shrink-0 border-b p-1"
       >
         {stashes.stashes.map((s) => {
           const isSelected = s.hash === selected?.hash
@@ -171,9 +172,9 @@ export function StashTab({
         hash={selected?.hash ?? null}
         hint="Choose a stash to see what it holds."
         files={files}
-        diff={diff}
         onRequestCommit={onRequestCommit}
-        onRequestDiff={onRequestDiff}
+        onOpenFile={onOpenFile}
+        shown={shown && selected && shown.hash === selected.hash ? shown.path : null}
       />
     </>
   )

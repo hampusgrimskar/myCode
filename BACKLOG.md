@@ -35,38 +35,12 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-**Side panel and file tabs** (user, 2026-12-18, VS Code's source control view as the model).
-(1) branch `feat/side-panel`: the right bar goes; a drawer icon (like the sessions toggle) opens
-a resizable panel on the right with views across its top (Git, Files, Outline, Subagents, with
-counts); Git, Files and Outline are no longer tabs; subagent tabs and terminals stay tabs.
-(2) next PR: the Git view as one column (commit box, changed files, Stash folded below them,
-then the history graph); a changed file, a file of a commit or stash, or a file of the Files
-view opens in a preview tab (italic, replaced by the next one; double click keeps it, user's
-choice); diffs kept per file; the block ticks of a partial commit shared by the Git view and the
-diff tab. The views stay in the panel, not draggable into the main area (user's choice).
-- Done so far: read the right bar, the Changes panel (diff and block picker inside it),
-  CommitView (History, Stash), Files panel, the diff messages (one `diff` and one `commitDiff`
-  at a time in `agent.ts`).
-- Next step: (1) the panel shell in `App.tsx`, a `side-panel.tsx`.
-- Done (1), not committed: `components/side-panel.tsx` (`SidePanel`: view icons with counts and
-  tooltips across the top, the drawer toggle; `SidePanelToggle`; `SubagentList`); `App.tsx`: the
-  right bar is gone (`right-bar.tsx` keeps only the `RightPanel` type); Git, Files and Outline
-  render in the panel, no longer as tabs; the panel slides in like the sessions, 360 px, resized
-  at its left edge (260 px to 60 % of the window), open state, view and width in localStorage
-  (`tango.sidePanel`, `tango.sidePanelWidth`); its toggle sits at the right end of the top right
-  pane's bar while it is closed (`trailing` on `TabBar`); the shortcuts and status bar chips open
-  it on their view and close it when pressed again; Cmd+J still opens a terminal tab. Typecheck,
-  eslint, build. Checked in web mode (DOM): closed with the toggle in the bar, opened at 360 px,
-  views switch, Cmd+G opens Git and closes it again, Cmd+J opens a terminal tab, no right bar, no
-  console errors. Not seen in a screenshot: screenshot files vanished right after being written
-  this session. Not checked: Rounded themes, light theme, Electron.
-- Next step: user review of (1); then (2).
+_Nothing in progress._
 
 ## Next up
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
-1. **Diffs as tabs** (user, 2026-12-17; the split view part is done, PR #108): diffs and files as tabs of their own. The diff view is bound to the Changes panel's file list and `agent.diff` holds one diff at a time, so a diff tab needs diffs kept per file (server `get_diff` replies are keyed by path already).
 2. **Agent-set views** (user, 2026-12-16): the agent switches the UI to fit the work, with a
    ```view block like the ```title one (e.g. `{"type": "spec", "path": "docs/auth-spec.md"}`),
    described in a note in `server/prompts/`. Ideas: `spec` (chat left, rendered doc right, comments
@@ -149,6 +123,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Done
 
+- 2026-12-18: Side panel and file tabs (user, VS Code's source control as the model). The right bar is gone: a drawer icon at the right end of the top right pane's bar opens a resizable side panel (`components/side-panel.tsx`; 260 px to 60 % of the window, state in `tango.sidePanel`/`tango.sidePanelWidth`) with Git, Files, Outline and Subagents views across its top (counts, tooltips with keys); their shortcuts and the status bar chips open it on their view. Git, Files and Outline are no longer tabs; subagents and terminals still are. The Git view is one column (`changes-panel.tsx`): commit form above folding Changes and Stash sections, History below with a bar between. A changed file, a commit's or stash's file, or a Files view file opens in the preview tab (italics, replaced by the next one; double click keeps it, user's choice; `previewTab`, `keepTab` in `lib/tabs.ts`; `components/diff-tab.tsx`, `components/file-tab.tsx`); diffs kept per file (`fileDiffs` in `agent.ts`); the ticked files and blocks are shared by the Git view and a diff tab (`lib/commit-selection.ts`). Checked in web mode with DOM tests (preview, keep, commit diffs, block ticks, Files tab), 218 of 219 tests (known Kiro fork test). Not checked: a real commit or stash from the new view, Rounded and light themes, Electron. PR #114.
 - 2026-12-18: Tab keys (user: Cmd+W closed the whole app). New keybind actions `previousTab`, `nextTab`, `closeTab` (`lib/keybinds.ts`): Cmd+Left/Right on macOS (line start and end stay Ctrl+A/E, user agreed), Ctrl+PageUp/PageDown elsewhere (Ctrl+Left/Right moves by word there), Cmd/Ctrl+W. They act on the focused pane, wrap around, and work in the prompt box and the terminal; Cmd+W does nothing on the chat tab. The desktop app's macOS menu leaves Cmd+W to the page and closes the window with Cmd+Shift+W (`desktop/src/main.ts`). Checked in web mode (switching, wrap, closing, prompt text kept, settings list, no console errors); the user checked Cmd+W in the desktop app. Not checked: Linux and Windows keys. PR #113.
 - 2026-12-18: Sessions list rows (user: uneven gaps, and a strip at the right where the row backgrounds stopped). Flat themes: rows across the whole panel, square, text in line with the logo; the list hides its native scrollbar (classic scrollbars take a strip nothing is drawn under) and draws its own over the rows (`components/scroll-thumb.tsx`: solid grey, shown while scrolling, on hover and while dragged, fades after 0.9 s, draggable). Rounded themes: rounded rows with 8 px on both sides and the native thin scrollbar in the right gap. Darcula's row highlight `--sidebar-accent` is a neutral grey #4b4f52 instead of the selection blue #4b6eaf (titles 4.3:1 instead of 2.6:1). Checked in web mode: row and panel widths, the thumb's show and hide, a drag, no console errors; the user checked Darcula in the app. Not checked: classic scrollbars in a test (headless Chromium draws overlay ones), Electron, light theme. PR #112.
 - 2026-12-18: Faster session opening (user: opening took long and then scrolled from top to bottom). PR #110: the history replays out of sight behind an "Opening…" loader (`TangoSpinner`, shimmering text) and shows once its height has settled, already at the end. PR #111: a gzip transcript per session (`server/src/transcript-store.ts`, `~/.tango/transcripts/<connector>/<session>.json.gz`; kept types only, text chunks joined, tool calls in their last state, output cut at 20,000 and diffs at 50,000 characters), saved at each turn end and after each opening, deleted with the session. `open_session` sends it as one `history` message, then `history_shown`, and starts the agent quietly; another number of user messages in the agent's history sends `history_reset` and the agent's history. The client renders the last 40 items first and earlier ones above them 60 at a time. Fixed a scrollbar at the window's edge: `mermaid.render` measured diagrams in a box appended to `<body>` (now a fixed box left of the window, `mermaidMeasureBox` in `rich-blocks.tsx`). Measured: Kiro 25 messages 1.39 s first open, 0.13 s later; a 217-item session shown 50 ms after the click (was about 1.9 s), all items after about 400 ms, no frame away from the end. 218 of 219 tests (known Kiro fork test). Not checked: Electron, a session changed elsewhere with the same number of user messages (old copy shown once).

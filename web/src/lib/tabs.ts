@@ -3,14 +3,27 @@ import type { RightPanel } from "@/components/right-bar"
 /** The id of the chat's tab: always open, in one of the panes, and never closed. */
 export const CHAT = "chat"
 
-/** One tab other than the chat: Git, Files and Outline once each, a subagent each, a terminal each. */
+/** What a tab shows: a subagent's work, a terminal, a file's diff or a file's text. */
+export type TabKind = RightPanel | "diff" | "file"
+
+/**
+ * A diff tab's file: a changed file of a repository (against its last commit), or a file of a
+ * commit or stash (against its parent).
+ */
+export type DiffSource = { kind: "working"; repo: string; path: string } | { kind: "commit"; hash: string; path: string }
+
+/** One tab other than the chat: a subagent each, a terminal each, a diff or a file each. */
 export interface Tab {
   id: string
-  kind: RightPanel
+  kind: TabKind
   /** A subagent tab: the subagent's id. */
   subagent?: string
   /** A terminal tab: the folder its shell started in. */
   cwd?: string
+  /** A diff tab: whose diff. */
+  diff?: DiffSource
+  /** A file tab: the file (absolute). */
+  path?: string
 }
 
 /** A pane: its tabs (ids, the chat's too) in the order of its bar, and the one it shows. */
@@ -40,6 +53,11 @@ export interface TabsState {
   focus: number
   /** The next free id for a pane or split. */
   next: number
+  /**
+   * The preview tab, if any: a diff or file opened with one click, shown in italics and replaced
+   * by the next one opened that way; it stays once kept (a double click). As in VS Code.
+   */
+  preview?: string | null
 }
 
 /** Where a tab dropped on a pane opens a new pane next to it. */
@@ -48,6 +66,38 @@ export type Side = "left" | "right" | "top" | "bottom"
 export const panelTab = (kind: "git" | "files" | "outline"): Tab => ({ id: kind, kind })
 export const subagentTab = (subagent: string): Tab => ({ id: `subagent:${subagent}`, kind: "subagent", subagent })
 export const terminalTab = (n: number, cwd: string): Tab => ({ id: `terminal:${n}`, kind: "terminal", cwd })
+export const diffTab = (diff: DiffSource): Tab => ({
+  id: diff.kind === "working" ? `diff:${diff.repo}:${diff.path}` : `diff@${diff.hash}:${diff.path}`,
+  kind: "diff",
+  diff,
+})
+export const fileTab = (path: string): Tab => ({ id: `file:${path}`, kind: "file", path })
+
+/**
+ * Opens a diff or file as the preview tab (see TabsState.preview) and shows it: an open tab is
+ * only shown (a kept one stays kept); else the preview tab of the focused pane is replaced in its
+ * place, or the tab opens at the end of the focused pane.
+ */
+export function previewTab(state: TabsState, tab: Tab): TabsState {
+  if (paneOf(state, tab.id) !== -1) return showTab(state, tab.id)
+  const old = state.preview ?? null
+  const pane = old === null ? -1 : paneOf(state, old)
+  if (old !== null && pane === (state.panes[state.focus] ? state.focus : pane)) {
+    const panes = { ...state.panes, [pane]: { tabs: state.panes[pane].tabs.map((id) => (id === old ? tab.id : id)), active: tab.id } }
+    return { ...state, tabs: [...state.tabs.filter((t) => t.id !== old), tab], panes, focus: pane, preview: tab.id }
+  }
+  return { ...openTab(state, tab), preview: tab.id }
+}
+
+/** Keeps the preview tab: the next preview opens a tab of its own. */
+export function keepTab(state: TabsState, id: string): TabsState {
+  return state.preview === id ? { ...state, preview: null } : state
+}
+
+/** Opens a diff or file as a tab of its own (not the preview one), or keeps it if it is that. */
+export function openKeptTab(state: TabsState, tab: Tab): TabsState {
+  return keepTab(paneOf(state, tab.id) === -1 ? openTab(state, tab) : showTab(state, tab.id), tab.id)
+}
 
 /** The ids of the panes in a layout, in reading order (the first one is at the top left). */
 export function paneIds(layout: Layout): number[] {
@@ -157,7 +207,8 @@ export function closeTab(state: TabsState, id: string, next: "neighbor" | "none"
   const pane = state.panes[index]
   let rest = without(pane, id)
   if (pane.active === id && next === "none" && rest.tabs.includes(CHAT)) rest = { ...rest, active: CHAT }
-  return normalize({ ...state, tabs: state.tabs.filter((t) => t.id !== id), panes: { ...state.panes, [index]: rest } })
+  const preview = state.preview === id ? null : state.preview
+  return normalize({ ...state, tabs: state.tabs.filter((t) => t.id !== id), panes: { ...state.panes, [index]: rest }, preview })
 }
 
 /**
