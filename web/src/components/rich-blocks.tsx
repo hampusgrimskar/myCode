@@ -62,6 +62,22 @@ function PreviewFrame({
 let nextDiagram = 1
 
 /**
+ * Where Mermaid draws a diagram to measure it. Without one it adds the drawing at the end of the
+ * page, which makes the page taller than the window for a moment (a scrollbar at the window's
+ * edge). Fixed and left of the window: it never makes the page scroll.
+ */
+let measureBox: HTMLElement | null = null
+function mermaidMeasureBox() {
+  if (!measureBox?.isConnected) {
+    measureBox = document.createElement("div")
+    measureBox.setAttribute("aria-hidden", "true")
+    measureBox.style.cssText = "position:fixed;left:-10000px;top:0;width:1000px;visibility:hidden;pointer-events:none"
+    document.body.append(measureBox)
+  }
+  return measureBox
+}
+
+/**
  * A ```mermaid block as a diagram. Mermaid is loaded on first use. `securityLevel: "strict"`
  * encodes HTML in labels, disables click handlers and sanitizes the SVG. Until the source parses
  * (e.g. while it streams in), the source is shown instead.
@@ -84,7 +100,7 @@ export function MermaidBlock({ code }: { code: string }) {
       })
       try {
         if (!(await mermaid.parse(source, { suppressErrors: true }))) throw new Error("invalid")
-        const result = await mermaid.render(`mermaid-${id}-${nextDiagram++}`, source)
+        const result = await mermaid.render(`mermaid-${id}-${nextDiagram++}`, source, mermaidMeasureBox())
         if (!cancelled) {
           setSvg(result.svg)
           setError(false)

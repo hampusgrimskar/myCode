@@ -199,6 +199,10 @@ import { compactTranscript, userTurns, type TranscriptStore } from "./transcript
  *   { type: "quota", connectorId, pools: [{ label, state, meters: [{ label, usedPercent,
  *     resetsAt, status }] }] }                 the account's plan limits (Claude Code: 5-hour and
  *                                              weekly), sent again with each "session" of that agent
+ *   { type: "history", messages }              an opened session's stored transcript (messages
+ *                                              of the types below), then "history_shown"; the
+ *                                              agent starts out of sight. "history_reset" then
+ *                                              "history" again: its own history replaces the copy
  *   { type: "conversation", sessionId }        a new (null) or opened session replaces the
  *                                              conversation; an opened one replays its history
  *                                              (user_text, agent_text, agent_thought, tool_call), then "session".
@@ -1719,14 +1723,14 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
       // Its copy shows at once; the agent then starts and replays the history out of sight.
       const cached = await transcriptStore.read(connectorId, sessionId)
       if (cached?.length) {
-        for (const message of cached) send(message)
+        send({ type: "history", messages: cached })
         send({ type: "history_shown" })
       }
       await ensureSession(connectorId, sessionId, Boolean(cached?.length))
       // Used elsewhere since the copy was made (more user messages): the agent's history replaces it.
       if (cached?.length && view && userTurns(view.log) !== userTurns(cached)) {
         send({ type: "history_reset" })
-        for (const message of compactTranscript(view.log)) send(message)
+        send({ type: "history", messages: compactTranscript(view.log) })
         send({ type: "history_shown" })
       }
       // Agents report the context use only during a reply: until then, the last one known.

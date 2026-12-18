@@ -416,6 +416,7 @@ type ServerMessage =
   | ({ type: "session" } & SessionInfo)
   | { type: "sessions"; sessions: SavedSession[] }
   | { type: "conversation"; sessionId: string | null }
+  | { type: "history"; messages: ServerMessage[] }
   | { type: "history_shown" }
   | { type: "history_reset" }
   | { type: "commands"; commands: Command[] }
@@ -803,9 +804,13 @@ export function useAgent() {
         return known ? { ...prev, [subagent]: { ...known, entries: update(known.entries) } } : prev
       })
     }
-    const onMessage = (event: MessageEvent<string>) => {
-      const message = JSON.parse(event.data) as ServerMessage
+    const onMessage = (event: MessageEvent<string>) => handle(JSON.parse(event.data) as ServerMessage)
+    function handle(message: ServerMessage) {
       switch (message.type) {
+        case "history":
+          // A stored conversation in one message: applied together, so it renders once.
+          for (const item of message.messages) handle(item)
+          break
         case "hello": {
           // The settings of settings.json first: the agent to start with is one of them.
           applyServerSettings(message.settings, true)
