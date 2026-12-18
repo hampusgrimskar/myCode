@@ -164,8 +164,9 @@ export async function startServer(
         return
       }
       if (pathname === "/api/dirs" && req.method === "GET") {
-        const requested = new URL(req.url ?? "/", "http://localhost").searchParams.get("path")
-        listDirectories(requested ?? cwd).then(
+        const params = new URL(req.url ?? "/", "http://localhost").searchParams
+        // repos=1: also the repositories under it (the trust prompt of a project's folder).
+        listDirectories(params.get("path") ?? cwd, { repos: params.get("repos") === "1" }).then(
           (listing) => sendJson(res, 200, listing),
           (error: unknown) =>
             error instanceof DirectoryError

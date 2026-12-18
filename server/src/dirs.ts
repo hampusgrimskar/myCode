@@ -3,6 +3,8 @@ import { readdir, stat } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
+import { findRepos } from "./git.js"
+
 /** Error with a message that is safe to show in the UI. */
 export class DirectoryError extends Error {}
 
@@ -32,6 +34,8 @@ export interface DirectoryListing {
   parent: string | null
   /** Names of the subfolders, sorted; hidden (dot) folders are left out. */
   dirs: string[]
+  /** Asked for: the git repositories in the folders under it (findRepos), as absolute paths. */
+  repos?: string[]
 }
 
 /** The most files listed for "@" completion. */
@@ -68,7 +72,7 @@ export async function listFiles(input: string): Promise<string[]> {
   return files.slice(0, MAX_FILES)
 }
 
-export async function listDirectories(input: string): Promise<DirectoryListing> {
+export async function listDirectories(input: string, { repos = false } = {}): Promise<DirectoryListing> {
   const dir = await resolveDirectory(input)
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => {
     throw new DirectoryError(`Cannot read folder: ${dir}`)
@@ -78,5 +82,5 @@ export async function listDirectories(input: string): Promise<DirectoryListing> 
     .map((entry) => entry.name)
     .sort((a, b) => a.localeCompare(b))
   const parent = path.dirname(dir)
-  return { path: dir, parent: parent === dir ? null : parent, dirs }
+  return { path: dir, parent: parent === dir ? null : parent, dirs, ...(repos ? { repos: await findRepos(dir) } : {}) }
 }

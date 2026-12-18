@@ -115,6 +115,12 @@ undone; a project cannot be deleted while sessions start in it.
   the repo, nothing written into the repo. Browser (server with HOME in `/tmp`): the menu item,
   the dialog text, the project in `~/TangoProjects/repo` with the folder linked, no console
   errors.
+- A folder of many repos (user: link repos one by one): a linked folder's own `AGENTS.md`,
+  `CLAUDE.md` and `.claude` are used, not those of the repos inside it, though the agents can
+  work in all of them. The trust prompt asks `/api/dirs?repos=1` (findRepos, two levels, 50 at
+  most) and warns when the folder holds more than one repo. Not shown for "New project with a
+  folder…", which has no trust prompt. Test for `repos=1`; browser check (folder with 3 repos
+  warned, folder that is one repo not); 230 of 231 (known Kiro fork test).
 - Projects folder (uncommitted, user): empty projects no longer go to the hidden
   `~/.tango/projects` but to `~/TangoProjects/<slug>` (like JetBrains' `~/IdeaProjects`), or
   to the folder of the app setting `projectsFolder` (General tab: the path, Change… with the

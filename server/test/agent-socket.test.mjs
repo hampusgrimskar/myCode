@@ -2322,4 +2322,15 @@ describe("agent socket", () => {
     assert.match((await bad.json()).error, /Not a folder/)
     assert.equal((await fetch(`${server.url}/api/dirs`)).status, 401)
   })
+
+  test("/api/dirs with repos=1 also lists the repositories under the folder", async () => {
+    const top = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-dirs-repos-")))
+    await mkdir(path.join(top, "group", "a", ".git"), { recursive: true })
+    await mkdir(path.join(top, "b", ".git"), { recursive: true })
+    await mkdir(path.join(top, "plain"))
+    const body = await (await dirs(`?repos=1&path=${encodeURIComponent(top)}`)).json()
+    assert.deepEqual(body.repos, [path.join(top, "b"), path.join(top, "group", "a")])
+    assert.equal((await (await dirs(`?path=${encodeURIComponent(top)}`)).json()).repos, undefined)
+    await rm(top, { recursive: true, force: true })
+  })
 })
