@@ -35,7 +35,18 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-_Nothing in progress._
+**Faster session opening** (user, 2026-12-18: opening a session takes long and then scrolls
+from top to bottom). Two PRs: (1) show the history at its end without scrolling, branch
+`fix/open-at-end`; (2) a gzip copy of each transcript in `~/.tango/transcripts/` shown at once,
+the agent loading in the background (see Decisions).
+- Done so far (1): `App.tsx` hides the conversation (`invisible`) while it replays (`opening`)
+  and until its height is the same for 3 frames (at most 30), jumping to the end each frame, then
+  shows it; an "Opening…" spinner shows meanwhile; scroll events and the follow glide are off
+  while it settles. Measured before: Kiro 25 messages 1.2 s then a jump, Kiro 145 messages
+  scrolled down for 200 ms, Claude Code 7 messages glided for about 1 s. After: all three hidden
+  until at the end (end gap 0), shown 50 ms after the height settled (Claude Code at 0.62 s).
+  Typecheck, eslint, build pass; no console errors.
+- Next step: PR for (1); then (2).
 
 ## Next up
 
@@ -231,6 +242,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Decisions
 
+- **Transcripts as gzip files, one per session** (user, 2026-12-18): Tango keeps its own copy of each session's history in `~/.tango/transcripts/` to show it at once when a session opens, while the agent loads in the background (not started only on send: the first message would wait instead). Plain gzip JSON per session, not SQLite: Tango reads and writes one whole transcript at a time, SQLite does not compress by default, and it would need a native module or `node:sqlite` in Electron. Tool output capped (about 20 KB per call). Measured: Kiro's `messages.jsonl` median 4 KB, largest 13 MB, 430 sessions.
 - **Tabs belong to their session, terminals too** (user, 2026-12-18: "tabs dont seem to be unique to their session"): each session keeps its own tabs and layout in memory (`tabsBySession` in `App.tsx`, keyed by connector and session id; a new conversation keys on its number until it has a session). Terminals stay mounted while another session is on screen, so their shells keep running; a terminal starts in the folder of its session (`Tab.cwd`). This supersedes "terminals belong to the window" in the tabs step 1 decision. Not kept across a page reload.
 - **The repo is called `tango`, not `tango-ide`** (user, 2026-12-17): it matches the app, package and data folder names; Tango has no editor.
 - **Old data is copied, not moved, on the rename to Tango** (2026-12-17): an installed MyCode can
