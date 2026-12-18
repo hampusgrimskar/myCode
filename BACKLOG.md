@@ -36,8 +36,8 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-**Projects** (Next up item 1), on branch `feat/projects-store`, draft PR marked WIP (not to be
-merged yet). Built in steps, no design doc (user).
+**Projects** (Next up item 1), on branch `feat/projects-store`, draft PR #117 marked WIP (not to
+be merged yet). Built in steps, no design doc (user).
 
 *Intended design.* A session belongs to a project instead of a folder. A project has a root
 folder, where its sessions start, and extra folders the user trusts, which its agents may work in
