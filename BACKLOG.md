@@ -3,7 +3,7 @@
 The single source of truth for where this project stands. Read it at the start of every
 session and update it before you finish (see "Working with the backlog" in AGENTS.md).
 
-Last updated: 2026-12-18
+Last updated: 2026-12-19
 
 ## Project goal
 
@@ -36,27 +36,13 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-**Switch the agent of a session** (user, 2026-12-19). Branch: `switch-connector`.
-
-- Goal: the model picker lists the starred models of every connector, each row with its connector's
-  logo. Picking one of another connector moves the Tango session to that connector: new agent
-  session, same transcript, a divider "Switched to <agent>". No context handover yet (user: later).
-- Design: `switch_connector { connectorId, modelId? }` message; `SessionStore.replace` points the
-  stored session at the new agent session (the Tango id stays, see Decisions), the transcript file
-  moves with it; the new stored entry has `switched: true` so `open_session` keeps the transcript as the whole
-  conversation (the new agent only knows what came after the switch); the old agent session is
-  left in that agent's own history.
-- Done so far: server (`switch_connector`, `SessionStore.replace`, `switched` flag, `agent_switched`
-  and `connector_changed` messages, 3 new tests) and web (picker rows with logos, divider entry,
-  `switchConnector`). Typecheck and lint pass. `npm test`: 226 of 227 (known Kiro fork test).
-- Next step: check in the browser (picker with two connectors, switch, divider, reopen), then the
-  PR. Not done on purpose: context handover; the "agent stays for the whole conversation" text in
-  `agent-choice.tsx` is now wrong.
+_Nothing in progress._
 
 ## Next up
 
 Ordered by priority. Pick from the top unless the user says otherwise.
 
+0. **Switch of agent, follow-ups** (after PR #121): check it in the browser and Electron (picker with two agents, switch, divider, reopen, a failed start); context handover for the new agent (it does not know the earlier messages; a note with the transcript, or a summary); the empty-conversation text "The agent stays for the whole conversation" in `agent-choice.tsx` is wrong now; the old agent session stays in that agent's own history (delete it, or keep a list of a session's agent sessions).
 1. **Projects, what is left** (after PR #117): decide about the projects made from older sessions' folders (their root is the user's folder): convert them (a folder of their own, the old root linked, sessions moved) or leave them. Check in the UI: moving a session to another project with the picker, the picker in the status bar of an open session, the desktop app's folder dialog ("New project with a folder…", "Add folder…"), Delete disabled while a project has sessions. Later: snapshots of plain folders with a separate git dir under `~/.tango` (`--git-dir` / `--work-tree`, nothing added to the folder), then the write watch can go. Codex and Gemini CLI need their own route for the linked folders' instructions (Decisions: "A project's own folder").
 
 2. **Agent-set views** (user, 2026-12-16): the agent switches the UI to fit the work, with a
@@ -141,6 +127,7 @@ Ordered by priority. Pick from the top unless the user says otherwise.
 
 ## Done
 
+- 2026-12-19: Switch a session's agent (user). The model picker lists the starred models of every agent, each row with the agent's logo; a model of another agent moves the conversation there: `switch_connector { connectorId, modelId? }` starts a new agent session, applies the model, keeps the entries and adds a divider (`agent_switched`, kept in the transcript). A Tango session keeps its id (`StoredSession.tangoId`, see Decisions); `SessionStore.replace` points it at the new agent session and the transcript file moves; `switched: true` makes `open_session` use the transcript as the whole conversation. A start that fails opens the old session again with an error. 3 new server tests; 226 of 227 (known Kiro fork test). Not checked: browser, Electron. PR #121.
 - 2026-12-18: Sessions stay in their project, and delete cleans up (user). `set_cwd` with a saved session open starts a new session of the same agent (agent config, model, effort) in the new folder; the open one stays in its folder and project, since its folders and instructions are that project's. The "Choose a project" dialog says so; delete is refused with "Delete the project's sessions first". Deleting a project removes its own folder in `_projects` (`removeProjectFiles`: `.tango/`, a generated `CLAUDE.md`, the `.claude` links but never their targets; the folder when nothing else is in it); linked folders and a blank project's work folder stay (user: no option to delete it, no "link it instead"). Fixed on the way: a linked folder given with `~` was refused. Tests changed and new; 222 of 224 (known Kiro fork test, flaky "changes: live while a reply runs"). Browser (HOME in `/tmp`): delete leaves `_projects` empty and the work folders. PR #120.
 - 2026-12-18: Project dialog and project layout (user: the project menu had too many entries; Tango's project folders should not sit among the user's work). The project buttons (under the agent cards, in the status bar) open "Choose a project": a search field (arrows and Enter), the projects used last first with folder, linked folders, sessions and last use, a "⋯" per row with Folders…, Rename… and Delete… (disabled while it has sessions). "New blank project…" (a name and a Location, the last one used, else the projects folder: Tango makes `<location>/<name>` and links it, refused if it exists) and "New project from existing…" (the folder first, then a name, the folder's by default); afterwards both are the same kind of project. Tango's project folders are in `<projects folder>/_projects/<name>` (the agent starts there; folder names are the project's name; `_projects` is no project name); the Files tree hides that folder unless something besides Tango's files is in it ("Project files"); every prompt tells the agent the folder is Tango's and to work in the other workspace folders (`server/prompts/project-note.md`). Real Kiro V3 wrote a file asked for without a path into the work folder. 222 of 223 server tests (known Kiro fork test); browser checks on servers with HOME in `/tmp`. Not checked: the note with Claude Code. PR #119.
 - 2026-12-18: Projects (user; Decisions: "Projects use extra folders, not symlinks", "A project's own folder"). A session belongs to the project whose folder is its `cwd`. Data: `~/.tango/projects.json` (`server/src/project-store.ts`, `Project {id, name, root, folders, own?, createdAt}`), read again on each change, written atomically; one project per root. A new project always gets a folder of its own in the projects folder (`~/TangoProjects/<slug>`, app setting `projectsFolder` in General); "New project with a folder…" links the folder picked. Older sessions' folders become projects with that folder as their root (`ensure` in `sendSessions`; kept as they are). Linked folders (by real path, after "Do you trust this folder?" in "Folders of <project>…") reach the agents as `additionalDirectories` on `session/new` and `session/load`; adding or removing one restarts the idle session on screen with the same conversation. Kiro tells its model the workspace folders only at creation, so a session opened with other folders gets `foldersNote` with its next prompt (`Connector.foldersOnlyAtStart`, `StoredSession.createdWith`). Before an agent starts, `project-files.ts` writes into the project's own folder: `.tango/project.json`, `.tango/linked-instructions.md` (the linked folders' `AGENTS.md` and `CLAUDE.md`), `CLAUDE.md` importing `AGENTS.md` and that file (a user's own `CLAUDE.md` is kept), and links in `.claude/agents` and `.claude/commands`; never `AGENTS.md` (Kiro loads the linked folders' `AGENTS.md`, steering, skills and agents itself). UI: `project-picker.tsx` (projects, Folders of, Rename, Delete, New project, New project with a folder), `project-folders-dialog.tsx`, `folder-picker.tsx` (`useFolderPicker`); the sidebar groups by project. A new project starts a new session; picking a project moves the open one; deleting the project worked in moves on to the project of the newest session (refused while sessions start in it; nothing is deleted from disk). The Files panel is a tree of the project's folders (`list_dir`, on demand, everything but `.git` and `.DS_Store`), with git's marks in a repository and the agent's outside git; `get_file` and `list_dir` take only paths in the project by real path. Files outside the project are no longer followed: command paths, repositories elsewhere, pins, the "written outside git" chip and the files note with its ```files block are gone; the write watch covers the linked folders. The Git panel lists the linked folders' repositories. Also fixed: closing the socket while an agent started left the agent running. Tested with real Kiro V3 and Claude Code (scripts in `.agent/`: `kiro-*.mjs`, `claude-search.mjs`, `linked-config*.mjs`, `project-model-real.mjs`) and in the browser on servers with HOME in `/tmp`. 222 of 223 server tests (known Kiro fork test). Not checked: see Next up item 1. PR #117.
