@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { after, before, describe, test } from "node:test"
@@ -1585,36 +1585,41 @@ describe("agent socket", () => {
     const made = await c.until((m) => m.type === "projects" && m.projects.some((p) => p.name === "Scratch work"))
     const scratch = made.projects.find((p) => p.name === "Scratch work")
     assert.equal(scratch.own, true)
-    assert.equal(scratch.root, path.join(state, "projects", "scratch-work"))
+    assert.equal(scratch.root, path.join(state, "projects", "_projects", "Scratch work"))
     // With a projects folder in the app settings, an empty project goes there.
     const chosen = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-folder-")))
     send(c, { type: "set_settings", settings: { projectsFolder: chosen } })
     await c.until((m) => m.type === "settings" && m.settings.projectsFolder === chosen)
     send(c, { type: "create_project", name: "Elsewhere" })
     const moved = await c.until((m) => m.type === "projects" && m.projects.some((p) => p.name === "Elsewhere"))
-    assert.equal(moved.projects.find((p) => p.name === "Elsewhere").root, path.join(chosen, "elsewhere"))
+    assert.equal(moved.projects.find((p) => p.name === "Elsewhere").root, path.join(chosen, "_projects", "Elsewhere"))
     send(c, { type: "set_settings", settings: { projectsFolder: path.join(state, "projects") } })
     await c.until((m) => m.type === "settings" && m.settings.projectsFolder === path.join(state, "projects"))
     await rm(chosen, { recursive: true, force: true })
     // With open: true the agent then works in the new project.
     send(c, { type: "create_project", name: "Opened", open: true })
-    const opened = await c.until((m) => m.type === "cwd" && m.path?.endsWith("/opened"))
-    assert.equal(opened.path, path.join(state, "projects", "opened"))
+    const opened = await c.until((m) => m.type === "cwd" && m.path?.endsWith("/Opened"))
+    assert.equal(opened.path, path.join(state, "projects", "_projects", "Opened"))
     // With a folder: the folder is linked; a session there gets it, and the project's files.
     const linked = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-linked-")))
     await writeFile(path.join(linked, "AGENTS.md"), "Linked rules.\n")
     send(c, { type: "create_project", name: "With repo", folder: linked, open: true })
-    const withRepo = await c.until((m) => m.type === "cwd" && m.path?.endsWith("/with-repo"))
+    const withRepo = await c.until((m) => m.type === "cwd" && m.path?.endsWith("/With repo"))
     c.messages.length = 0
     c.prompt("linked", "v3")
     await c.until((m) => m.type === "turn_end")
     assert.match(textOf(c.messages), new RegExp(`dirs ${linked.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
     assert.match(await readFile(path.join(withRepo.path, ".tango", "linked-instructions.md"), "utf8"), /Linked rules/)
     assert.match(await readFile(path.join(withRepo.path, "CLAUDE.md"), "utf8"), /@\.tango\/linked-instructions\.md/)
+    // Its prompts say that the folder it starts in is Tango's.
+    c.messages.length = 0
+    c.prompt("files-note", "v3")
+    await c.until((m) => m.type === "turn_end")
+    assert.equal(textOf(c.messages), "behaviour project")
     // A new project starts with a new session: the one on screen stays in its project.
     const linkedSession = c.lastSession.sessionId
     send(c, { type: "create_project", name: "Gone", open: true })
-    await c.until((m) => m.type === "cwd" && m.path?.endsWith("/gone"))
+    await c.until((m) => m.type === "cwd" && m.path?.endsWith("/Gone"))
     await c.until((m) => m.type === "session" && m.sessionId !== linkedSession)
     // Deleting the project worked in: on to the one of the newest session.
     const gone = (await c.until((m) => m.type === "projects" && m.projects.some((p) => p.name === "Gone"))).projects.find((p) => p.name === "Gone")
@@ -1622,6 +1627,18 @@ describe("agent socket", () => {
     send(c, { type: "delete_project", id: gone.id })
     assert.equal((await c.until((m) => m.type === "cwd")).path, withRepo.path)
     await rm(linked, { recursive: true, force: true })
+    // A blank project: its work folder is made in the location and linked; never one that exists.
+    const location = await realpath(await mkdtemp(path.join(os.tmpdir(), "tango-proj-location-")))
+    send(c, { type: "create_project", name: "Fresh work", location })
+    const fresh = (await c.until((m) => m.type === "projects" && m.projects.some((p) => p.name === "Fresh work"))).projects.find((p) => p.name === "Fresh work")
+    assert.deepEqual(fresh.folders, [path.join(location, "Fresh work")])
+    assert.ok((await stat(path.join(location, "Fresh work"))).isDirectory())
+    send(c, { type: "create_project", name: "Fresh work", location })
+    assert.match((await c.until((m) => m.type === "error" && /exists already/.test(m.message))).message, /Fresh work exists already/)
+    // The folder of the project files' name is not one a blank project can take.
+    send(c, { type: "create_project", name: "_projects", location })
+    await c.until((m) => m.type === "error" && /name of the folder of Tango's project files/.test(m.message))
+    await rm(location, { recursive: true, force: true })
     c.socket.close()
     await rm(root, { recursive: true, force: true })
     await rm(extra, { recursive: true, force: true })

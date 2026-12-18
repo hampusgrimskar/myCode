@@ -8,10 +8,13 @@ import { DATA_DIR } from "./data-dir.js"
 /** Where the projects are kept. */
 export const DEFAULT_PROJECTS_FILE = path.join(DATA_DIR, "projects.json")
 /**
- * Where an empty project's own folder is made, unless the app settings name another
- * (`projectsFolder`). Visible, like JetBrains' ~/IdeaProjects: the user's work is in it.
+ * The projects folder, unless the app settings name another (`projectsFolder`). Visible, like
+ * JetBrains' ~/IdeaProjects: blank projects' work folders go in it by default, and the projects'
+ * own folders in its PROJECT_FILES_DIR.
  */
 export const DEFAULT_PROJECTS_DIR = path.join(os.homedir(), "TangoProjects")
+/** The folder of the projects' own folders, in the projects folder (a blank project cannot take its name). */
+export const PROJECT_FILES_DIR = "_projects"
 
 /**
  * A project: the folder its sessions start in (root) and the folders linked to it, which its
@@ -46,14 +49,16 @@ function isProject(value: unknown): value is Project {
   )
 }
 
-/** A folder name for an empty project: its name, lower case, letters, digits and dashes. */
-const slug = (name: string) =>
+/**
+ * The folder name of a project: its name, as a blank project's work folder is named, so the two
+ * match (slashes and leading dots become dashes).
+ */
+export const folderNameOf = (name: string) =>
   name
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60) || "project"
+    .trim()
+    .replace(/[/\\:]+/g, "-")
+    .replace(/^\.+/, "-")
+    .slice(0, 100) || "project"
 
 async function isDirectory(dir: string) {
   try {
@@ -75,6 +80,11 @@ export class ProjectStore {
     private readonly file: string = DEFAULT_PROJECTS_FILE,
     private readonly dir: string = DEFAULT_PROJECTS_DIR
   ) {}
+
+  /** The projects folder of this store (the app setting may name another). */
+  get folder() {
+    return this.dir
+  }
 
   /** The projects, oldest first; none when the file is missing or unreadable. */
   async list(): Promise<Project[]> {
@@ -141,7 +151,7 @@ export class ProjectStore {
         folders.push(await realpath(linked))
       }
       if (!path.isAbsolute(parent)) throw new ProjectError(`Not an absolute path: ${parent}`)
-      const base = path.join(parent, slug(trimmed))
+      const base = path.join(parent, PROJECT_FILES_DIR, folderNameOf(trimmed))
       let folder = base
       for (let n = 2; projects.some((p) => p.root === folder) || (await isDirectory(folder)); n++) folder = `${base}-${n}`
       // The user's own work: the usual permissions, not those of Tango's data.

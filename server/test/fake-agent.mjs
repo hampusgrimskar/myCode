@@ -332,7 +332,7 @@ const app = acp
     if (text === "files-note") {
       await client.notify(acp.methods.client.session.update, {
         sessionId: params.sessionId,
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: [sent.includes("Write every reply following these rules") && "behaviour", sent.includes("has a Files panel") && "files"].filter(Boolean).join(" ") || "no notes" } },
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: [sent.includes("Write every reply following these rules") && "behaviour", sent.includes("has a Files panel") && "files", sent.includes("started you in the project's own folder") && "project"].filter(Boolean).join(" ") || "no notes" } },
       })
       return { stopReason: "end_turn" }
     }

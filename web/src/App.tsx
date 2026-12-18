@@ -179,7 +179,7 @@ export function App() {
       onRemoveFolder={agent.removeProjectFolder}
       onRename={agent.renameProject}
       onDelete={agent.deleteProject}
-      sessionCount={agent.sessions.filter((s) => s.cwd === cwd).length}
+      sessions={agent.sessions}
       variant={variant}
       className={variant === "outline" ? "w-full" : undefined}
     />
@@ -211,7 +211,10 @@ export function App() {
   const project = cwd ? agent.projects.find((p) => p.root === cwd) : undefined
   const treeRoots: TreeRoot[] = cwd
     ? [
-        { path: cwd, label: project?.name ?? (cwd.split("/").filter(Boolean).pop() || cwd), own: true },
+        // A project of older sessions starts in the user's own folder: shown as it is.
+        project?.own
+          ? { path: cwd, label: "Project files", own: true }
+          : { path: cwd, label: project?.name ?? (cwd.split("/").filter(Boolean).pop() || cwd), own: false },
         ...(project?.folders ?? []).map((folder) => ({ path: folder, label: folder.split("/").filter(Boolean).pop() || folder, own: false })),
       ]
     : []

@@ -30,15 +30,15 @@ describe("ProjectStore", () => {
   test("an empty project gets its own folder; a second one with the same name another", async () => {
     const a = await store.create("My Project")
     const b = await store.create("My Project")
-    assert.equal(a.root, path.join(dir, "own", "my-project"))
-    assert.equal(b.root, path.join(dir, "own", "my-project-2"))
+    assert.equal(a.root, path.join(dir, "own", "_projects", "My Project"))
+    assert.equal(b.root, path.join(dir, "own", "_projects", "My Project-2"))
     assert.equal(a.own, true)
     assert.ok((await stat(a.root)).isDirectory())
   })
 
   test("a project with a folder: its own folder, the folder linked by its real path; only real folders", async () => {
     const p = await store.create("Other", path.join(dir, "link"))
-    assert.equal(p.root, path.join(dir, "own", "other"))
+    assert.equal(p.root, path.join(dir, "own", "_projects", "Other"))
     assert.equal(p.own, true)
     assert.deepEqual(p.folders, [path.join(dir, "other")])
     await assert.rejects(store.create("Nope", path.join(dir, "missing")), /Not a folder/)
