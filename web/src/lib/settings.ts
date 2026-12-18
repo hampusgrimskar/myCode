@@ -13,7 +13,7 @@ import { readAutoApprove, type AutoApproveRules } from "@/lib/auto-approve"
 export type StoredKeybinds = Record<string, string>
 
 export interface AppSettings {
-  theme?: "system" | "light" | "dark" | "rounded-dark" | "rounded-light"
+  theme?: "system" | "light" | "dark" | "rounded-dark" | "rounded-light" | "darcula" | "rounded-darcula"
   notifications?: "on" | "off"
   autoApprove?: AutoApproveRules
   /** Starred models by connector id. */
@@ -35,7 +35,13 @@ const CACHE: { [K in Key]-?: { storageKey: string; read: (text: string) => AppSe
   theme: {
     storageKey: "theme",
     read: (text) =>
-      text === "system" || text === "light" || text === "dark" || text === "rounded-dark" || text === "rounded-light"
+      text === "system" ||
+      text === "light" ||
+      text === "dark" ||
+      text === "rounded-dark" ||
+      text === "rounded-light" ||
+      text === "darcula" ||
+      text === "rounded-darcula"
         ? text
         : undefined,
     write: (value) => value,

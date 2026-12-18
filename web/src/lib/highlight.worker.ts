@@ -15,7 +15,7 @@ import type { WorkerReply, WorkerRequest } from "./highlight-protocol"
 /** Lines tokenized before the result so far is sent back. */
 const CHUNK_LINES = 1000
 
-const THEMES = { light: "github-light", dark: "github-dark" } as const
+const THEMES = { light: "github-light", dark: "github-dark", darcula: "darcula" } as const
 
 type Grammar = () => Promise<{ default: LanguageRegistration[] }>
 
@@ -89,6 +89,7 @@ function load() {
       themes: [
         import("shiki/themes/github-light.mjs"),
         import("shiki/themes/github-dark.mjs"),
+        import("./darcula-shiki-theme"),
       ],
       langs: [],
       // The JavaScript engine needs no WebAssembly file and starts faster.

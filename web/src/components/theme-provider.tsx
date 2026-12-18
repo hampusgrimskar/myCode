@@ -3,9 +3,24 @@ import * as React from "react"
 import { actionForEvent, hasCommandModifier, isEditableTarget, resolveKeybinds } from "@/lib/keybinds"
 import { getSetting, setSetting, useSetting } from "@/lib/settings"
 
-/** "rounded-*": the same colours, with the main area as a rounded island (`islands:` in CSS). */
-export type Theme = "dark" | "light" | "system" | "rounded-dark" | "rounded-light"
+/**
+ * "rounded-*": the same colours, with the main area as a rounded island (`islands:` in CSS).
+ * "darcula": IntelliJ's Darcula colours on the dark theme (the `darcula` class in index.css).
+ */
+export type Theme =
+  | "dark"
+  | "light"
+  | "system"
+  | "rounded-dark"
+  | "rounded-light"
+  | "darcula"
+  | "rounded-darcula"
 type ResolvedTheme = "dark" | "light"
+
+/** The light or dark base of a theme other than "system". */
+function baseOf(theme: Exclude<Theme, "system">): ResolvedTheme {
+  return theme === "light" || theme === "rounded-light" ? "light" : "dark"
+}
 
 type ThemeProviderProps = {
   children: React.ReactNode
@@ -66,13 +81,7 @@ export function ThemeProvider({
     (nextTheme: Theme) => {
       const root = document.documentElement
       const resolvedTheme =
-        nextTheme === "system"
-          ? getSystemTheme()
-          : nextTheme === "rounded-dark"
-            ? "dark"
-            : nextTheme === "rounded-light"
-              ? "light"
-              : nextTheme
+        nextTheme === "system" ? getSystemTheme() : baseOf(nextTheme)
       const restoreTransitions = disableTransitionOnChange
         ? disableTransitionsTemporarily()
         : null
@@ -80,6 +89,7 @@ export function ThemeProvider({
       root.classList.remove("light", "dark")
       root.classList.add(resolvedTheme)
       root.classList.toggle("islands", nextTheme.startsWith("rounded-"))
+      root.classList.toggle("darcula", nextTheme.endsWith("darcula"))
 
       if (restoreTransitions) {
         restoreTransitions()
@@ -121,10 +131,12 @@ export function ThemeProvider({
 
       const currentTheme = getSetting("theme") ?? defaultTheme
       const nextTheme: Theme =
-        currentTheme === "rounded-dark"
+        currentTheme === "rounded-dark" || currentTheme === "rounded-darcula"
           ? "rounded-light"
           : currentTheme === "rounded-light"
             ? "rounded-dark"
+            : currentTheme === "darcula"
+              ? "light"
             : currentTheme === "dark"
           ? "light"
           : currentTheme === "light"

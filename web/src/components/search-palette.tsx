@@ -227,6 +227,8 @@ function PaletteBody(props: SearchPaletteProps) {
           ["dark", "Dark", MoonIcon],
           ["rounded-dark", "Rounded Dark", MoonIcon],
           ["rounded-light", "Rounded Light", SunIcon],
+          ["darcula", "Darcula", MoonIcon],
+          ["rounded-darcula", "Rounded Darcula", MoonIcon],
         ] as const
       ).map(
         ([theme, name, Icon]): Item => ({
