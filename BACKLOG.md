@@ -36,7 +36,21 @@ its change in context above Allow/Deny. The prompt box has a `/` command menu, `
 
 ## In progress
 
-_Nothing in progress._
+**Project dialog** (user: the project menu had too many entries), branch `feat/project-dialog`,
+committed, no PR yet.
+- Done so far: `components/project-picker.tsx` opens a dialog ("Choose a project") instead of a
+  menu, from both buttons (under the agent cards and in the status bar). A search field (every
+  word must match name, folder or linked folders; arrows and Enter), the projects used last first
+  with their folder, linked folders, number of sessions and last use, and a "⋯" per row with
+  Folders…, Rename… and Delete… (disabled while it has sessions) for any project. One "New
+  project…" button: a form with a name and an optional folder to link ("Choose…"; without one
+  the project is empty; the name defaults to the folder's). The older special case (a folder
+  that is an older project's root opened that project) is gone. Web typecheck and lint clean;
+  221 of 223 server tests (the known Kiro fork test, and the flaky "changes: live while a reply
+  runs", which passed alone before; this change touches no server code). Browser (server with HOME in `/tmp`): an empty
+  project and one with a folder made, the list, search and Enter, rename from the row menu (the
+  chooser comes back after it), no console errors.
+- Next step: PR and merge when the user says so.
 
 ## Next up
 

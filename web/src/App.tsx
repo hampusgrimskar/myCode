@@ -179,7 +179,7 @@ export function App() {
       onRemoveFolder={agent.removeProjectFolder}
       onRename={agent.renameProject}
       onDelete={agent.deleteProject}
-      sessionCount={agent.sessions.filter((s) => s.cwd === cwd).length}
+      sessions={agent.sessions}
       variant={variant}
       className={variant === "outline" ? "w-full" : undefined}
     />
