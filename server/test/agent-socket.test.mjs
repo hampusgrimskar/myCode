@@ -1523,7 +1523,7 @@ describe("agent socket", () => {
     // The conversation stays on screen: no "conversation" message.
     assert.ok(!c.messages.some((m) => m.type === "conversation"))
     // One stored session, now the new agent's; the old one is gone from the list.
-    const list = await c.until((m) => m.type === "sessions" && here(m).some((s) => s.id === second.sessionId))
+    const list = await c.until((m) => m.type === "sessions" && here(m).some((s) => s.connectorId === "v3once"))
     assert.deepEqual(here(list).map((s) => [s.connectorId, s.id]), [["v3once", first.sessionId]])
 
     // The new agent replies in the same conversation.
@@ -1532,6 +1532,19 @@ describe("agent socket", () => {
     await c.until((m) => m.type === "turn_end")
     assert.match(textOf(c.messages), new RegExp(`session ${stored.sessionId}`))
     assert.equal(c.messages.filter((m) => m.type === "error").length, 0)
+    // The new agent got the conversation so far with that first prompt (the fake agent echoes it).
+    const told = textOf(c.messages)
+    assert.match(told, /This conversation was held with V3 until now\. You are V3 once/)
+    assert.ok(told.includes("User: before the switch"))
+    assert.ok(told.includes("[the conversation moved to V3 once here]"))
+    assert.ok(!told.includes("User: after the switch"))
+    // Only once: the next prompt has no record, and the stored session no longer owes it.
+    c.messages.length = 0
+    c.prompt("and again", "v3once")
+    await c.until((m) => m.type === "turn_end")
+    assert.ok(!textOf(c.messages).includes("held with"))
+    const again = JSON.parse(await readFile(path.join(state, "tango-sessions.json"), "utf8")).sessions.find((s) => s.cwd === folder)
+    assert.equal(again.handoverFrom, undefined)
     c.socket.close()
 
     // Opened later, it shows the whole conversation, not only the new agent's part.
@@ -1546,7 +1559,7 @@ describe("agent socket", () => {
     const shown = d.messages.find((m) => m.type === "history").messages
     assert.deepEqual(
       shown.filter((m) => m.type === "user_text").map((m) => m.text.replace(/^<tango-context>[\s\S]*?<\/tango-context>\s*/, "")),
-      ["before the switch", "after the switch"]
+      ["before the switch", "after the switch", "and again"]
     )
     assert.ok(shown.some((m) => m.type === "agent_switched" && m.connectorId === "v3once"))
     d.socket.close()
