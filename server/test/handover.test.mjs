@@ -67,23 +67,31 @@ describe("handoverNote", () => {
 })
 
 describe("toolLine", () => {
-  test("a command: the command and exit code, the end of the output only when it failed", () => {
-    const ok = { type: "tool_call", kind: "execute", command: "npm test", exitCode: 0, status: "completed", output: "all good" }
-    assert.equal(toolLine(ok), "[tool] ran `npm test`, exit 0")
-    const bad = { ...ok, exitCode: 1, status: "failed", output: "a\nb\nFAIL it broke" }
-    assert.match(toolLine(bad), /^\[tool\] ran `npm test`, exit 1\n    a\n    b\n    FAIL it broke$/)
+  test("a command: the command, the exit code and the output", () => {
+    const ok = { type: "tool_call", kind: "execute", command: "npm test", exitCode: 0, status: "completed", output: "all good\n2 passed\n" }
+    assert.equal(toolLine(ok), "[tool] ran `npm test`, exit 0\n    all good\n    2 passed")
+    const bad = { ...ok, exitCode: 1, status: "failed", output: "a\nFAIL it broke" }
+    assert.equal(toolLine(bad), "[tool] ran `npm test`, exit 1\n    a\n    FAIL it broke")
   })
 
-  test("edits, new files, reads and other tools", () => {
+  test("an output of 5000 characters is told, a longer one only mentioned", () => {
+    const call = (n) => ({ type: "tool_call", kind: "read", status: "completed", path: "a.txt", output: "x".repeat(n) })
+    assert.ok(toolLine(call(5000)).endsWith("x".repeat(5000)))
+    assert.equal(toolLine(call(5001)), "[tool] read a.txt\n    [output of 5001 characters left out]")
+    // Also a failed one.
+    assert.match(toolLine({ ...call(6000), kind: "execute", command: "make", status: "failed" }), /^\[tool\] ran `make`, failed\n    \[output of 6000 characters left out\]$/)
+  })
+
+  test("a call without output is one line; edits, new files, reads and other tools", () => {
     assert.equal(
       toolLine({ type: "tool_call", kind: "edit", status: "completed", diffs: [{ path: "src/a.ts", oldText: "x\ny", newText: "x\ny\nz" }] }),
       "[tool] edited src/a.ts (+3 -2 lines)"
     )
     assert.equal(
-      toolLine({ type: "tool_call", kind: "edit", status: "completed", diffs: [{ path: "b.md", oldText: null, newText: "one\ntwo" }] }),
+      toolLine({ type: "tool_call", kind: "edit", status: "completed", diffs: [{ path: "b.md", oldText: null, newText: "one\ntwo\n" }] }),
       "[tool] created b.md (2 lines)"
     )
-    assert.equal(toolLine({ type: "tool_call", kind: "read", status: "completed", path: "src/a.ts", title: "Read file" }), "[tool] read src/a.ts")
-    assert.equal(toolLine({ type: "tool_call", kind: "search", status: "completed", tool: "Grep", title: "foo" }), "[tool] Grep: foo")
+    assert.equal(toolLine({ type: "tool_call", kind: "read", status: "completed", path: "src/a.ts", title: "Read file", output: "" }), "[tool] read src/a.ts")
+    assert.equal(toolLine({ type: "tool_call", kind: "search", status: "completed", tool: "Grep", title: "foo", output: "a.ts:1: foo" }), "[tool] Grep: foo\n    a.ts:1: foo")
   })
 })

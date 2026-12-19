@@ -4,19 +4,18 @@
  * no history of it, and the agents' own history formats are private, so what it is told is
  * Tango's own connector-independent record (transcript-store.ts).
  *
- * Left out: the agents' reasoning, the output of tools (kept for a command that failed), the
- * conversations of subagents (their result is kept), images (marked) and the blocks of a reply the
- * UI turns into buttons or the title. Nothing else is cut: the whole conversation is told, however
- * long it is.
+ * Left out: the agents' reasoning, the output of a tool call longer than MAX_OUTPUT_CHARS (the
+ * line says so), the conversations of subagents (their result is kept), images (marked) and the
+ * blocks of a reply the UI turns into buttons or the title. Nothing else is cut: the whole
+ * conversation is told, however long it is.
  */
 
 type Message = Record<string, unknown> & { type: string }
 
 /** A shell command, a path or a title in a tool line. */
 const MAX_LINE_CHARS = 200
-/** The end of the output of a failed command. */
-const MAX_FAILED_LINES = 6
-const MAX_FAILED_CHARS = 500
+/** The output of a tool call is told only when it is no longer than this. */
+export const MAX_OUTPUT_CHARS = 5000
 /** A subagent's result. */
 const MAX_RESULT_CHARS = 400
 
@@ -39,13 +38,15 @@ function oneLine(text: string, max = MAX_LINE_CHARS) {
 const lines = (text: unknown) => (typeof text === "string" && text ? text.replace(/\n$/, "").split("\n").length : 0)
 const str = (value: unknown) => (typeof value === "string" ? value : "")
 
-/** The end of a command's output: the last lines, shortened. */
-function outputTail(output: string) {
-  const tail = output.trimEnd().split("\n").slice(-MAX_FAILED_LINES).join("\n")
-  return tail.length > MAX_FAILED_CHARS ? `…${tail.slice(-MAX_FAILED_CHARS)}` : tail
+/** What a tool call output: the text, indented below its line; a long one is only mentioned. */
+function outputBlock(call: Message) {
+  const output = str(call.output).trimEnd()
+  if (!output.trim()) return ""
+  if (output.length > MAX_OUTPUT_CHARS) return `\n    [output of ${output.length} characters left out]`
+  return `\n${output.replace(/^/gm, "    ")}`
 }
 
-/** One line (and the end of a failed command's output) for a tool call. */
+/** A tool call: a line for what it did, then its output. */
 export function toolLine(call: Message) {
   const kind = str(call.kind)
   const command = str(call.command)
@@ -56,9 +57,6 @@ export function toolLine(call: Message) {
     const code = typeof call.exitCode === "number" ? `, exit ${call.exitCode}` : ""
     const description = str(call.description)
     line = `ran \`${oneLine(command)}\`${description ? ` (${oneLine(description, 100)})` : ""}${failed && !code ? ", failed" : code}`
-    const bad = failed || (typeof call.exitCode === "number" && call.exitCode !== 0)
-    const output = str(call.output)
-    if (bad && output.trim()) line += `\n${outputTail(output).replace(/^/gm, "    ")}`
   } else if (diffs.length > 0) {
     const shown = diffs.slice(0, 3).map((d) => {
       const path = oneLine(str(d.path))
@@ -74,9 +72,8 @@ export function toolLine(call: Message) {
     const label = str(call.tool) || kind
     const title = oneLine(str(call.title))
     line = `${label && label !== title ? `${label}: ` : ""}${title}${failed ? ", failed" : ""}`
-    if (failed && str(call.output).trim()) line += `\n${outputTail(str(call.output)).replace(/^/gm, "    ")}`
   }
-  return `[tool] ${line}`
+  return `[tool] ${line}${outputBlock(call)}`
 }
 
 /** What a subagent was asked and what it answered. */
@@ -152,8 +149,8 @@ export function handoverNote(messages: ReadonlyArray<Message>, { from, to }: { f
   const record = all.map((b) => b.text).join("\n")
   return (
     `<tango-context>This conversation was held with ${plain(from)} until now. You are ${plain(to)} and ` +
-    "continue it. This is a plain-text record of it so far. Reasoning is left out, and so is tool " +
-    "output unless a command failed. Take the files on disk as the current state, not what the " +
+    "continue it. This is a plain-text record of it so far. Reasoning is left out, and so is the " +
+    `output of a tool call longer than ${MAX_OUTPUT_CHARS} characters. Take the files on disk as the current state, not what the ` +
     "record says about them, and do not redo work it shows as done. The user's new message " +
     `follows after this record.\n\n${record}</tango-context>\n\n`
   )
