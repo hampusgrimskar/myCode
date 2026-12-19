@@ -64,7 +64,7 @@ export function SidePanel({
   const keys = useKeybinds()
   return (
     <aside aria-label="Side panel" className="flex h-full min-w-0 flex-col">
-      <header className="flex h-10 shrink-0 items-center gap-1 px-1.5 pt-1.5 pb-0.5 islands:pt-0">
+      <header className="flex h-10 shrink-0 items-center gap-1 px-1.5 py-1">
         <div role="tablist" aria-label="Side panel views" className="flex min-w-0 flex-1 items-center gap-0.5">
           {views.map(({ id, hint, badge }) => {
             const { name, icon: Icon } = VIEWS[id]
