@@ -48,6 +48,7 @@ import {
   type RepoSummary,
 } from "./git.js"
 import type { ToolCallInfo } from "./tool-calls.js"
+import { handoverNote } from "./handover.js"
 import { uiId, type SessionStore, type WorkFile } from "./session-store.js"
 import type { ChoiceCache } from "./model-cache.js"
 import type { AppSettings, SettingsStore } from "./settings-store.js"
@@ -548,6 +549,10 @@ interface Slot {
   asks: Map<string, (optionId: string | null) => void>
   /** The folder its context does not know yet (see folderNote), told with the next prompt. */
   folderNote: string | null
+  /** The agent that held the conversation before this one: it is told the conversation (handover.ts) with its first prompt. */
+  handoverFrom: string | null
+  /** That record, made when the prompt came in (without it), told with the prompt that is sent. */
+  handoverNote: string | null
   /** The extra folders it started with (ACP additionalDirectories). */
   folders: string[]
   /** Its model does not know its extra folders (see foldersNote): told with the next prompt. */
@@ -688,9 +693,17 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
    */
   const uiIds = new WeakMap<AgentSession, string>()
   const uiIdOf = (active: AgentSession) => uiIds.get(active) ?? active.id
-  /** The stored session the UI means by this id (an older UI may still name the agent's own). */
-  const storedByUiId = async (connectorId: string, id: string) =>
-    (await sessionStore.findByUiId(id)) ?? (await sessionStore.get(connectorId, id))
+  /**
+   * The stored session the UI means by this id. An id is the agent's own session id of that
+   * connector, or, for a session that moved to another agent, the id it was created with (with
+   * any connector: the UI may not know the move yet).
+   */
+  const storedByUiId = async (connectorId: string, id: string) => {
+    const own = await sessionStore.get(connectorId, id)
+    if (own) return own
+    const moved = await sessionStore.findByUiId(id)
+    return moved?.tangoId ? moved : undefined
+  }
   let queue = Promise.resolve()
   /** Git actions, in order among themselves, next to the agent's queue. */
   let gitQueue = Promise.resolve()
@@ -1432,9 +1445,10 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
     let started: AgentSession | undefined
     const controller = new AbortController()
     starting = { controller, connectorId: connector.id }
-    const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, folders: [], foldersNote: null, busy: false, queue: [], state: new Map(), repos: [], files: new Map(), missing: new Set(), turnStarted: 0 }
+    const slot: Slot = { session: undefined, log: [], asks: new Map(), folderNote: null, handoverFrom: null, handoverNote: null, folders: [], foldersNote: null, busy: false, queue: [], state: new Map(), repos: [], files: new Map(), missing: new Set(), turnStarted: 0 }
     view = slot
     const stored = openId === undefined ? undefined : await sessionStore.get(connector.id, openId)
+    slot.handoverFrom = stored?.handoverFrom ?? null
     slot.repos = readRepos(stored?.repos)
     slot.files = readWorkFiles(stored?.files)
     void sendFiles(true)
@@ -1594,6 +1608,7 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           stopReason = "end_turn"
         } else {
           const note = slot.folderNote
+          const handover = slot.handoverNote
           const folders = slot.foldersNote
           const logStart = slot.log.length
           // Commits of the user, told to this session only (a new one never saw those changes).
@@ -1601,7 +1616,8 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           pendingCommits = null
           const stored = choices ? await sessionStore.get(active.connector.id, active.id) : undefined
           stopReason = await active.prompt(
-            (choices ? choicesNote(stored?.title) : "") +
+            (handover ?? "") +
+              (choices ? choicesNote(stored?.title) : "") +
               (note ? folderNote(note) : "") +
               (folders ? foldersNote(folders) : "") +
               (commits.length > 0 ? commitNote(commits) : "") +
@@ -1610,6 +1626,11 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
               next.text,
             next.images
           )
+          if (handover !== null && slot.handoverNote === handover) {
+            slot.handoverNote = null
+            slot.handoverFrom = null
+            await sessionStore.update(active.connector.id, active.id, { handoverFrom: undefined })
+          }
           if (slot.folderNote === note) slot.folderNote = null
           if (slot.foldersNote === folders) slot.foldersNote = null
           // The agent may name the conversation in a ```title block of its reply.
@@ -1719,6 +1740,12 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
         updatedAt: new Date().toISOString(),
       })
       if (added) await sendSessions()
+      // The record of the conversation so far for an agent that took it over: with its first prompt
+      // (not one that starts with "/", a command), made before this message is in the log.
+      if (slot.handoverFrom && !text.startsWith("/")) {
+        slot.handoverNote =
+          handoverNote(compactTranscript(slot.log), { from: slot.handoverFrom, to: active.connector.name }) || null
+      }
       const attachments = images.length ? { images } : {}
       // The UI shows what it sent itself; kept to show it again later. One it meant to queue
       // (the reply ended meanwhile) it has not shown yet.
@@ -1830,7 +1857,9 @@ export function handleAgentSocket(socket: WebSocket, options: AgentSocketOptions
           cwd: next.cwd,
           createdIn: next.cwd,
           createdWith: slot.folders,
+          handoverFrom: previous.connector.name,
         })
+        slot.handoverFrom = previous.connector.name
         await transcriptStore.write(next.connector.id, next.id, slot.log)
         await transcriptStore.remove(previous.connector.id, previous.id)
         await sendSessions()

@@ -51,6 +51,11 @@ export interface StoredSession {
    * agent's own history starts at the switch.
    */
   switched?: boolean
+  /**
+   * The name of the agent that held the conversation before it moved: its new agent has not been
+   * told the conversation yet (see handover.ts). Removed once it has.
+   */
+  handoverFrom?: string
 }
 
 /** A file of a session's working set (absolute path). Older entries are plain paths: written. */
@@ -131,7 +136,10 @@ export class SessionStore {
     connectorId: string,
     sessionId: string,
     changes: Partial<
-      Pick<StoredSession, "cwd" | "title" | "updatedAt" | "renamed" | "usage" | "preview" | "branch" | "messageIds" | "repos" | "files" | "unread">
+      Pick<
+        StoredSession,
+        "cwd" | "title" | "updatedAt" | "renamed" | "usage" | "preview" | "branch" | "messageIds" | "repos" | "files" | "unread" | "handoverFrom"
+      >
     >
   ) {
     const sessions = await this.load()
@@ -150,7 +158,7 @@ export class SessionStore {
   async replace(
     connectorId: string,
     sessionId: string,
-    next: Pick<StoredSession, "connectorId" | "sessionId" | "cwd" | "createdIn" | "createdWith">
+    next: Pick<StoredSession, "connectorId" | "sessionId" | "cwd" | "createdIn" | "createdWith" | "handoverFrom">
   ) {
     const sessions = await this.load()
     const stored = sessions.get(key(connectorId, sessionId))
