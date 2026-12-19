@@ -6,16 +6,12 @@
  *
  * Left out: the agents' reasoning, the output of tools (kept for a command that failed), the
  * conversations of subagents (their result is kept), images (marked) and the blocks of a reply the
- * UI turns into buttons or the title. The oldest turns are dropped when the record is longer than
- * MAX_CHARS.
+ * UI turns into buttons or the title. Nothing else is cut: the whole conversation is told, however
+ * long it is.
  */
 
 type Message = Record<string, unknown> & { type: string }
 
-/** The record is cut to about this many characters (the newest turns stay). */
-export const MAX_CHARS = 60_000
-/** At most this much of one message is kept (the middle is left out). */
-const MAX_MESSAGE_CHARS = 6000
 /** A shell command, a path or a title in a tool line. */
 const MAX_LINE_CHARS = 200
 /** The end of the output of a failed command. */
@@ -37,14 +33,6 @@ const plain = (text: string) => text.replace(/<(\/?)(tango|my-code)-context>/g, 
 function oneLine(text: string, max = MAX_LINE_CHARS) {
   const line = text.replace(/\s+/g, " ").trim()
   return line.length > max ? `${line.slice(0, max - 1)}…` : line
-}
-
-/** `text` cut to `max` characters by leaving out its middle. */
-function clip(text: string, max = MAX_MESSAGE_CHARS) {
-  if (text.length <= max) return text
-  const head = Math.ceil(max * 0.6)
-  const tail = max - head
-  return `${text.slice(0, head)}\n[… ${text.length - max} characters left out …]\n${text.slice(-tail)}`
 }
 
 /** The lines of a text; a final line break does not start another. */
@@ -121,7 +109,7 @@ function blocks(messages: ReadonlyArray<Message>): Block[] {
         const marks = " [image]".repeat(images)
         if (!text && !marks) break
         if (!last?.user) turn++
-        out.push({ turn, user: true, text: `User: ${clip(plain(text))}${marks}` })
+        out.push({ turn, user: true, text: `User: ${plain(text)}${marks}` })
         break
       }
       case "user_image":
@@ -130,7 +118,7 @@ function blocks(messages: ReadonlyArray<Message>): Block[] {
         break
       case "agent_text": {
         const text = str(message.text).replace(UI_BLOCKS, "").trim()
-        if (text) out.push({ turn: Math.max(turn, 0), text: `Assistant: ${clip(plain(text))}` })
+        if (text) out.push({ turn: Math.max(turn, 0), text: `Assistant: ${plain(text)}` })
         break
       }
       case "tool_call":
@@ -158,28 +146,10 @@ function blocks(messages: ReadonlyArray<Message>): Block[] {
  * is the conversation so far (compactTranscript), without the new prompt. Empty if there is
  * nothing to tell. Hidden in replayed history like the other notes (web/src/lib/agent.ts).
  */
-export function handoverNote(
-  messages: ReadonlyArray<Message>,
-  { from, to, maxChars = MAX_CHARS }: { from: string; to: string; maxChars?: number }
-) {
+export function handoverNote(messages: ReadonlyArray<Message>, { from, to }: { from: string; to: string }) {
   const all = blocks(messages)
   if (all.length === 0) return ""
-  // The newest turns that fit; the newest one stays whatever its size.
-  const turns = [...new Set(all.map((b) => b.turn))]
-  let used = 0
-  let first = turns.length - 1
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const size = all.filter((b) => b.turn === turns[i]).reduce((sum, b) => sum + b.text.length + 1, 0)
-    if (i < turns.length - 1 && used + size > maxChars) break
-    used += size
-    first = i
-  }
-  const kept = all.filter((b) => b.turn >= turns[first]!)
-  const left = first
-  const record = [
-    ...(left > 0 ? [`[${left} earlier ${left === 1 ? "turn" : "turns"} left out]`] : []),
-    ...kept.map((b) => b.text),
-  ].join("\n")
+  const record = all.map((b) => b.text).join("\n")
   return (
     `<tango-context>This conversation was held with ${plain(from)} until now. You are ${plain(to)} and ` +
     "continue it. This is a plain-text record of it so far. Reasoning is left out, and so is tool " +

@@ -57,20 +57,12 @@ describe("handoverNote", () => {
     assert.equal(note.match(/<tango-context>/g).length, 1)
   })
 
-  test("drops the oldest turns past the limit, but keeps the newest", () => {
-    const messages = [1, 2, 3, 4].flatMap((n) => [user(`question ${n}`), agent(`answer ${n} ${"x".repeat(100)}`)])
-    const note = handoverNote(messages, { ...names, maxChars: 300 })
-    assert.ok(note.includes("[2 earlier turns left out]"), note)
-    assert.ok(!note.includes("question 1") && !note.includes("question 2"))
-    assert.ok(note.includes("question 3") && note.includes("question 4"))
-    const tiny = handoverNote(messages, { ...names, maxChars: 1 })
-    assert.ok(tiny.includes("question 4") && tiny.includes("[3 earlier turns left out]"))
-  })
-
-  test("cuts the middle of a very long message", () => {
-    const note = handoverNote([user("a".repeat(20000))], names)
-    assert.ok(note.length < 7000)
-    assert.match(note, /characters left out/)
+  test("tells the whole conversation, however long", () => {
+    const messages = [1, 2, 3, 4].flatMap((n) => [user(`question ${n}`), agent(`answer ${n} ${"x".repeat(20000)}`)])
+    const note = handoverNote(messages, names)
+    for (const n of [1, 2, 3, 4]) assert.ok(note.includes(`question ${n}`) && note.includes(`answer ${n} `))
+    assert.ok(note.length > 80000)
+    assert.ok(!/earlier turns? left out|characters left out/.test(note))
   })
 })
 
